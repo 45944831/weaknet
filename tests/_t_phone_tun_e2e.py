@@ -30,6 +30,10 @@ import urllib.request
 ADB = r"C:\Program Files (x86)\Android\android-sdk\platform-tools\adb.exe"
 CTRL = "http://127.0.0.1:18899"
 SRV_PORT = 9126
+# 上行探针的 POST 目标。以前这里只做 adb reverse，不启动服务端，
+# 必须依赖外部 _svc_all.py 常驻；服务没起时探针静默 0 B、测试挂到超时，
+# 看起来像弱网引擎坏了。现在脚本自带回显服务，不再依赖外部进程。
+UP_PORT = 9130
 PHONE_SH = "/data/local/tmp/wn_tun.sh"
 PHONE_UP = "/data/local/tmp/wn_up.sh"
 RESULTS = []
@@ -134,6 +138,18 @@ class H(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self):
+        """上行探针的回显端点：读完 body 即回确认，响应体短小固定。"""
+        ln = int(self.headers.get("Content-Length") or 0)
+        if ln:
+            self.rfile.read(ln)
+        body = b"POST-OK:%d" % ln
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def log_message(self, *a):
         pass
 
@@ -154,18 +170,19 @@ def probe(host, port, nbytes=0):
 
 
 def main():
-    try:
-        srv = S(("127.0.0.1", SRV_PORT), H)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-    except OSError:
-        print("复用已在运行的 127.0.0.1:%d 服务" % SRV_PORT, flush=True)
-    subprocess.run([ADB, "reverse", "tcp:%d" % SRV_PORT, "tcp:%d" % SRV_PORT],
-                   capture_output=True, timeout=20)
-    # 9130 是上行测试的 POST 目标（回显服务）
-    subprocess.run([ADB, "reverse", "tcp:9130", "tcp:9130"],
-                   capture_output=True, timeout=20)
+    # 9126 下载源 + 9130 上行回显一起在本脚本内启动；端口被外部服务占用时
+    # 直接复用，不再假设 _svc_all.py 已经常驻。
+    for port in (SRV_PORT, UP_PORT):
+        try:
+            srv = S(("127.0.0.1", port), H)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+        except OSError:
+            print("复用已在运行的 127.0.0.1:%d 服务" % port, flush=True)
+    for port in (SRV_PORT, UP_PORT):
+        subprocess.run([ADB, "reverse", "tcp:%d" % port, "tcp:%d" % port],
+                       capture_output=True, timeout=20)
     push_script()
-    print("PC 服务 127.0.0.1:%d + adb reverse 就绪" % SRV_PORT, flush=True)
+    print("PC 服务 127.0.0.1:%d/%d + adb reverse 就绪" % (SRV_PORT, UP_PORT), flush=True)
 
     st = api("/api/status")
     rec("控制接口可达", "error" not in st, "vpn_active=%s" % st.get("vpn_active"))

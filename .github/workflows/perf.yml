@@ -59,13 +59,24 @@ jobs:
           java-version: "17"
 
       # _jw/run.sh 找不到 android.jar 会 exit 2（见脚本头部定位逻辑）。
-      # 过去这个 job 只装 JDK 17、不装 SDK，仓库又 .gitignore 了 android/sdk/，
-      # 于是 Java job 必然失败、PR 一直红 —— 「Java 单测进 CI」实际从未跑过。
-      - name: 安装 Android SDK（platform 34，供 android.jar）
-        uses: android-actions/setup-android@v3
-
-      - name: 安装 Android platform 34
-        run: sdkmanager "platforms;android-34"
+      # 2026-11-29：原先这里用 android-actions/setup-android@v3 + sdkmanager，
+      # 该 Action 自身在夜间 runner 上失败（perf #22 的 lint-and-java 19s 即红，
+      # 后面 ruff / Java 测试全部跳过），导致「Java 单测进 CI」实际从未跑过。
+      # 纯 JDK 测试只需要一个 android.jar，不需要整套 SDK / emulator：
+      # 直接从 Google 官方仓库下载 API 34 平台包，按官方 SHA-1 校验后
+      # 只取出 android.jar 放到 _jw/run.sh 优先查找的路径。
+      - name: 获取 API 34 android.jar（仅纯 JDK 单测需要）
+        run: |
+          set -euo pipefail
+          mkdir -p android/sdk/platforms/android-34
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/platform-34.zip" \
+            https://dl.google.com/android/repository/platform-34-ext7_r03.zip
+          printf '%s  %s\n' \
+            '1f2e9478d6a7601425ceaa553311dc43191f103d' "$RUNNER_TEMP/platform-34.zip" \
+            | sha1sum -c -
+          unzip -p "$RUNNER_TEMP/platform-34.zip" android-34/android.jar \
+            > android/sdk/platforms/android-34/android.jar
+          test -s android/sdk/platforms/android-34/android.jar
 
       - name: 安装 ruff
         run: |
@@ -88,7 +99,8 @@ jobs:
           python tests/_t_api_parity.py
 
       - name: Java 纯 JDK 单测
-        # setup-android@v3 已导出 ANDROID_HOME / ANDROID_SDK_ROOT，run.sh 直接读即可
+        # 上一步已把 android.jar 放到 android/sdk/platforms/android-34/，
+        # 正好是 _jw/run.sh 的第一优先查找路径，无需 ANDROID_HOME
         run: |
           cd android
           bash _jw/run.sh

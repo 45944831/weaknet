@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
 import json
+import socket
 import subprocess
 import sys
 import time
@@ -63,6 +64,29 @@ def profile(d):
     api("/api/run", {"enable": True})
 
 
+def require_services(ports=(9126,)):
+    """前置服务不通就立刻失败，别让每个探针挂到 100s 超时后报 0 B。
+
+    2026-11-29 排查过一次：_svc_all.py 没常驻时 13 项里 7 项假失败，
+    现象全是「0 B / 100s」，很容易误判成弱网引擎的数据面坏了。
+    """
+    missing = []
+    for port in ports:
+        s = socket.socket()
+        s.settimeout(1)
+        try:
+            s.connect(("127.0.0.1", port))
+        except OSError:
+            missing.append(port)
+        finally:
+            s.close()
+    if missing:
+        print("前置服务未启动：127.0.0.1:%s。请先运行 python tests/_svc_all.py"
+              " 并保持常驻，再跑本脚本。" % ", ".join(str(p) for p in missing),
+              flush=True)
+        raise SystemExit(2)
+
+
 def probe(nbytes=0, host=None, port=None, t=200):
     host = host or PROBE_HOST
     port = PROBE_PORT if port is None else port
@@ -74,6 +98,7 @@ def probe(nbytes=0, host=None, port=None, t=200):
     return None, None
 
 
+require_services()
 print("== S1 并发：4 条连接共享 2000kbps 全局桶 ==", flush=True)
 profile({"name": "并发2000", "down_kbps": 2000})
 time.sleep(0.8)

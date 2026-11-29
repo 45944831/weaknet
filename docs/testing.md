@@ -84,6 +84,11 @@ sh _jw/run.sh
   限速/时延全部失真（表现是「稳态采样 0 个点、速率等于直连」）。
 - 脚本会自己重建 `adb forward tcp:18899 tcp:8899`；设备后台冻结时先
   `adb shell am start -n com.weaknet.app/.MainActivity` 再跑。
+- `tests/_t_apk_stab.py`（并发 / 长稳）依赖 `tests/_svc_all.py` 常驻提供
+  9126 下载源；服务没起会**立即以退出码 2 报错**，不再让每个探针挂到
+  100s 超时后伪装成数据面故障。启动方式：`python tests/_svc_all.py`。
+- `tests/_t_phone_tun_e2e.py` 已自带 9126 / 9130 两个回显服务，
+  不需要外部 `_svc_all.py`；端口被占用时直接复用。
 
 ## 5. 历史脚本
 
