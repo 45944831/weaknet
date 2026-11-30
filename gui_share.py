@@ -223,7 +223,7 @@ class ShareMixin:
             self.share_combo.insert("end", "%-20s %s"
                                     % (c["name"][:20], W.combo_summary(c)))
         if not self.share_combo_list:
-            self.share_combo.insert("end", "（还没有弱网组合：先在「🔀 弱网组合」里排一支）")
+            self.share_combo.insert("end", "（还没有组合：先在「组合」页排一支）")
         for i, c in enumerate(self.share_combo_list):
             if c["id"] in pick_combo:
                 self.share_combo.selection_set(i)

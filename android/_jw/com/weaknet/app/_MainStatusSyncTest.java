@@ -134,12 +134,26 @@ public class _MainStatusSyncTest {
         // ---- E 总开关按钮的暂停态（真机反馈：状态卡已显示已暂停，红按钮却没变）----
         ck("E1 syncTestBtn 取 paused 分支",
                 act.contains("boolean paused = on && WeakNet.I.paused"));
-        ck("E2 暂停按钮文案含「已暂停」且点此停止",
-                act.contains("⏸ 已暂停 · 点此停止"));
+        ck("E2 暂停按钮文案含「已暂停」且明确写「停止测试」",
+                act.contains("⏹ 已暂停 · 停止测试（恢复用悬浮窗 ▶）"));
         ck("E3 暂停按钮换成橙色（区别于红色进行中/蓝色未开始）",
                 act.contains("0xFFF5A623"));
         ck("E4 暂停文案不含「点此恢复」（点击行为仍是停止）",
                 act.indexOf("点此恢复") < 0);
+
+        // ---- G 危险操作必须二次确认（UI 评审 P2：删除场景 / 清空日志 / 覆盖共享）----
+        String panels = src("src/com/weaknet/app/MainPanels.java");
+        String share = src("src/com/weaknet/app/ShareSheet.java");
+        ck("G1 MainPanels / ShareSheet 源码可读", panels.length() > 0 && share.length() > 0);
+        ck("G2 删除自定义场景用 AlertDialog 先问一句（不可撤销）",
+                panels.contains("setTitle(\"删除自定义场景\")")
+                        && panels.contains("doDeleteScene("));
+        ck("G3 清空事件日志用 AlertDialog 先问一句",
+                panels.contains("setTitle(\"清空事件日志\")")
+                        && panels.indexOf("setTitle(\"清空事件日志\")") < panels.indexOf("WeakNet.I.events.clear()"));
+        ck("G4 覆盖共享用 AlertDialog 先问一句并说清覆盖对象",
+                share.contains("setTitle(\"覆盖本地\" + kind)")
+                        && share.contains("resolve(\"overwrite\")"));
 
         System.out.println();
         System.out.println("  " + pass + " pass, " + fail + " fail");

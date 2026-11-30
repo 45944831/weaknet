@@ -1258,8 +1258,20 @@ public class VpnNetService extends VpnService {
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
         PendingIntent pi = PendingIntent.getActivity(this, 0, i, flags);
+        // 通知必须反映真实接管范围：原来固定写「全部 App」，但用户选了
+        // 「仅指定 / 排除指定」时只有部分 App 被接管，文案与行为矛盾。
+        String mode = WeakNet.I.scopeMode;
+        int n = WeakNet.I.scopePkgs.size();
+        String scopeText;
+        if ("only".equals(mode)) {
+            scopeText = "仅接管 " + n + " 个指定 App";
+        } else if ("exclude".equals(mode)) {
+            scopeText = n > 0 ? ("已排除 " + n + " 个 App") : "接管全部 App";
+        } else {
+            scopeText = "全部 App 已进入弱网模拟";
+        }
         nb.setContentTitle("WeakNet 正在接管流量")
-                .setContentText("全部 App 已进入弱网模拟 · 点击打开控制台")
+                .setContentText(scopeText + " · 点击打开控制台")
                 .setSmallIcon(android.R.drawable.stat_sys_download)
                 .setContentIntent(pi)
                 .setOngoing(true);

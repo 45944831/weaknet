@@ -11,7 +11,7 @@ import weaknet as W
 import weaknet_gui as G
 from gui_text import (NOTE_PAD, NOTE_TEXT_W, NOTE_TIP_INDENT, NOTE_WIN_W,
                       SHORT, FIELDS, fmt_rate, fmt_bytes, summarize, detail,
-                      _cap_name_var)
+                      parse_custom_fields, _cap_name_var)
 
 pytestmark = pytest.mark.unit
 
@@ -99,3 +99,28 @@ def test_cap_name_var_truncates_on_write():
     v.set("短名")
     cb()
     assert v.get() == "短名"
+
+
+def test_parse_custom_fields_bad_value_keeps_current_not_zero():
+    """填错一项不能静默归零——0 是合法值，等于悄悄把限速改成直连。"""
+    cur = W.default_profile("当前场景")
+    cur["down_kbps"] = 500
+    cur["latency_down_ms"] = 120
+    raw = {key: "0" for key, _l, _u, _t in FIELDS}
+    raw["down_kbps"] = "abc"
+    raw["latency_down_ms"] = "99999999"  # 越界
+    prof, bad = parse_custom_fields(raw, cur)
+
+    assert prof["down_kbps"] == 500, "非法输入保留当前生效值，不归零"
+    assert prof["latency_down_ms"] == 120, "越界同样保留当前值"
+    assert prof["up_kbps"] == 0, "正确填写的 0 照常生效"
+    assert "下行带宽" in "".join(bad) or len(bad) == 2, "填错的项要能报出来"
+    assert len(bad) == 2
+
+
+def test_parse_custom_fields_all_valid_reports_no_bad():
+    cur = W.default_profile()
+    raw = {key: "1" for key, _l, _u, _t in FIELDS}
+    prof, bad = parse_custom_fields(raw, cur)
+    assert bad == []
+    assert all(prof[k] == 1 for k in raw)

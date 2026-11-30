@@ -55,6 +55,7 @@ SOURCES = {
     "test_device_premise.py": ["平台真值", "产品决策"],
     "test_golden_scripts.py": ["docs/build.md", "产品决策"],
     "test_gui_perf.py": ["跨端对拍", "android/src/com/weaknet/app/FrameStats.java"],
+    "test_gui_keys.py": ["gui_keys.py", "文案快照"],
     "test_gui_refresh.py": ["产品决策", "文案快照"],
     "test_gui_state.py": ["产品决策", "文案快照"],
     "test_gui_text.py": ["spec/spec.json", "文案快照"],

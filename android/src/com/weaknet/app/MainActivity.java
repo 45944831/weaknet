@@ -130,6 +130,7 @@ public class MainActivity extends Activity {
 
         Button btnSet = new Button(this);
         btnSet.setText("⚙ 设置");
+        btnSet.setContentDescription("打开设置");
         btnSet.setAllCaps(false);
         btnSet.setTextSize(13);
         btnSet.setTextColor(0xFF2F6FED);
@@ -175,6 +176,7 @@ public class MainActivity extends Activity {
 
         btn = new Button(this);
         btn.setAllCaps(false);
+        btn.setContentDescription("开始或停止弱网测试");
         btn.setTextSize(15);
         btn.setTextColor(Color.WHITE);
         btn.setPadding(dp(12), dp(13), dp(12), dp(13));
@@ -188,6 +190,7 @@ public class MainActivity extends Activity {
 
         btnScope = new Button(this);
         btnScope.setAllCaps(false);
+        btnScope.setContentDescription("指定接管哪些程序");
         btnScope.setTextSize(13);
         btnScope.setText("指定程序…");
         btnScope.setPadding(dp(12), dp(13), dp(12), dp(13));
@@ -457,9 +460,10 @@ public class MainActivity extends Activity {
         boolean on = testing();
         boolean paused = on && WeakNet.I.paused;
         // 暂停时 limitOn 仍为真，若照常显示「⏹ 停止弱网测试」，用户从悬浮窗点了
-        // ⏸ 回来会以为没暂停。按钮改成橙色「已暂停」一眼可辨；文案写「点此停止」
-        // 而非写成恢复——点击行为仍 stopTest，恢复交给悬浮窗的 ▶，避免误导。
-        btn.setText(paused ? "⏸ 已暂停 · 点此停止"
+        // ⏸ 回来会以为没暂停。按钮改成橙色「已暂停」一眼可辨；点这里始终是「停止」
+        // （stopTest），恢复要回悬浮窗点 ▶ —— 文案把「停止」写在动作位、把「恢复」
+        // 写在括号提示里，用户不会再把橙色按钮误当成「继续」。
+        btn.setText(paused ? "⏹ 已暂停 · 停止测试（恢复用悬浮窗 ▶）"
                 : (on ? "⏹ 停止弱网测试" : "▶ 开始弱网测试"));
         btn.setTextColor(Color.WHITE);
         int color = paused ? 0xFFF5A623 : (on ? 0xFFE5484D : 0xFF2F6FED);

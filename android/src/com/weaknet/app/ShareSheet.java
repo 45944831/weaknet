@@ -1,5 +1,6 @@
 package com.weaknet.app;
 
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.DialogInterface;
 import android.graphics.Color;
@@ -275,7 +276,28 @@ public class ShareSheet {
         brow.setOrientation(LinearLayout.HORIZONTAL);
         btnOver = smallBtn("覆盖本地", new View.OnClickListener() {
             public void onClick(View v) {
-                resolve("overwrite");
+                // 覆盖会直接替换本机同名场景/组合，找不到名字时连旧内容都没了。
+                // 先把「覆盖谁、会被谁盖掉」说清楚，确认后才真正 resolve。
+                ShareNet.InboxItem picked = null;
+                for (ShareNet.InboxItem it : ShareNet.inboxList()) {
+                    if (it.id.equals(pickInbox)) { picked = it; break; }
+                }
+                final String nm = picked == null ? "" : picked.name;
+                final String kind = picked != null && "combo".equals(picked.kind) ? "组合" : "环境";
+                String msg = picked == null
+                        ? "确定用对方的版本覆盖本机同名内容？此操作不可撤销。"
+                        : "确定用对方推来的「" + nm + "」覆盖本机同名的" + kind
+                        + "？\n\n本机原来的那份会被替换，此操作不可撤销。";
+                new AlertDialog.Builder(a)
+                        .setTitle("覆盖本地" + kind)
+                        .setMessage(msg)
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("覆盖", new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface d, int w) {
+                                resolve("overwrite");
+                            }
+                        })
+                        .show();
             }
         });
         brow.addView(btnOver);

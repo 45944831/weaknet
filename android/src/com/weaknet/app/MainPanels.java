@@ -1,5 +1,6 @@
 package com.weaknet.app;
 
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.DialogInterface;
 import android.graphics.Color;
@@ -205,6 +206,7 @@ public class MainPanels {
         });
         head.addView(btnHelp, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        enlargeTouchTarget(btnHelp, head);
         card.addView(head);
 
         builtinGrid = new LinearLayout(a);
@@ -297,6 +299,9 @@ public class MainPanels {
         tabs.addView(tabCombo, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         card.addView(tabs, full(0, dp(8), 0, dp(4)));
+        // 标签按钮压掉了 Button 默认最小高度；视觉不变，命中区补到 48dp
+        enlargeTouchTarget(tabScene, tabs);
+        enlargeTouchTarget(tabCombo, tabs);
 
         // 两个页面：同一时刻只显示其中一个
         scenePage = new LinearLayout(a);
@@ -540,10 +545,14 @@ public class MainPanels {
                 out.close();
             }
             WeakNet.I.log("export", "已导出测试报告：" + f.getAbsolutePath());
-            Toast.makeText(a, "报告已保存：\n" + f.getAbsolutePath()
-                    + "\n\n用 adb pull 取走", Toast.LENGTH_LONG).show();
+            // 完整路径只写日志（排查用），不塞给用户 —— 普通用户不需要懂 adb，
+            // 看到绝对路径反而以为出了错。文件名足够让他确认保存成功。
+            Toast.makeText(a, "报告已保存：" + name + "\n可在「事件日志」里查看详情",
+                    Toast.LENGTH_LONG).show();
         } catch (Exception e) {
-            Toast.makeText(a, "导出报告失败：" + e, Toast.LENGTH_LONG).show();
+            WeakNet.I.log("export", "导出报告失败：" + e);
+            Toast.makeText(a, "报告保存失败，请检查手机存储空间后再试",
+                    Toast.LENGTH_LONG).show();
         }
     }
 
@@ -567,6 +576,7 @@ public class MainPanels {
         btnReport.setAllCaps(false);
         btnReport.setTextSize(12);
         btnReport.setText("报告");
+        btnReport.setContentDescription("导出测试报告");
         btnReport.setTextColor(0xFF5A6472);
         btnReport.setBackground(box(0xFFFFFFFF, 0xFFD7DEEA, 8));
         btnReport.setPadding(dp(10), dp(4), dp(10), dp(4));
@@ -578,17 +588,29 @@ public class MainPanels {
         btnClear.setAllCaps(false);
         btnClear.setTextSize(12);
         btnClear.setText("清空");
+        btnClear.setContentDescription("清空事件日志");
         btnClear.setTextColor(0xFF5A6472);
         btnClear.setBackground(box(0xFFFFFFFF, 0xFFD7DEEA, 8));
         btnClear.setPadding(dp(12), dp(4), dp(12), dp(4));
         btnClear.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                synchronized (WeakNet.I.events) {
-                    WeakNet.I.events.clear();
-                }
-                logSig = "";
-                renderLog();
-                Toast.makeText(a, "已清空日志", Toast.LENGTH_SHORT).show();
+                // 日志是排障时唯一的现场记录，清掉就找不回来了。先问一句，
+                // 也顺带告诉用户「这条只是本机日志，不影响正在跑的测试」。
+                new AlertDialog.Builder(a)
+                        .setTitle("清空事件日志")
+                        .setMessage("确定清空当前所有事件记录？清空后无法恢复，但不影响正在进行的弱网测试。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("清空", new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface d, int w) {
+                                synchronized (WeakNet.I.events) {
+                                    WeakNet.I.events.clear();
+                                }
+                                logSig = "";
+                                renderLog();
+                                Toast.makeText(a, "已清空日志", Toast.LENGTH_SHORT).show();
+                            }
+                        })
+                        .show();
             }
         });
         head.addView(btnClear);
@@ -805,8 +827,24 @@ public class MainPanels {
             reloadScenesIfChanged();
             return;
         }
-        String name = it.name;
-        MyPresets.delete(it.id);
+        final String name = it.name;
+        final String id = it.id;
+        // 删除会把正在测的场景一起清掉、切回直连 —— 不可撤销，误触代价高，
+        // 与组合删除一样先问一句。取消就什么都不做。
+        new AlertDialog.Builder(a)
+                .setTitle("删除自定义场景")
+                .setMessage("确定删除「" + name + "」？\n\n如果它正在生效，会同时停止限速、恢复直连。此操作不可撤销。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        doDeleteScene(id, name);
+                    }
+                })
+                .show();
+    }
+
+    private void doDeleteScene(String id, String name) {
+        MyPresets.delete(id);
         WeakNet.I.log("config", "删除自定义场景：" + name);
         // 删掉的正是当前的场景：切回直连，免得 presetKey 指向不存在的 id
         WeakNet.I.setProfile(new Profile(), "direct");
@@ -965,7 +1003,16 @@ public class MainPanels {
         edName.setContentDescription("场景名称");
         card.addView(edName, full(0, 0, 0, 6));
 
-        for (String[] f : FIELDS) {
+        // 渐进展开：前 5 项（延迟/抖动/带宽）是日常调参高频项，常显；
+        // 后 8 项（丢包/断连/黑洞/DNS/拒连/抖动间隔）收进「更多参数」。
+        // 不是删除 —— 字段照样创建、照样进 editorFields，保存逻辑一个字不改，
+        // 只是默认 GONE，避免一进编辑器就被 13 行数字淹没。
+        final int COMMON = 5;
+        final LinearLayout advanced = new LinearLayout(a);
+        advanced.setOrientation(LinearLayout.VERTICAL);
+        advanced.setVisibility(View.GONE);
+        for (int fi = 0; fi < FIELDS.length; fi++) {
+            String[] f = FIELDS[fi];
             LinearLayout row = new LinearLayout(a);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -997,6 +1044,7 @@ public class MainPanels {
             });
             row.addView(help, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            enlargeTouchTarget(help, row);
 
             // 弹性空白：把输入框顶到右边，各行的输入框才能对齐
             View spacer = new View(a);
@@ -1015,9 +1063,32 @@ public class MainPanels {
                     ViewGroup.LayoutParams.WRAP_CONTENT);
             ep.setMargins(dp(8), dp(2), 0, dp(2));
             row.addView(ed, ep);
-            card.addView(row);
+            if (fi < COMMON) {
+                card.addView(row);
+            } else {
+                advanced.addView(row);
+            }
             editorFields.put(f[0], ed);
         }
+
+        card.addView(advanced);
+        final Button btnMore = new Button(a);
+        btnMore.setAllCaps(false);
+        btnMore.setText("更多参数（丢包 / 断连 / 黑洞 / DNS / 拒连）▾");
+        btnMore.setTextSize(12);
+        btnMore.setTextColor(0xFF2F6FED);
+        btnMore.setBackground(box(0xFFF1F4FA, 0xFFD7DEEA, 8));
+        btnMore.setPadding(dp(12), dp(8), dp(12), dp(8));
+        btnMore.setContentDescription("展开或收起更多网络参数");
+        btnMore.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                boolean open = advanced.getVisibility() == View.GONE;
+                advanced.setVisibility(open ? View.VISIBLE : View.GONE);
+                btnMore.setText(open ? "收起更多参数 ▴"
+                        : "更多参数（丢包 / 断连 / 黑洞 / DNS / 拒连）▾");
+            }
+        });
+        card.addView(btnMore, full(0, dp(6), 0, 0));
 
         card.addView(hint("带宽填 0 表示不限；百分比是每条连接命中该故障的概率。"));
 
@@ -1128,13 +1199,15 @@ public class MainPanels {
                 else o.put(f[0], Long.parseLong(s));
             }
         } catch (Exception e) {
-            Toast.makeText(a, "参数填得不对：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+            WeakNet.I.log("config", "参数解析失败：" + e);
+            Toast.makeText(a, "参数没填对：请检查数字格式（带宽/毫秒填整数，"
+                    + "百分比可带小数）", Toast.LENGTH_LONG).show();
             return;
         }
         String id = editing.get();
         MyPresets.Item it = MyPresets.save(id.length() == 0 ? null : id, name, o);
         if (it == null) {
-            Toast.makeText(a, "保存失败", Toast.LENGTH_SHORT).show();
+            Toast.makeText(a, "保存失败：请换个场景名再试", Toast.LENGTH_SHORT).show();
             return;
         }
         // 与「选场景」同一条规矩：没在测试时保存只是存下来并选中，不自动开始
@@ -1216,5 +1289,67 @@ public class MainPanels {
     private int dp(int v) {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
                 a.getResources().getDisplayMetrics());
+    }
+
+    /** 系统 CompositeTouchDelegate 是 hidden API，这里自己实现一个等价的复合委托。 */
+    private final class MultiTouchDelegate extends android.view.TouchDelegate {
+        private final java.util.List<android.view.TouchDelegate> delegates =
+                new java.util.ArrayList<android.view.TouchDelegate>();
+
+        MultiTouchDelegate() {
+            super(new android.graphics.Rect(), new android.view.View(a));
+        }
+
+        void add(android.view.TouchDelegate d) {
+            delegates.add(d);
+        }
+
+        @Override
+        public boolean onTouchEvent(android.view.MotionEvent ev) {
+            for (int i = delegates.size() - 1; i >= 0; i--) {
+                if (delegates.get(i).onTouchEvent(ev)) return true;
+            }
+            return false;
+        }
+    }
+
+    /**
+     * 视觉保持小巧，但把可点击区域扩到 48dp（Material 最小触摸目标）。
+     * 「！」「标签」这类按钮若直接恢复 Button 的 48dp 最小尺寸会撑成大方块、
+     * 挤走标题；TouchDelegate 让命中区变大而不改变绘制，两全其美。
+     * 必须等布局完成后再设置（此时才能拿到按钮在父容器里的真实坐标）。
+     */
+    private void enlargeTouchTarget(final View small, final View parent) {
+        parent.post(new Runnable() {
+            public void run() {
+                if (!small.isAttachedToWindow()) return;
+                android.graphics.Rect hit = new android.graphics.Rect();
+                small.getHitRect(hit);
+                int need = dp(48);
+                int grow = Math.max(0, (need - hit.height()) / 2);
+                if (grow > 0) {
+                    hit.top -= grow;
+                    hit.bottom += grow;
+                }
+                int growW = Math.max(0, (need - hit.width()) / 2);
+                if (growW > 0) {
+                    hit.left -= growW;
+                    hit.right += growW;
+                }
+                // 同一父容器只能挂一个 delegate：已有的要保留，否则后加的
+                // 会把先加的（如「场景」标签）顶掉，造成一半按钮点不动。
+                // CompositeTouchDelegate 是 hidden API 不能用，这里自建等价实现。
+                android.view.TouchDelegate old = parent.getTouchDelegate();
+                MultiTouchDelegate comp;
+                if (old instanceof MultiTouchDelegate) {
+                    comp = (MultiTouchDelegate) old;
+                } else {
+                    comp = new MultiTouchDelegate();
+                    if (old != null) comp.add(old);
+                    parent.setTouchDelegate(comp);
+                }
+                comp.add(new android.view.TouchDelegate(hit, small));
+            }
+        });
     }
 }

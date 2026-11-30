@@ -145,3 +145,26 @@ def detail(prof):
                                         prof.get("flap_blackout_sec", 2)))
     return " · ".join(bits) or "（不限制：所有流量原样直通）"
 
+
+def parse_custom_fields(raw, cur):
+    """把参数输入框的原始字符串读成 profile；填错的一项保留当前生效值。
+
+    返回 (prof, bad)。raw/cur 都是 {key: value}（raw 为字符串，cur 为数值）。
+    非法值与越界值一律回退到 cur 的当前值，绝不静默归零：0 是合法的
+    「不限制」，把填错的限速悄悄改成 0 等于改掉了用户配好的策略且不留痕迹。
+
+    纯函数，不碰 Tk，便于 pytest 直接覆盖。
+    """
+    prof, bad = {}, []
+    for key, label, _unit, top in FIELDS:
+        try:
+            val = float(raw.get(key, ""))
+            if not 0 <= val <= top:
+                raise ValueError("out of range")
+            prof[key] = val
+        except (TypeError, ValueError):
+            bad.append(label)
+            old = cur.get(key, 0)
+            prof[key] = max(0, float(old) if old is not None else 0)
+    return prof, bad
+

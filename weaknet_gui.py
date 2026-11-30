@@ -147,10 +147,12 @@ from gui_usb import UsbMixin
 # 单独成模块后可以直接跑单测（tests/test_gui_text.py），也把主文件从 3,616 行
 # 降下来。这里用显式导入而不是 import *，避免把 tk / weaknet 悄悄带进命名空间。
 from gui_text import (SHORT, FIELDS, fmt_rate, fmt_bytes, summarize,  # noqa: F401
-                      detail, _cap_name_var)
+                      detail, parse_custom_fields, _cap_name_var)
 # 视图模型层：refresh 里「该显示什么」是纯函数，这里只负责「怎么改控件」。
 # 纯逻辑单独成模块后可以脱离 Tk 单测（tests/test_gui_state.py）。
 import gui_state as S
+# 键盘快捷键规格：按什么键 → 触发哪个动作，纯数据可单测。
+import gui_keys as K
 # 刷新帧统计：口径与 Android FrameStats 一致，纯逻辑可单测。
 import gui_perf as P
 # 测试报告：把状态快照渲染成开发可读的 Markdown，纯逻辑可单测。
@@ -250,6 +252,7 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
         self._build_log()        # 右栏：日志吃掉剩下的高度
 
         root.protocol("WM_DELETE_WINDOW", self.on_close)
+        self._bind_shortcuts()
         self.refresh()
         # 开着界面就先把设备列出来：插上手机进来看一眼就知道有没有被认到。
         # 用 quiet —— 没装 adb 是很常见的情况，启动时弹窗只会打扰人
@@ -258,6 +261,110 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
         # 等窗口稳定后再查，别跟启动阶段的端口/USB 初始化抢时间；
         # 查不到（断网、GitHub 限流）就安安静静保持灰色，不弹任何窗。
         root.after(1500, self._queue_update_check)
+
+    # ---------------- 键盘快捷键 ----------------
+
+    def _bind_shortcuts(self):
+        """把规格表里的快捷键绑到全局（bind_all：焦点在哪个控件都能触发）。
+
+        守卫放在 _shortcut() 里统一做，不在每条 lambda 里重复：
+        * 焦点在输入框时不劫持，否则打字时按 Ctrl+A/C/V 会被抢走；
+        * 有二级窗口（说明 / 共享 / 组合编辑器…）打开时不触发主窗动作；
+        * 正在关闭时不再响应。
+        """
+        for seq, action, _shown, _desc in K.SHORTCUTS:
+            self.root.bind_all(seq, lambda _e, a=action: self._shortcut(a))
+
+    def _any_dialog_open(self):
+        """是否有模态/二级窗口正开着（这些窗口自己处理按键，主窗快捷键让路）。"""
+        for name in ("notes_win", "param_win", "scope_win", "share_win",
+                     "combo_win", "combo_notes_win", "keys_win"):
+            win = getattr(self, name, None)
+            try:
+                if win is not None and win.winfo_exists() and win.winfo_viewable():
+                    return True
+            except Exception:
+                pass
+        return False
+
+    def _shortcut(self, action):
+        """统一快捷键入口：过守卫后才调用对应动作方法。"""
+        if getattr(self, "_closing", False) or self._any_dialog_open():
+            return
+        try:
+            focused = self.root.focus_get()
+            if focused is not None and K.is_text_widget(focused.winfo_class()):
+                return
+        except Exception:
+            pass
+        fn = getattr(self, action, None)
+        if callable(fn):
+            fn()
+
+    def toggle_diag(self, _event=None):
+        """展开 / 收起顶栏的连接与本机设置区（按钮点击与 Ctrl+D 共用）。"""
+        if self._diag_body.winfo_manager():
+            self._diag_body.pack_forget()
+            self._diag_arrow.config(text="▸")
+        else:
+            # 必须插到统计行之前：diag 在统计行之前创建但从没 pack 过，
+            # 直接 pack 会追加到 top 末尾，展开后跑到统计下面、和折叠条分离。
+            self._diag_body.pack(fill="x", padx=14, pady=(4, 0),
+                                 before=self._stat_row)
+            self._diag_arrow.config(text="▾")
+
+    def show_shortcuts(self):
+        """快捷键说明窗：让键盘路径可被发现，而不是藏在代码里。"""
+        win = getattr(self, "keys_win", None)
+        try:
+            if win is not None and win.winfo_exists():
+                win.lift()
+                return
+        except Exception:
+            pass
+        win = tk.Toplevel(self.root)
+        win.title("键盘快捷键")
+        win.configure(bg=CARD)
+        win.resizable(False, False)
+        win.transient(self.root)
+        tk.Label(win, text="键盘快捷键", font=FONT_B, bg=CARD, fg=TEXT).pack(
+            anchor="w", padx=18, pady=(16, 10))
+        for shown, desc in K.shortcut_rows():
+            row = tk.Frame(win, bg=CARD)
+            row.pack(fill="x", padx=18, pady=2)
+            key = tk.Label(row, text=shown, font=("Consolas", 10, "bold"),
+                           bg=FIELD, fg=ACCENT, width=12, anchor="w", padx=6, pady=3)
+            key.pack(side="left")
+            tk.Label(row, text=desc, font=FONT, bg=CARD, fg=TEXT,
+                     anchor="w").pack(side="left", padx=(10, 0))
+        tk.Label(win, text="输入框内打字时不触发；二级窗口打开时不触发。",
+                 font=FONT, bg=CARD, fg=MUTED).pack(anchor="w", padx=18,
+                                              pady=(12, 0))
+        tk.Button(win, text="知道了", font=FONT, bg=BTN2, fg=TEXT,
+                  relief="flat", padx=16, pady=5, cursor="hand2",
+                  command=self.close_shortcuts).pack(anchor="e", padx=18, pady=(14, 16))
+        win.bind("<Escape>", lambda _e: self.close_shortcuts())
+        win.protocol("WM_DELETE_WINDOW", self.close_shortcuts)
+        self.keys_win = win
+        try:                                    # 居中到主窗口上
+            self.root.update_idletasks()
+            rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
+            rw, rh = self.root.winfo_width(), self.root.winfo_height()
+            win.geometry("+%d+%d" % (max(0, rx + (rw - 420) // 2),
+                                     max(0, ry + (rh - 330) // 2)))
+        except Exception:
+            pass
+        win.deiconify()
+
+    def close_shortcuts(self):
+        win = getattr(self, "keys_win", None)
+        if win is None:
+            return
+        try:
+            if win.winfo_exists():
+                win.destroy()
+        finally:
+            self.keys_win = None
 
     # ---------------- 界面搭建 ----------------
 
@@ -504,18 +611,42 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
                                     bg=CARD, fg=MUTED, cursor="hand2")
         self.lab_version.pack(side="left", padx=(8, 0))
         self.lab_version.bind("<Button-1>", lambda _e: self._on_version_click())
+        # 快捷键入口放在状态灯左侧：键盘路径要能被发现，但不抢主操作的位置。
+        tk.Button(head, text="⌨ 快捷键", font=FONT, bg=CARD, fg=MUTED,
+                  relief="flat", padx=8, pady=2, cursor="hand2",
+                  command=self.show_shortcuts).pack(side="right", padx=(0, 12))
         self.dot = tk.Label(head, text="● 服务运行中", font=FONT_B, bg=CARD, fg=OK)
         self.dot.pack(side="right")
 
-        info = tk.Frame(top, bg=CARD)
-        info.pack(fill="x", padx=14)
-        self.lab_proxy = tk.Label(info, text="", font=FONT, bg=CARD, fg=TEXT)
+        # 主操作行只留限速总开关——它是这个工具唯一的高频动作。
+        # 代理地址/控制接口/局域网/系统代理是诊断与一次性配置，默认收进
+        # 「连接与本机设置」折叠区，避免新手一进来先撞上四行技术信息。
+        # 控件引用全部保留（refresh_header 照常更新），只改 pack 显隐。
+        main_btns = tk.Frame(top, bg=CARD)
+        main_btns.pack(fill="x", padx=14, pady=(4, 0))
+        self.btn_run = tk.Button(main_btns, font=FONT_B, relief="flat", padx=14, pady=6,
+                                 cursor="hand2", command=self.toggle_run)
+        self.btn_run.pack(side="right")
+        self._sync_run_btn()
+
+        # 折叠条：点击展开诊断与本机设置
+        diag_head = tk.Frame(top, bg=CARD)
+        diag_head.pack(fill="x", padx=14, pady=(8, 0))
+        self._diag_arrow = tk.Label(diag_head, text="▸", font=FONT_B, bg=CARD, fg=MUTED)
+        self._diag_arrow.pack(side="left")
+        self._diag_title = tk.Label(diag_head, text="连接与本机设置（代理地址 / 控制接口 / 接管范围）",
+                                    font=FONT, bg=CARD, fg=MUTED, cursor="hand2")
+        self._diag_title.pack(side="left", padx=(4, 0))
+
+        diag = tk.Frame(top, bg=CARD)
+        self._diag_body = diag
+        self.lab_proxy = tk.Label(diag, text="", font=FONT, bg=CARD, fg=TEXT)
         self.lab_proxy.pack(anchor="w")
-        self.lab_ctrl = tk.Label(info, text="", font=FONT, bg=CARD, fg=MUTED)
+        self.lab_ctrl = tk.Label(diag, text="", font=FONT, bg=CARD, fg=MUTED)
         self.lab_ctrl.pack(anchor="w")
 
-        btns = tk.Frame(top, bg=CARD)
-        btns.pack(fill="x", padx=14, pady=10)
+        btns = tk.Frame(diag, bg=CARD)
+        btns.pack(fill="x", pady=(8, 0))
         self.btn_sys = tk.Button(btns, text="一键接管本机流量", font=FONT_B, bg=ACCENT,
                                  fg="white", relief="flat", padx=14, pady=6,
                                  cursor="hand2", command=self.toggle_sysproxy)
@@ -526,15 +657,16 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
         self.btn_lan.pack(side="left", padx=(8, 0))
         # 环境共享入口不在这里了：它共享的就是「我的自定义」里的场景，
         # 按钮跟着那张卡片的标题走（见 _build_mine），点一下弹出共享窗口。
-        # 限速总开关：启动后默认未开启，用户点了才生效（见 toggle_run）
-        self.btn_run = tk.Button(btns, font=FONT_B, relief="flat", padx=14, pady=6,
-                                 cursor="hand2", command=self.toggle_run)
-        self.btn_run.pack(side="right")
-        self._sync_run_btn()
+
+        for w in (diag_head, self._diag_arrow, self._diag_title):
+            w.bind("<Button-1>", self.toggle_diag)
+        # 默认收起：只有状态灯 + 开关 + 统计常显
+        self._diag_body.pack_forget()
 
         # 实时状态（并入顶栏，节省纵向空间）
         srow = tk.Frame(top, bg=CARD)
         srow.pack(fill="x", padx=14, pady=(0, 12))
+        self._stat_row = srow  # 折叠诊断区展开时插在它之前
         self.stat = {}
         for k, label in [("scene", "当前场景"), ("conns", "连接"), ("active", "活跃"),
                          ("down", "下行"), ("up", "上行"), ("gate", "闸门")]:
@@ -644,7 +776,7 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
         # on_toggle：卡片收起时把「参数说明」小窗一起关掉 —— 说明的对象都看不见了，
         # 还留一个窗口飘在旁边没有意义
         box = self._card_fold(self.col_left,
-                              "自定义参数（默认收起 · 点「应用」生效 · 0 表示不限制/关闭）",
+                              "自定义参数（默认收起 · 点「应用自定义参数」生效 · 0 表示不限制/关闭）",
                               collapsed=True, on_toggle=self.close_param_note)
         # 记下卡片本体，便于自检与外部展开/收起
         self.custom_card = self.root.nametowidget(box.winfo_parent())
@@ -685,8 +817,17 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
             tk.Label(cell, text=unit, font=FONT, bg=CARD, fg=MUTED).pack(side="left", padx=(4, 0))
             self.vars[key] = v
 
+        # 数值解析失败的行内提示（红色、就地显示，不用模态框打断）。
+        # 非法值一律保留上一份生效值，绝不静默改成 0 —— 0 是合法参数，
+        # 静默归零等于悄悄把用户的限速配置改成「直连」，且没有任何痕迹。
+        self.lab_custom_err = tk.Label(box, text="", font=FONT, bg=CARD,
+                                       fg=ERR, anchor="w", justify="left",
+                                       wraplength=430)
+        # 默认不 pack：空 Label 仍占一行高度，常驻会白白挤掉约 20px
+
         bar = tk.Frame(box, bg=CARD)
         bar.pack(fill="x", pady=(10, 0))
+        self._custom_bar = bar  # 错误提示插在按钮条之前
         tk.Button(bar, text="应用自定义参数", font=FONT_B, bg=ACCENT, fg="white",
                   relief="flat", padx=14, pady=5, cursor="hand2",
                   command=self.apply_custom).pack(side="left")
@@ -919,12 +1060,7 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
         if not name:
             messagebox.showinfo("我的自定义", "请先给这组参数起个名字，再点保存。")
             return
-        prof = {}
-        for key, _l, _u, _t in FIELDS:
-            try:
-                prof[key] = max(0, float(self.vars[key].get()))
-            except Exception:
-                prof[key] = 0
+        prof = self._read_custom_fields()[0]
         item, _items = W.upsert_user_preset(name, prof)
         W.log_event("config", "保存自定义场景：" + item["name"])
         self.mine_name.set("")
@@ -1628,12 +1764,7 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
 
     def apply_custom(self):
         prof = W.default_profile("自定义")
-        for key, _l, _u, _t in FIELDS:
-            try:
-                val = float(self.vars[key].get())
-            except Exception:
-                val = 0.0
-            prof[key] = max(0, val)
+        prof.update(self._read_custom_fields()[0])
         if prof["down_kbps"] <= 0 and prof["up_kbps"] <= 0 and prof["latency_down_ms"] <= 0 \
                 and prof["latency_up_ms"] <= 0 and prof["loss_pct"] <= 0 \
                 and prof["disconnect_pct"] <= 0 and prof["timeout_pct"] <= 0 \
@@ -1645,6 +1776,31 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
         W.log_event("config", ("应用自定义参数：" if applied
                                else "记下自定义参数（未开启限速，未生效）：") + prof["name"])
         self.refresh()
+
+    def _read_custom_fields(self):
+        """读自定义参数输入框；填错的一项保留当前生效值并在行内红字说明。
+
+        绝不静默归零：0 是合法参数，把非法输入当成 0 等于悄悄把用户配好的
+        限速改成「直连」，界面上还看不出改过。超出上限同样按填错处理。
+        返回 (prof, bad)，bad 为填错的参数标签列表。
+        """
+        raw = {key: self.vars[key].get() for key, _l, _u, _t in FIELDS}
+        prof, bad = parse_custom_fields(raw, W.G.profile)
+        for key, _l, _u, _t in FIELDS:
+            v = prof[key]
+            shown = str(int(v)) if float(v).is_integer() else str(v)
+            if shown != raw[key]:
+                self.vars[key].set(shown)  # 把回退后的实际值回填，用户看得见
+        if hasattr(self, "lab_custom_err"):
+            if bad:
+                self.lab_custom_err.config(
+                    text="填错的参数已保留原值（未生效）：%s。请填 0 到上限之间的数字。"
+                         % "、".join(bad))
+                if not self.lab_custom_err.winfo_manager():
+                    self.lab_custom_err.pack(fill="x", pady=(6, 0), before=self._custom_bar)
+            else:
+                self.lab_custom_err.pack_forget()
+        return prof, bad
 
     def load_current(self):
         p = W.G.profile
@@ -1750,6 +1906,7 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
             self.close_preset_notes()   # 场景说明只是只读参考，直接关掉即可
             self.close_param_note()     # 单个参数的「！」小窗同理
             self.close_combo_editor()   # 组合编辑器可能还开着（没保存的内容随之丢弃）
+            self.close_shortcuts()      # 快捷键说明窗
             try:
                 # 刚点「连接」就关窗：先让在途 adb 操作落地（最多 3 秒），
                 # 否则可能在进程退出后才把代理写进手机，没人再清
