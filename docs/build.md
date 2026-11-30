@@ -162,4 +162,8 @@ python -m pytest -m device    # 真机契约：先 set ANDROID_SERIAL=<adb devic
    （`9d80713c…` / `04e00ff5…`，两个都和真实资产不符，而当时全部测试是绿的）。
    脚本会直接打印「文档 X / 资产 Y」，照着改成资产那一侧。
 6. 发布页与 README 必须引用同一份最终上传文件，不要贴本机重打产物的指纹。
-7. 需要替换已发布文件时用新版本号 + 新标签，保留可追踪的变更记录。
+7. **创建 Release 时先以 `draft: true` 建草案，上传完 EXE/APK 后再 PATCH 成 `draft: false` 发布**。
+   不能一步建成正式版：`release-truth` 工作流监听 `release.published`，一旦发布就立刻跑
+   `--online`，此刻资产若还没传完，A3「表格里的每个文件都在 Release 里」会失败并让整个 job 变红
+   （v1.1.22 首次发布就踩了这个时序坑，重跑后才绿）。草案阶段不会触发 `release` 事件。
+8. 需要替换已发布文件时用新版本号 + 新标签，保留可追踪的变更记录。
