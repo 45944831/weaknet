@@ -649,16 +649,16 @@ class LossState:
         if rate_pct <= 0:
             self.bad = False
             return False
-        l = min(1.0, rate_pct / 100.0)
+        loss = min(1.0, rate_pct / 100.0)
         try:
             b = max(1, int(burst_len or 1))
         except (TypeError, ValueError):
             b = 1
-        if b <= 1 or l >= 1.0:
+        if b <= 1 or loss >= 1.0:
             self.bad = False
-            return True if l >= 1.0 else random.random() < l
+            return True if loss >= 1.0 else random.random() < loss
         p_bg = 1.0 / b
-        p_gb = min(1.0, l * p_bg / (1.0 - l))
+        p_gb = min(1.0, loss * p_bg / (1.0 - loss))
         if self.bad:
             if random.random() < p_bg:
                 self.bad = False

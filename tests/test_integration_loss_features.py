@@ -12,8 +12,6 @@
 刻意不用「观测到乱序」做断言：TCP 会重排，客户端拿到的字节流本来就该是有序的，
 「看到乱序」反而是缺陷。端到端能验证的是「乱序注入没把流搞坏」。
 """
-import socket
-
 import pytest
 
 from support import HttpReader, connect_via_proxy
@@ -46,7 +44,7 @@ def test_directional_loss_down_overrides_total(engine, http_origin):
     assert status == 200
     assert body == b"x" * (64 * 1024), "丢包不能损坏响应内容"
     # /big 一次性发完，代理按 64KB 分块，至少命中一次 stall
-    assert elapsed >= 0.08, "下行 100% 丢包只用了 %.3fs（方向项没生效）" % elapsed
+    assert elapsed >= 0.08, "下行 100 丢包只用了 %.3fs（方向项没生效）" % elapsed
 
 
 def test_directional_loss_up_does_not_stall_down(engine, http_origin):
