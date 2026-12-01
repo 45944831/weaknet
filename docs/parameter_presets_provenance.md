@@ -7,11 +7,13 @@
 
 ## 结论分级
 
-- **合理**（13 支）：wifi / 4g_weak / 5g / 5g_weak / wifi_weak / congestion（时延）/ high_loss /
+- **合理**（14 支）：wifi / 4g / 4g_weak / 5g / 5g_weak / wifi_weak / congestion（时延）/ high_loss /
   high_latency / highspeed_rail / elevator / flapping / blackhole / dns_fail / airplane
-- **数值偏保守 ×2，引用时注意**（2 支，**产品决策待定**）：
-  - `4g`：RTT 100ms vs 现网 LTE 30–50ms —— 若贴合现实改 20/30（RTT 50），既有基于 4g 的测试结论需重看
+- **数值偏保守，引用时注意**（1 支，**产品决策待定**）：
   - `satellite`：RTT 1400ms vs GEO 单程 250ms（天通一号实测往返 600–700ms）—— 若为「双跳/星间链路」极端档请在文案注明，否则改 350/350（RTT 700）
+- **已按现网实测修正**（1 支，2026-11 月报 F6）：
+  - `4g`：原 40/60（RTT 100ms）是现网中位（中国 37–48ms）的 2–3.4 倍，已改 **20/30（RTT 50ms）**；
+    依据是下方「现网 LTE 实测口径 30–50ms」一行。既有基于旧 4g 档的测试结论需按新口径重看
 - **带宽取值说明**：`wifi` 50Mbps 偏低于 Wi-Fi 5 实测 100–400Mbps（保守，可用）；
   `congestion` 512kbps 属「极端拥塞」档；`satellite` 2Mbps 更像窄带卫星，宽带卫星为 10–50Mbps
 - **丢包率**：全部在压测常用区间（1–30%），无需改。注意「丢包」实现为停顿（stall_ms），

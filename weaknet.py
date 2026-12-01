@@ -559,7 +559,15 @@ PRESET_SHORT = {p["key"]: p.get("short") or p["name"] for p in SPEC["presets"]}
 PRESET_NOTES = dict(SPEC["notes"])
 PARAM_SPECS = [dict(p) for p in SPEC["params"]]
 PARAM_DEFAULTS = {p["key"]: p["default"] for p in PARAM_SPECS}
+# 参数下限：目前只有「丢包突发」不是 0（0 块没有意义）。单独给一份是为了
+# 不动 FIELDS 的元组结构 —— 那份结构被 GUI 与多个测试按 4 元组解包。
+PARAM_MINS = {p["key"]: int(p.get("min", 0) or 0) for p in PARAM_SPECS}
 PARAM_NOTES = dict(SPEC["param_notes"])
+# 接管范围：Windows 与 Android 各一句，都来自 spec.json 的 scope 段。
+# 分开写是因为两端能力本来就不同（Windows 只有 TCP 代理，Android 有 TUN），
+# 合成一句必然有一端说错 —— 而这句话恰恰是用来防止误读结论的。
+SCOPE_WIN = (SPEC.get("scope") or {}).get("win", "")
+SCOPE_ANDROID = (SPEC.get("scope") or {}).get("android", "")
 PROF_LIMITS = {p["key"]: int(p["max"]) for p in PARAM_SPECS}
 DEFAULT_PROFILE_NAME = PRESETS.get("direct", ("直连（不限制）",))[0]
 
@@ -611,20 +619,88 @@ def default_profile(name=None):
     return prof
 
 
+class LossState:
+    """丢包判定：方向 + 突发相关性（每条连接每个方向一份）。
+
+    为什么不用「命中后连续 N 块都丢」的计数器：那样会把长期丢包率一起放大
+    N 倍（5% × 突发 10 块 = 实际 50%），「丢包率」就不再是丢包率了。
+    这里用两状态马尔可夫链：好→坏概率 p_gb、坏→好概率 p_bg = 1/突发块数，
+    平稳分布下坏状态占比恰好等于设定丢包率 —— 突发只改分布，不改总量。
+    平均突发长度 = 1/p_bg = 设定的块数。
+    """
+
+    __slots__ = ("bad", "gen")
+
+    def __init__(self):
+        self.bad = False
+        self.gen = -1
+
+    def reset(self):
+        """切场景 / 重连时清状态，别把上一段的坏状态带进来"""
+        self.bad = False
+
+    def hit(self, rate_pct, burst_len=1, gen=0):
+        # 代数变化 = 切了场景：清掉上一段的「坏」状态。
+        # 实例分散在每条连接里没法集中遍历，改成调用时自带代数、这里顺手比对。
+        # gen<=0 的调用（单测里的无参调用）不会误清：首次 -1→0 清一次，之后稳定。
+        if gen != self.gen:
+            self.gen = gen
+            self.bad = False
+        if rate_pct <= 0:
+            self.bad = False
+            return False
+        l = min(1.0, rate_pct / 100.0)
+        try:
+            b = max(1, int(burst_len or 1))
+        except (TypeError, ValueError):
+            b = 1
+        if b <= 1 or l >= 1.0:
+            self.bad = False
+            return True if l >= 1.0 else random.random() < l
+        p_bg = 1.0 / b
+        p_gb = min(1.0, l * p_bg / (1.0 - l))
+        if self.bad:
+            if random.random() < p_bg:
+                self.bad = False
+        elif random.random() < p_gb:
+            self.bad = True
+        return self.bad
+
+
+def loss_rate(prof, direction):
+    """该方向实际生效的丢包率（%）。
+
+    方向项 > 0 时覆盖总丢包率，= 0 表示沿用 —— 于是「上行 0 / 下行 5%」
+    也能表达：把总丢包率填 0，只填下行丢包。两端同一套口径
+    （Java 端 Profile.lossRateUp / lossRateDown）。
+    """
+    key = "loss_up_pct" if direction == "up" else "loss_down_pct"
+    try:
+        v = float(prof.get(key) or 0)
+    except (TypeError, ValueError):
+        v = 0.0
+    if v > 0:
+        return v
+    try:
+        return float(prof.get("loss_pct") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def has_limits(prof):
     """这组参数是否真的会「动」流量（与全默认的直连有没有区别）。
 
     用来推断限速总开关的语义：应用了带内容的场景就等于把限速打开，
     回到全零就等于是关掉。这样网页 / GUI / 接口三个入口不用各自维护一份状态。
 
-    ``stall_ms`` 与 ``flap_blackout_sec`` 不算：前者只在 loss_pct>0 时才被
-    用到，后者只在 flap_sec>0 时才被用到 —— 单独改这两项不会改变任何流量，
-    与 Java 端 Profile.hasLimits() 的口径保持一致（否则同一份参数在两端
-    会得出「有没有在限速」的不同结论）。
+    ``stall_ms`` / ``flap_blackout_sec`` / ``loss_burst_len`` 不算：前两个分别
+    只在 loss_pct>0、flap_sec>0 时才被用到，第三个只改变丢包的「分布」而不改变
+    总量 —— 单独改这三项不会改变任何流量，与 Java 端 Profile.hasLimits() 的
+    口径保持一致（否则同一份参数在两端会得出「有没有在限速」的不同结论）。
     """
     d = default_profile()
     for k, dv in d.items():
-        if k in ("name", "stall_ms", "flap_blackout_sec"):
+        if k in ("name", "stall_ms", "flap_blackout_sec", "loss_burst_len"):
             continue
         if prof.get(k, dv) != dv:      # 缺项按默认值算，部分字典也能判定
             return True
@@ -793,7 +869,9 @@ def _norm_user_profile(name, prof):
     p = default_profile(name)
     for k, v in (prof or {}).items():
         if k in p and k != "name" and isinstance(v, (int, float)) and not isinstance(v, bool):
-            p[k] = min(max(0, v), PROF_LIMITS.get(k, v))
+            # 下限也来自 spec：目前只有「丢包突发」不是 0，夹到 0 会让
+            # 「1 块 = 不聚合」的语义变成「0 块」，引擎侧还得再兜一次
+            p[k] = min(max(PARAM_MINS.get(k, 0), v), PROF_LIMITS.get(k, v))
     return p
 
 
@@ -2369,7 +2447,13 @@ class DelayLine:
 
     MAX_BLOCKS = 64             # 在途块数上限（64KB × 64 ≈ 4MB），兼作背压阈值
 
-    __slots__ = ("writer", "q", "task", "pending", "label", "dead")
+    # 被「乱序」押住的块最多等这么久。没有这个上限，一段数据的最后一块如果
+    # 正好命中乱序，就再也等不到「下一块」来把它放出去 —— 表现为响应尾部
+    # 永远不返回（连接挂着、界面转圈），是比乱序本身严重得多的问题。
+    HOLD_SEC = 0.04
+
+    __slots__ = ("writer", "q", "task", "pending", "label", "dead",
+                 "_held", "_held_task")
 
     def __init__(self, writer, label=""):
         self.writer = writer
@@ -2378,6 +2462,8 @@ class DelayLine:
         self.pending = 0
         self.label = label
         self.dead = False       # 投递协程已退出：此后 submit 直接丢弃，绝不再阻塞
+        self._held = None       # 被乱序押住的一块：(data, delay, gen)
+        self._held_task = None  # 押住超时的兜底定时器
 
     def start(self):
         self.task = asyncio.create_task(self._run())
@@ -2385,7 +2471,7 @@ class DelayLine:
 
     def _idle(self):
         """没有「排在自己前面、但还没真正写出」的数据 —— 此时才配走零延迟快路径"""
-        return self.pending == 0 and self.q.empty()
+        return self.pending == 0 and self.q.empty() and self._held is None
 
     def _peer_alive(self):
         """写目标是否已经不可写。
@@ -2438,6 +2524,7 @@ class DelayLine:
         队列满时生产者阻塞在 q.put 上；get_nowait 会唤醒等待中的 putter，
         所以「消费者退出后生产者永久挂起」这条路在这里被拆掉。
         """
+        self._drop_held()
         while True:
             try:
                 item = self.q.get_nowait()
@@ -2445,6 +2532,73 @@ class DelayLine:
                 return
             if item is not None:
                 self.pending = max(0, self.pending - len(item[0]))
+
+    # ------------------------------------------------------------------ 乱序
+    #
+    # 乱序为什么不复用抖动：抖动只改「到期时间」，而本队列是 FIFO，写出顺序
+    # 永远等于入队顺序 —— 抖动再大也只会让所有块一起晚，产生不了乱序。
+    # 真正要换顺序，只能在入队顺序上动手：把这一块先押住，等下一块入队之后
+    # 再把它放出去，于是它排到了下一块后面（相邻交换，深度 1）。
+    #
+    # 为什么只押一块：TCP 对乱序的容忍是有限度的，深度 1 已经足以触发
+    # 重复 ACK / 快速重传；押得越多，越接近「丢包」，反而分不清是哪个问题。
+
+    def _hold(self, data, delay, gen):
+        """把这一块押住，等下一块入队时再放行（乱序深度 1）"""
+        self.pending += len(data)
+        self._held = (data, delay, gen)
+        if self._held_task is None or self._held_task.done():
+            self._held_task = asyncio.create_task(self._flush_held_later())
+
+    async def _flush_held_later(self):
+        """押太久了就自己放出去。
+
+        一段数据只有一块、或后面紧跟 EOF 时，「下一块」永远不会来。没有这条
+        兜底，被押住的那块就只能等到连接关闭被丢弃 —— 用户看到的是响应尾部
+        丢了，却查不出任何报错。
+        """
+        try:
+            await asyncio.sleep(self.HOLD_SEC)
+        except asyncio.CancelledError:
+            return
+        if self.dead or self._held is None:
+            return
+        self._flush_held()
+
+    def _flush_held(self):
+        """把押住的块按原延迟入队（调用方保证「下一块已经排在它前面」）"""
+        item = self._held
+        if item is None:
+            return
+        self._held = None
+        data, delay, gen = item
+        try:
+            self.q.put_nowait((data, time.monotonic() + delay, gen))
+        except asyncio.QueueFull:
+            # 队列满：与其它丢弃路径一致，回收计数后放弃这一块
+            self.pending = max(0, self.pending - len(data))
+
+    def _release_held(self):
+        """下一块已入队，把押住的那块放到它后面"""
+        if self._held is None:
+            return
+        t = self._held_task
+        self._held_task = None
+        if t is not None and not t.done():
+            t.cancel()
+            self._schedule_reap(t)
+        self._flush_held()
+
+    def _drop_held(self):
+        item = self._held
+        self._held = None
+        t = self._held_task
+        self._held_task = None
+        if t is not None and not t.done():
+            t.cancel()
+            self._schedule_reap(t)
+        if item is not None:
+            self.pending = max(0, self.pending - len(item[0]))
 
     @staticmethod
     def _schedule_reap(t):
@@ -2488,7 +2642,7 @@ class DelayLine:
         """
         self._mark_dead()
 
-    async def submit(self, data, delay, gen):
+    async def submit(self, data, delay, gen, reorder=False):
         # 生产端也要检查：消费者死掉后若只靠「submit 直接丢弃」，pipe 仍会
         # 一直从上游读、一路丢到 EOF，限速桶被无意义占用。这里收敛成一次
         # ConnectionError，让 run_tunnel 走 hard_stop 把整条连接拆掉。
@@ -2500,6 +2654,12 @@ class DelayLine:
             raise ConnectionError("writer already closed")
         if self.dead:
             return
+        if reorder and self._held is None:
+            # 押住这一块，等下一块入队后再放出去 —— 于是它排到了下一块后面。
+            # 已经在押着的时候不再押第二块：一个槽位就够表达「相邻交换」，
+            # 两个槽位会让顺序变得难以推理，收益却接近于零。
+            self._hold(data, delay, gen)
+            return
         if delay <= 0 and self._idle():
             # 零延迟且无在途数据：直接写。直连档靠这条快路径保持满速，不被队列调度拖慢
             await self._flush(data)
@@ -2509,6 +2669,8 @@ class DelayLine:
         if self.dead:
             # 入队期间消费者退出：本块不会再有人投递，立即回收计数
             self._drain()
+            return
+        self._release_held()
 
     async def _run(self):
         try:
@@ -2568,6 +2730,9 @@ class DelayLine:
         if t is None:
             return
         self.task = None
+        # 收尾前把被乱序押住的那块排进去：它一直没等到「下一块」，
+        # 不主动放行就会随连接关闭被丢掉（响应尾部的最后一块最容易命中）。
+        self._flush_held()
         if self.dead or t.done():
             # 消费者已经没了：没有排空的可能，立刻返回（旧实现在这里会永久阻塞）
             self._drain()
@@ -2610,6 +2775,9 @@ async def pipe(reader, writer, prof, direction, ctx):
     # （iperf3 -P 8 收尾时成片 `Task was destroyed but it is pending!`）。
     rate_key = "up_kbps" if direction == "up" else "down_kbps"
     dl = DelayLine(writer, ctx.label).start()
+    # 丢包状态按「这条连接 + 这个方向」各一份：突发是时间上相关的，
+    # 共用一份会把两条无关连接的丢包串在一起，突发长度也就失真了。
+    loss = LossState()
     try:
         while True:
             try:
@@ -2638,8 +2806,11 @@ async def pipe(reader, writer, prof, direction, ctx):
                 else:
                     bucket.sync(prof.get(rate_key, 0))   # 停止/放宽限速后立即恢复全速
                 await bucket.consume(n)
-            # 丢包 -> 表现为一段时间的传输停顿（TCP 重传效果）
-            if prof["loss_pct"] and random.random() * 100 < prof["loss_pct"]:
+            # 丢包 -> 表现为一段时间的传输停顿（TCP 重传效果）。
+            # 直通连接不吃任何弱网参数，这里也必须跳过：否则「接管范围」之外的
+            # 程序照样会被停住，与「原样直通」的承诺矛盾。
+            if not ctx.fixed and loss.hit(loss_rate(prof, direction),
+                                          prof.get("loss_burst_len", 1), G.gen):
                 await nap(prof["stall_ms"] / 1000.0 * (0.5 + random.random()), G.gen)
                 prof = G.profile
             # 随机断连 -> 立即掐断整条连接（两侧 RST/FIN）
@@ -2650,7 +2821,9 @@ async def pipe(reader, writer, prof, direction, ctx):
             # 延迟：每块数据都注入，而不是只在建连时注入一次。
             # 只在建连时等一次的话，HTTP keep-alive / 视频流 / WebSocket 这类
             # 长连接里除了第一个请求，后面的数据全是零延迟，延迟参数等于没设。
-            await dl.submit(data, _latency_delay(prof, direction), G.gen)
+            rp = prof.get("reorder_pct", 0) or 0
+            await dl.submit(data, _latency_delay(prof, direction), G.gen,
+                            reorder=bool(rp) and random.random() * 100 < rp)
     except Abort:
         dl.abort()
         raise
@@ -3086,6 +3259,8 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
     下行延迟 + 下行带宽，切场景对已在途的连接立即生效（每块重读 G.profile）。
     """
     dl = DelayLine(c_writer, ctx.label).start()
+    # 这条连接的下行丢包状态（突发相关性要跨块保持，见 LossState）
+    loss = LossState()
     cur_target = None
     client_keep = True
 
@@ -3122,7 +3297,7 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
         # 与 pipe() 相同的丢包/断连判定：明文 keep-alive 的 GET/HEAD/DELETE
         # 过去只吃带宽+延迟，完全不吃 loss_pct/disconnect_pct，故障计数与
         # 实际表现不一致。每块重读 G.profile，切场景立即生效。
-        if p["loss_pct"] and random.random() * 100 < p["loss_pct"]:
+        if loss.hit(loss_rate(p, "down"), p.get("loss_burst_len", 1), G.gen):
             await nap(p["stall_ms"] / 1000.0 * (0.5 + random.random()), G.gen)
             p = G.profile
         if p["disconnect_pct"] and random.random() * 100 < p["disconnect_pct"]:
@@ -3134,7 +3309,9 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
             bucket.sync(p.get("down_kbps", 0))
             await bucket.consume(len(block))
         G.bytes_down += len(block)
-        await dl.submit(block, _latency_delay(p, "down"), G.gen)
+        rp = p.get("reorder_pct", 0) or 0
+        await dl.submit(block, _latency_delay(p, "down"), G.gen,
+                        reorder=bool(rp) and random.random() * 100 < rp)
         ctx.touch()
 
     try:
@@ -4949,6 +5126,9 @@ def status_payload():
         },
         "inbox_count": len(G.inbox),
         "spec_hash": SPEC_HASH,
+        # 接管范围（本端口径）：报告用它写进「口径说明」。放进快照而不是让
+        # report_gen 直接读 spec，是因为 report_gen 刻意不依赖引擎全局状态。
+        "scope_note": SCOPE_WIN,
     }
 
 

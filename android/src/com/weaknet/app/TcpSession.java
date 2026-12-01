@@ -46,6 +46,10 @@ public class TcpSession {
     private boolean upFin = false;
     private boolean downFin = false;
 
+    /** 丢包状态：上下行各一份（突发是时间相关的，共用一份会把两个方向串味） */
+    private final LossState lossUp = new LossState();
+    private final LossState lossDown = new LossState();
+
     private Socket socket;
     private OutputStream sout;
     private InputStream sin;
@@ -316,7 +320,7 @@ public class TcpSession {
             }
             try {
                 Profile p = WeakNet.I.profile;
-                if (p.lossPct > 0 && Math.random() * 100 < p.lossPct) {
+                if (lossUp.hit(p.lossRateUp(), p.lossBurstLen, WeakNet.I.profileGen)) {
                     sleep((long) (p.stallMs * (0.5 + Math.random())));
                 }
                 if (p.disconnectPct > 0 && Math.random() * 100 < p.disconnectPct) {
@@ -327,6 +331,8 @@ public class TcpSession {
                 }
                 final byte[] data = payload;
                 final int len = payloadLen;
+                final boolean reorder = p.reorderPct > 0
+                        && Math.random() * 100 < p.reorderPct;
                 // 用 offer 而不是 post：本方法持有会话锁，既不能内联（job 里会
                 // awaitGate，断网窗口最长等 120s，还会阻塞写 socket —— 跑在会话锁里
                 // 等于把整条连接和 TUN 分发线程一起冻住），也不能阻塞等容量
@@ -347,7 +353,7 @@ public class TcpSession {
                             close();
                         }
                     }
-                }, len)) {
+                }, len, reorder)) {
                     WeakNet.I.log("loss", "上行延迟队列已满，丢弃 " + len + " 字节");
                     return;
                 }
@@ -420,7 +426,7 @@ public class TcpSession {
                 if (n < 0) { releaseBuf(slot); break; }
                 lastActive = System.currentTimeMillis();
                 Profile p = WeakNet.I.profile;
-                if (p.lossPct > 0 && Math.random() * 100 < p.lossPct) {
+                if (lossDown.hit(p.lossRateDown(), p.lossBurstLen, WeakNet.I.profileGen)) {
                     sleep((long) (p.stallMs * (0.5 + Math.random())));
                 }
                 if (p.disconnectPct > 0 && Math.random() * 100 < p.disconnectPct) {
@@ -430,6 +436,8 @@ public class TcpSession {
                     close();
                     return;
                 }
+                final boolean reorder = p.reorderPct > 0
+                        && Math.random() * 100 < p.reorderPct;
                 final int len = n;
                 final long d = dueDelay(false);
                 final long seqAt;
@@ -468,7 +476,7 @@ public class TcpSession {
                             releaseBuf(slot);
                         }
                     }
-                }, len);
+                }, len, reorder);
             }
         } catch (Exception e) {
             // ignore

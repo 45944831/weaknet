@@ -249,9 +249,12 @@ def check_static(spec):
     # 断言，但如果只改一端，同一份测试在两台机器上会给出不同解释。
     py_caveats = py_string_list(read(REPORT_PY_PATH), "CAVEATS")
     j_caveats = string_array(read(REPORT_JAVA_PATH), "CAVEATS")
-    rec("A12 两端报告口径说明（CAVEATS）5 条逐字一致",
+    # 条数不写死：口径说明会随实现补条目（乱序、方向丢包、突发都是后加的），
+    # 写死 5 只会让「补了一条正确的口径」表现为红灯。这里只守住两件事：
+    # 两端逐字一致、且不是空表。平台专属的接管范围不进 CAVEATS，单独走快照。
+    rec("A12 两端报告口径说明（CAVEATS）逐字一致",
         py_caveats is not None and j_caveats is not None
-        and len(py_caveats) == 5 and py_caveats == j_caveats,
+        and len(py_caveats) >= 5 and py_caveats == j_caveats,
         "Python %d 条 / Java %d 条%s"
         % (len(py_caveats or []), len(j_caveats or []),
            "" if py_caveats == j_caveats else "（内容不同）"))

@@ -31,9 +31,13 @@ FIELD_OF = {
     "latency_up_ms": "latencyUpMs",
     "latency_down_ms": "latencyDownMs",
     "jitter_ms": "jitterMs",
+    "reorder_pct": "reorderPct",
     "down_kbps": "downKbps",
     "up_kbps": "upKbps",
     "loss_pct": "lossPct",
+    "loss_up_pct": "lossUpPct",
+    "loss_down_pct": "lossDownPct",
+    "loss_burst_len": "lossBurstLen",
     "stall_ms": "stallMs",
     "disconnect_pct": "disconnectPct",
     "timeout_pct": "timeoutPct",
@@ -123,6 +127,11 @@ def build():
     A("    public static final int COMBO_EXAMPLE_COUNT = %d;" % len(combo["examples"]))
     A("    public static final String COMBO_DOC = %s;" % literal(combo_doc))
     A("    public static final String DEFAULT_PROFILE_NAME = %s;" % literal(default_name))
+    # 接管范围文案：Windows 与 Android 各一份。放在 spec 里是为了两端不会各写一句话、
+    # 久而久之漂移成两种口径（实测过一次：界面说「全部流量」，实现只管 TCP）。
+    A("    /** 本端的接管范围（用户可见文案，来自 spec.json 的 scope.android） */")
+    A("    public static final String SCOPE_NOTE = %s;"
+      % literal((spec.get("scope") or {}).get("android", "")))
     A("")
     A("    /** 出厂默认：seed 版本 + 5 支自定义场景 / 5 支弱网组合的 JSON 文本 */")
     A("    public static final String DEFAULT_SEED = %s;" % literal(defaults["seed"]))
@@ -211,6 +220,8 @@ def build():
       % ", ".join(literal(p.get("unit", "")) for p in params))
     A("    private static final int[] PARAM_MAX = {%s};"
       % ", ".join(str(int(p["max"])) for p in params))
+    A("    private static final int[] PARAM_MIN = {%s};"
+      % ", ".join(str(int(p.get("min", 0))) for p in params))
     A("    private static final int[] PARAM_DEFAULT = {%s};"
       % ", ".join(str(int(p["default"])) for p in params))
     A("")
@@ -253,6 +264,11 @@ def build():
     A("    public static int paramMax(String key) {")
     A("        int i = paramIdx(key);")
     A("        return i < 0 ? 0 : PARAM_MAX[i];")
+    A("    }")
+    A("")
+    A("    public static int paramMin(String key) {")
+    A("        int i = paramIdx(key);")
+    A("        return i < 0 ? 0 : PARAM_MIN[i];")
     A("    }")
     A("")
     A("    public static int paramDefault(String key) {")

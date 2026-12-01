@@ -26,6 +26,8 @@ public class Pipe {
         // 原来这里只在函数开头 Thread.sleep 一次：CONNECT 隧道里第一个请求之后
         // 完全零延迟（HTTPS / WebSocket 这类长连接延迟参数等于没设）。
         DelayLine dl = new DelayLine("pipe-" + (up ? "up" : "down"), 1 << 20);
+        // 丢包状态：这条隧道这个方向一份（突发相关性要跨块保持）
+        LossState loss = new LossState();
         try {
             byte[] buf = new byte[65536];
             while (true) {
@@ -35,10 +37,13 @@ public class Pipe {
                 else WeakNet.I.bytesDown.addAndGet(n);
 
                 Profile cur = WeakNet.I.profile;
-                // 丢包 -> 传输停顿
-                if (cur.lossPct > 0 && Math.random() * 100 < cur.lossPct) {
+                // 丢包 -> 传输停顿。方向取率：上行/下行可以各配一个丢包率，
+                // 方向项为 0 时沿用总丢包率（与桌面端 loss_rate 同一口径）。
+                if (loss.hit(up ? cur.lossRateUp() : cur.lossRateDown(), cur.lossBurstLen, WeakNet.I.profileGen)) {
                     Thread.sleep((long) (cur.stallMs * (0.5 + Math.random())));
                 }
+                final boolean reorder = cur.reorderPct > 0
+                        && Math.random() * 100 < cur.reorderPct;
                 // 随机断连 -> 掐断整条连接
                 if (cur.disconnectPct > 0 && Math.random() * 100 < cur.disconnectPct) {
                     WeakNet.I.log("disconnect", "模拟断连：" + ctx.label);
@@ -59,7 +64,7 @@ public class Pipe {
                             // 连接已断：忽略
                         }
                     }
-                }, n);
+                }, n, reorder);
             }
         } catch (Exception e) {
             // 连接关闭 / 中断

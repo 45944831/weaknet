@@ -508,7 +508,14 @@ public class ShareSheet {
         if (p.downKbps > 0) sb.append("↓").append(p.downKbps >= 1000 ? (p.downKbps / 1000) + "M" : p.downKbps + "k");
         if (p.upKbps > 0) sb.append(" ↑").append(p.upKbps >= 1000 ? (p.upKbps / 1000) + "M" : p.upKbps + "k");
         if (p.latencyDownMs > 0) sb.append(" 延迟").append(p.latencyDownMs).append("ms");
-        if (p.lossPct > 0) sb.append(" 丢包").append((long) p.lossPct).append("%");
+        double lUp = p.lossRateUp();
+        double lDown = p.lossRateDown();
+        if (lUp == lDown && lUp > 0) {
+            sb.append(" 丢包").append((long) lUp).append("%");
+        } else if (lUp > 0 || lDown > 0) {
+            sb.append(" 丢包").append((long) lUp).append("/").append((long) lDown).append("%");
+        }
+        if (p.reorderPct > 0) sb.append(" 乱序").append((long) p.reorderPct).append("%");
         return sb.length() > 0 ? sb.toString() : "不限制";
     }
 

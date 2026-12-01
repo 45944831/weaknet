@@ -3,7 +3,7 @@
 
 需求背景
 --------
-参数编辑界面有 13 行参数，每行末尾一个「！」。用户点开看到的就是这张注释表 ——
+参数编辑界面每个参数一行，每行末尾一个「！」。用户点开看到的就是这张注释表 ——
 漏一个参数、文案重复、两端文案不一致，表现都是「点开一片空白」或者
 「电脑上说是挂住，手机上说是立刻失败」。
 
@@ -14,7 +14,7 @@
 本测试覆盖
 ----------
 A  Python 侧数据：覆盖完整、长度够、无重复、分段、语义关键词
-B  Java 侧数据：能从 SpecGen.java 解析出 13 条，且与 Python 逐条一字不差
+B  Java 侧数据：能从 SpecGen.java 解析出全部条目，且与 Python 逐条一字不差
 C  界面接线：安卓参数行（MainPanels.FIELDS = SpecGen.fields()）与注释表对应
 D  预设注释里被顺手修正的一处数字（卫星链路的往返时间）
 """
@@ -189,7 +189,7 @@ def main():
     prof_src = read(os.path.join(ROOT, "android/src/com/weaknet/app/Profile.java"))
     spec_src = read(os.path.join(ROOT, "android/src/com/weaknet/app/SpecGen.java"))
     j_notes = parse_java_param_notes(spec_src)
-    ck("B1 能从 SpecGen.java 解析出 13 条注释", len(j_notes) == len(py_notes),
+    ck("B1 能从 SpecGen.java 解析出全部注释", len(j_notes) == len(py_notes),
        "解析到 %d 条 / 期望 %d 条" % (len(j_notes), len(py_notes)))
 
     only_py = sorted(set(py_notes) - set(j_notes))
@@ -212,9 +212,11 @@ def main():
     # ================= C：安卓参数行与注释表对应 =================
     mp_src = read(os.path.join(ROOT, "android/src/com/weaknet/app/MainPanels.java"))
     fkeys = parse_java_param_keys(spec_src)
-    ck("C1 SpecGen 生成 13 行参数定义，且界面直接取用",
-       len(fkeys) == 13 and "FIELDS = SpecGen.fields()" in mp_src,
-       "%d 行" % len(fkeys))
+    # 行数不再写死：参数表以 spec.json 为真源，加参数是正常的演进，
+    # 写死 13 只会让「加了一个参数」表现为一条莫名其妙的红灯。
+    ck("C1 SpecGen 生成参数定义行，且界面直接取用",
+       len(fkeys) == len(py_notes) and "FIELDS = SpecGen.fields()" in mp_src,
+       "%d 行 / 注释 %d 条" % (len(fkeys), len(py_notes)))
     ck("C2 参数行的 key 与注释表完全对应",
        set(fkeys) == set(py_notes) and len(set(fkeys)) == len(fkeys),
        "一致" if set(fkeys) == set(py_notes) else

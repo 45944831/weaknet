@@ -88,6 +88,25 @@ def fmt_bytes(n):
     return f"{n} B"
 
 
+def loss_pair(prof):
+    """(上行丢包率, 下行丢包率)：方向项为 0 时沿用总丢包率"""
+    return (W.loss_rate(prof, "up"), W.loss_rate(prof, "down"))
+
+
+def loss_text(prof, fmt="%g%%"):
+    """丢包的人话写法：双向相同只写一个数，单向只写方向，不同则分开写"""
+    up, down = loss_pair(prof)
+    if up <= 0 and down <= 0:
+        return ""
+    if up == down:
+        return "丢包 " + (fmt % up)
+    if down <= 0:
+        return "仅上行丢包 " + (fmt % up)
+    if up <= 0:
+        return "仅下行丢包 " + (fmt % down)
+    return "丢包 上 %s / 下 %s" % (fmt % up, fmt % down)
+
+
 def summarize(prof):
     """一行简述参数要点 —— 列表里只看名字分不清两条场景的差别"""
     bits = []
@@ -97,8 +116,11 @@ def summarize(prof):
     if prof.get("latency_down_ms") or prof.get("latency_up_ms"):
         bits.append("延迟 %s/%s ms" % (prof.get("latency_down_ms", 0),
                                        prof.get("latency_up_ms", 0)))
-    if prof.get("loss_pct"):
-        bits.append("丢包 %g%%" % prof["loss_pct"])
+    if prof.get("reorder_pct"):
+        bits.append("乱序 %g%%" % prof["reorder_pct"])
+    lt = loss_text(prof)
+    if lt:
+        bits.append(lt)
     if prof.get("disconnect_pct"):
         bits.append("断连 %g%%" % prof["disconnect_pct"])
     if prof.get("timeout_pct"):
@@ -127,8 +149,13 @@ def detail(prof):
                                               prof.get("latency_up_ms", 0)))
     if prof.get("jitter_ms"):
         bits.append("抖动 ±%g ms" % prof["jitter_ms"])
-    if prof.get("loss_pct"):
-        bits.append("丢包 %g%%" % prof["loss_pct"])
+    if prof.get("reorder_pct"):
+        bits.append("乱序 %g%%" % prof["reorder_pct"])
+    up, down = loss_pair(prof)
+    if up > 0 or down > 0:
+        bits.append(loss_text(prof))
+        if (prof.get("loss_burst_len") or 1) > 1:
+            bits.append("每次连续 %g 块" % prof["loss_burst_len"])
         # 卡顿时长只在丢包后生效（模拟 TCP 重传等待），单独列出来没意义
         if prof.get("stall_ms"):
             bits.append("丢包后停顿 %g ms" % prof["stall_ms"])
@@ -157,14 +184,15 @@ def parse_custom_fields(raw, cur):
     """
     prof, bad = {}, []
     for key, label, _unit, top in FIELDS:
+        lo = W.PARAM_MINS.get(key, 0)
         try:
             val = float(raw.get(key, ""))
-            if not 0 <= val <= top:
+            if not lo <= val <= top:
                 raise ValueError("out of range")
             prof[key] = val
         except (TypeError, ValueError):
             bad.append(label)
             old = cur.get(key, 0)
-            prof[key] = max(0, float(old) if old is not None else 0)
+            prof[key] = max(lo, float(old) if old is not None else 0)
     return prof, bad
 

@@ -74,6 +74,21 @@ public class DelayLine {
      *  不能用全局 q.isEmpty()—— 下行有积压时上行水位就永远得不到重置。 */
     private int queuedUp = 0;
     private int queuedDown = 0;
+    /** 被「乱序」押住的一块（每个方向一个槽位）：等下一块入队后再放到它后面 */
+    private Item heldUp = null;
+    private Item heldDown = null;
+    /** 押住的时刻：超过 HOLD_MS 还没等到下一块就自己放行 */
+    private long heldAtUp = 0;
+    private long heldAtDown = 0;
+
+    /**
+     * 押住多久还没等到下一块，就自己放出去。
+     *
+     * 没有这条兜底，一段数据的最后一块如果正好命中乱序，就再也等不到
+     * 「下一块」来把它放出去 —— 表现为响应尾部永远不返回（连接挂着、
+     * 界面转圈），比乱序本身严重得多。
+     */
+    private static final long HOLD_MS = 40;
 
     private int queued(int dir) {
         return dir == DIR_DOWN ? queuedDown : queuedUp;
@@ -111,6 +126,37 @@ public class DelayLine {
         else pendingUp += delta;
     }
 
+    private Item held(int dir) {
+        return dir == DIR_DOWN ? heldDown : heldUp;
+    }
+
+    private long heldAt(int dir) {
+        return dir == DIR_DOWN ? heldAtDown : heldAtUp;
+    }
+
+    /** 取出并清空该方向押住的块（没有则返回 null） */
+    private Item takeHeld(int dir) {
+        Item it = held(dir);
+        if (dir == DIR_DOWN) {
+            heldDown = null;
+            heldAtDown = 0;
+        } else {
+            heldUp = null;
+            heldAtUp = 0;
+        }
+        return it;
+    }
+
+    private void hold(int dir, Runnable job, int bytes) {
+        if (dir == DIR_DOWN) {
+            heldDown = new Item(0, 0, job, bytes, dir);
+            heldAtDown = System.currentTimeMillis();
+        } else {
+            heldUp = new Item(0, 0, job, bytes, dir);
+            heldAtUp = System.currentTimeMillis();
+        }
+    }
+
     /** 空闲这么久就撤掉线程：手机上同时挂着的连接可能有上百条，
      *  每条都常驻一个投递线程太浪费 —— 反正闲着也是闲着，真有包进来再拉起来。 */
     private static final long IDLE_EXIT_MS = 30000;
@@ -126,19 +172,42 @@ public class DelayLine {
     }
 
     void post(int dir, long delayMs, Runnable job, int bytes) {
-        if (delayMs <= 0) {
+        post(dir, delayMs, job, bytes, false);
+    }
+
+    /** 单方向实例（Pipe 每条隧道一个）用的简写 */
+    void post(long delayMs, Runnable job, int bytes, boolean reorder) {
+        post(DIR_UP, delayMs, job, bytes, reorder);
+    }
+
+    void post(int dir, long delayMs, Runnable job, int bytes, boolean reorder) {
+        if (delayMs <= 0 && !reorder) {
             // 不限延迟时直接同步跑：队列为空说明没有更早的包在等，不会打乱顺序。
             // 少了「入队 + 唤醒投递线程」这一来一回，直连档的吞吐能差出 30%。
             boolean inline = false;
             synchronized (lock) {
-                // inFlight>0 = 已出队的包 job 还在锁外跑，此时内联会让顺序颠倒，必须入队
-                inline = !closed && queued(dir) == 0 && inFlight(dir) == 0;
-                if (inline) setLastDue(dir, 0);
+                // inFlight>0 = 已出队的包 job 还在锁外跑，此时内联会让顺序颠倒，必须入队。
+                // 有押住的块时也不能内联：那条路不经过 enqueueLocked，押住的块就没人放行了。
+                inline = !closed && queued(dir) == 0 && inFlight(dir) == 0 && held(dir) == null;
+                if (inline) {
+                    setLastDue(dir, 0);
+                    // 内联的 job 也在锁外执行，必须计入在途：
+                    // 否则并发的第二个 post 看到 inFlight==0 会再次内联，
+                    // 两个 job 各跑各的，后发的可能先写完 —— 顺序就颠倒了。
+                    addInFlight(dir, 1);
+                }
             }
             if (inline) {
                 // 必须出了锁再跑：job 里会去拿 TcpSession 的锁，而提交方是拿着
                 // TcpSession 的锁来 post 的 —— 在锁里跑就是 AB-BA 死锁，整条连接卡死。
-                runQuietly(job);
+                try {
+                    runQuietly(job);
+                } finally {
+                    synchronized (lock) {
+                        addInFlight(dir, -1);
+                        lock.notifyAll();   // 唤醒正在等在途清空的投递线程
+                    }
+                }
                 return;
             }
         }
@@ -152,7 +221,7 @@ public class DelayLine {
                 }
                 if (closed) return;
             }
-            enqueueLocked(dir, delayMs, job, bytes);
+            enqueueLocked(dir, delayMs, job, bytes, reorder);
         }
     }
 
@@ -166,10 +235,14 @@ public class DelayLine {
      * 不回 ACK、让客户端按真实丢包重传，这与真实网络的拥塞行为一致。
      */
     boolean offer(int dir, long delayMs, Runnable job, int bytes) {
+        return offer(dir, delayMs, job, bytes, false);
+    }
+
+    boolean offer(int dir, long delayMs, Runnable job, int bytes, boolean reorder) {
         synchronized (lock) {
             if (closed) return false;
             if (maxPending > 0 && pending(dir) + bytes > maxPending) return false;
-            enqueueLocked(dir, delayMs, job, bytes);
+            enqueueLocked(dir, delayMs, job, bytes, reorder);
         }
         return true;
     }
@@ -187,20 +260,35 @@ public class DelayLine {
     }
 
     boolean tryPost(int dir, long delayMs, Runnable job, int bytes) {
+        return tryPost(dir, delayMs, job, bytes, false);
+    }
+
+    /** UDP 用：积压满了就丢弃而不是阻塞，同时支持乱序注入 */
+    boolean tryPost(int dir, long delayMs, Runnable job, int bytes, boolean reorder) {
         boolean inline;
         synchronized (lock) {
             if (closed) return false;
             if (maxPending > 0 && pending(dir) + bytes > maxPending) return false;
-            inline = delayMs <= 0 && queued(dir) == 0 && inFlight(dir) == 0;
+            // 带乱序时绝不内联：内联绕过 enqueueLocked，押住的块就没人放行了。
+            inline = delayMs <= 0 && !reorder && queued(dir) == 0
+                    && inFlight(dir) == 0 && held(dir) == null;
             if (inline) {
                 setLastDue(dir, 0);
+                addInFlight(dir, 1);   // 与 post() 同：内联 job 也要计入在途
             } else {
-                enqueueLocked(dir, delayMs, job, bytes);
+                enqueueLocked(dir, delayMs, job, bytes, reorder);
             }
         }
         if (inline) {
             // 与 post() 同理：job 必须在锁外跑，否则会和会话锁形成 AB-BA 死锁
-            runQuietly(job);
+            try {
+                runQuietly(job);
+            } finally {
+                synchronized (lock) {
+                    addInFlight(dir, -1);
+                    lock.notifyAll();
+                }
+            }
         }
         return true;
     }
@@ -214,17 +302,45 @@ public class DelayLine {
     }
 
     /** 调用方必须持有 lock */
-    private void enqueueLocked(int dir, long delayMs, Runnable job, int bytes) {
+    private void enqueueLocked(int dir, long delayMs, Runnable job, int bytes, boolean reorder) {
+        // 先把上一块押住的放出来：它要排在「当前这一块」之后，也就是相邻交换。
+        // 队列是按到期时间排序的，所以给它一个比当前块晚 1ms 的到期时间即可。
+        Item held = takeHeld(dir);
+
         long due = System.currentTimeMillis() + Math.max(0, delayMs);
         // 单调保序：新包不得早于已在队/在途的包到期（抖动是 ±jitter 的，
         // 放任的话后发的包可能先到期，投递顺序乱了 TCP 会当成重传全丢掉）
         if (queued(dir) == 0 && inFlight(dir) == 0) setLastDue(dir, 0);   // 基准已过去，重置
         long last = lastDue(dir);
         if (due < last) due = last;
-        setLastDue(dir, due);
+        // 水位必须覆盖「本轮入队的最晚到期时间」。有 held 块时它排在 due+1，
+        // 若水位只设 due，下一块会被钳制到 due 而不是 due+1 —— 两者到期时间
+        // 相同就按 seq 排，held 反而落到下一块后面，乱序深度从 1 放大到 2。
+        setLastDue(dir, held != null ? due + 1 : due);
+
+        if (held != null) {
+            // pending 在押住时已经计过，这里只补「在队数」
+            q.add(new Item(due + 1, seqGen++, held.job, held.bytes, dir));
+            addQueued(dir, 1);
+        }
+
+        if (reorder && held == null) {
+            // 押住这一块，等下一块入队后再放到它后面。已经在押着的时候不再押
+            // 第二块：一个槽位就够表达「相邻交换」，两个槽位会让顺序难以推理。
+            hold(dir, job, bytes);
+            addPending(dir, bytes);
+            ensureWorker();
+            return;
+        }
+
         q.add(new Item(due, seqGen++, job, bytes, dir));
         addQueued(dir, 1);
         addPending(dir, bytes);
+        ensureWorker();
+    }
+
+    /** 拉起投递线程（已活着就什么都不做） */
+    private void ensureWorker() {
         if (worker == null || !worker.isAlive()) {
             worker = new Thread(new Runnable() {
                 public void run() {
@@ -245,19 +361,32 @@ public class DelayLine {
         while (!closed) {
             Item it = null;
             synchronized (lock) {
+                // 押住的块超时了就先放出去，否则它要一直等到「下一块」才动
+                flushHeldLocked();
                 if (q.isEmpty()) {
                     if (System.currentTimeMillis() - lastBusy > IDLE_EXIT_MS) {
                         worker = null;      // 交还线程，下次 post 会重新拉起
                         return;
                     }
                     try {
-                        lock.wait(200);     // 空队列：保留轮询，承担空闲退线程的职责
+                        lock.wait(idleWaitMs());
                     } catch (InterruptedException e) {
                         return;
                     }
                     continue;
                 }
                 it = q.peek();
+                // 同方向还有在途 job（含内联的那个）没写完：先等它完成。
+                // 不等的话，后入队的包可能在内联 job 之前被写出去 —— 顺序颠倒。
+                // 只看队首方向：另一条流的在途 job 与本流无关，不该互相阻塞。
+                if (inFlight(it.dir) > 0) {
+                    try {
+                        lock.wait(50);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                    continue;
+                }
                 long w = it.due - System.currentTimeMillis();
                 if (w > 0) {
                     // 精确等到期：post/close 都会 notifyAll，不需要 200ms 轮询兜底
@@ -290,10 +419,43 @@ public class DelayLine {
         }
     }
 
+    /** 空队列时的等待时长：有押住的块就按它的剩余时间醒，否则 200ms 轮询 */
+    private long idleWaitMs() {
+        long now = System.currentTimeMillis();
+        long remain = Long.MAX_VALUE;
+        if (heldUp != null) remain = Math.min(remain, HOLD_MS - (now - heldAtUp));
+        if (heldDown != null) remain = Math.min(remain, HOLD_MS - (now - heldAtDown));
+        if (remain == Long.MAX_VALUE) return 200;
+        return Math.max(1, Math.min(200, remain));
+    }
+
+    /** 调用方必须持有 lock：把押超时的块放进队列 */
+    private void flushHeldLocked() {
+        long now = System.currentTimeMillis();
+        flushHeldOneLocked(DIR_UP, now);
+        flushHeldOneLocked(DIR_DOWN, now);
+    }
+
+    private void flushHeldOneLocked(int dir, long now) {
+        Item it = held(dir);
+        if (it == null) return;
+        if (now - heldAt(dir) < HOLD_MS) return;
+        takeHeld(dir);
+        long due = Math.max(now, lastDue(dir));
+        setLastDue(dir, due);
+        q.add(new Item(due, seqGen++, it.job, it.bytes, dir));
+        addQueued(dir, 1);
+        lock.notifyAll();
+    }
+
     void close() {
         closed = true;
         synchronized (lock) {
             q.clear();
+            heldUp = null;
+            heldDown = null;
+            heldAtUp = 0;
+            heldAtDown = 0;
             pendingUp = 0;
             pendingDown = 0;
             queuedUp = 0;

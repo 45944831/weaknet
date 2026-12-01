@@ -525,7 +525,7 @@ public class FloatWindow {
             v.put("rate_up", bps(ru));
             v.put("delay", p.latencyDownMs + "ms");
             v.put("jitter", p.jitterMs + "ms");
-            v.put("loss", trimNum(p.lossPct));
+            v.put("loss", lossShort(p));
             v.put("conn", String.valueOf(WeakNet.I.connActive.get()));
             v.put("total_down", bytes(dn));
             v.put("total_up", bytes(up));
@@ -601,6 +601,25 @@ public class FloatWindow {
         return s != null && s.length() > 0 ? s : key;
     }
 
+    /** 丢包的人话写法：双向相同只写一个数，单向/不等时分开写（与桌面版同口径） */
+    private static String lossText(Profile p) {
+        double up = p.lossRateUp();
+        double down = p.lossRateDown();
+        if (up <= 0 && down <= 0) return "";
+        if (up == down) return "丢包 " + trimNum(up) + "%";
+        if (down <= 0) return "仅上行丢包 " + trimNum(up) + "%";
+        if (up <= 0) return "仅下行丢包 " + trimNum(down) + "%";
+        return "丢包 上 " + trimNum(up) + "% / 下 " + trimNum(down) + "%";
+    }
+
+    /** 浮窗自定义模板里的 {loss}：越短越好，非对称时写「上2/下8」 */
+    private static String lossShort(Profile p) {
+        double up = p.lossRateUp();
+        double down = p.lossRateDown();
+        if (up == down) return trimNum(up);
+        return "上" + trimNum(up) + "/下" + trimNum(down);
+    }
+
     private String lineText(String id, Profile p, double rd, double ru,
                             long dn, long up, long now, java.util.Map<String, String> v) {
         if ("limit".equals(id)) return "限速 ↓" + kbps(p.downKbps) + " ↑" + kbps(p.upKbps);
@@ -616,9 +635,14 @@ public class FloatWindow {
                 if (p.jitterMs > 0) sb.append("±").append(p.jitterMs);
                 sb.append("ms");
             }
-            if (p.lossPct > 0) {
+            String lt = lossText(p);
+            if (lt.length() > 0) {
                 if (sb.length() > 0) sb.append(" · ");
-                sb.append("丢包 ").append(trimNum(p.lossPct)).append("%");
+                sb.append(lt);
+            }
+            if (p.reorderPct > 0) {
+                if (sb.length() > 0) sb.append(" · ");
+                sb.append("乱序 ").append(trimNum(p.reorderPct)).append("%");
             }
             if (p.disconnectPct > 0) {
                 if (sb.length() > 0) sb.append(" · ");

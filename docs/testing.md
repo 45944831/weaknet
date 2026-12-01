@@ -52,8 +52,8 @@ cd android
 sh _jw/run.sh
 ```
 
-27 套测试类，覆盖令牌桶、延迟队列、参数夹取、MTU、组合计划、控制口 Host 校验、
-共享鉴权等。CI 的 `lint-and-java` job 会跑同一份脚本。
+28 套测试类，覆盖令牌桶、延迟队列、乱序注入、丢包分布模型、参数夹取、MTU、
+组合计划、控制口 Host 校验、共享鉴权等。CI 的 `lint-and-java` job 会跑同一份脚本。
 
 套件清单以 `_jw/run.sh` 的 `for T in ...` 为唯一来源：`tests/_t_release.py` 会
 双向核对「清单里写的」与「磁盘上有的」，新增测试文件忘了列入会被它判失败 ——

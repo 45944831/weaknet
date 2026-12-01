@@ -10,9 +10,17 @@ public class Profile {
     public int latencyUpMs = SpecGen.paramDefault("latency_up_ms");
     public int latencyDownMs = SpecGen.paramDefault("latency_down_ms");
     public int jitterMs = SpecGen.paramDefault("jitter_ms");
+    /** 乱序率：按概率把一块排到下一块后面（与抖动的「只推后」不是一回事） */
+    public double reorderPct = SpecGen.paramDefault("reorder_pct");
     public int downKbps = SpecGen.paramDefault("down_kbps");   // 0 = 不限
     public int upKbps = SpecGen.paramDefault("up_kbps");
+    /** 双向丢包率：方向项为 0 时，两个方向都沿用这一项 */
     public double lossPct = SpecGen.paramDefault("loss_pct");
+    /** 方向丢包：0 = 沿用 lossPct；>0 时只覆盖本方向 */
+    public double lossUpPct = SpecGen.paramDefault("loss_up_pct");
+    public double lossDownPct = SpecGen.paramDefault("loss_down_pct");
+    /** 丢包突发：平均每次连续影响几块，1 = 每块独立掷骰 */
+    public int lossBurstLen = SpecGen.paramDefault("loss_burst_len");
     public int stallMs = SpecGen.paramDefault("stall_ms");
     public double disconnectPct = SpecGen.paramDefault("disconnect_pct");
     public double timeoutPct = SpecGen.paramDefault("timeout_pct");
@@ -564,11 +572,33 @@ public class Profile {
         flapSec = clampNum(o.opt("flap_sec"), flapSec, SpecGen.paramMax("flap_sec"));
         flapBlackoutSec = clampNum(o.opt("flap_blackout_sec"), flapBlackoutSec,
                 SpecGen.paramMax("flap_blackout_sec"));
+        // 下限不是 0 的参数只有「丢包突发」：0 块没有意义，夹到 1 等于关闭突发
+        lossBurstLen = clampMin(
+                clampNum(o.opt("loss_burst_len"), lossBurstLen,
+                        SpecGen.paramMax("loss_burst_len")),
+                SpecGen.paramMin("loss_burst_len"));
+        reorderPct = pct(o.optDouble("reorder_pct", reorderPct));
         lossPct = pct(o.optDouble("loss_pct", lossPct));
+        lossUpPct = pct(o.optDouble("loss_up_pct", lossUpPct));
+        lossDownPct = pct(o.optDouble("loss_down_pct", lossDownPct));
         disconnectPct = pct(o.optDouble("disconnect_pct", disconnectPct));
         timeoutPct = pct(o.optDouble("timeout_pct", timeoutPct));
         dnsFailPct = pct(o.optDouble("dns_fail_pct", dnsFailPct));
         rejectPct = pct(o.optDouble("reject_pct", rejectPct));
+    }
+
+    /** 上行丢包率（%）：方向项 >0 时覆盖总丢包率，否则沿用 */
+    public double lossRateUp() {
+        return lossUpPct > 0 ? lossUpPct : lossPct;
+    }
+
+    /** 下行丢包率（%）：同上 */
+    public double lossRateDown() {
+        return lossDownPct > 0 ? lossDownPct : lossPct;
+    }
+
+    private static int clampMin(int v, int min) {
+        return v < min ? min : v;
     }
 
     /**
@@ -627,9 +657,13 @@ public class Profile {
             o.put("latency_up_ms", latencyUpMs);
             o.put("latency_down_ms", latencyDownMs);
             o.put("jitter_ms", jitterMs);
+            o.put("reorder_pct", reorderPct);
             o.put("down_kbps", downKbps);
             o.put("up_kbps", upKbps);
             o.put("loss_pct", lossPct);
+            o.put("loss_up_pct", lossUpPct);
+            o.put("loss_down_pct", lossDownPct);
+            o.put("loss_burst_len", lossBurstLen);
             o.put("stall_ms", stallMs);
             o.put("disconnect_pct", disconnectPct);
             o.put("timeout_pct", timeoutPct);
@@ -645,13 +679,20 @@ public class Profile {
 
     /**
      * 与全默认（直连）相比，这组参数是否真的会「动」流量。
-     * stallMs 默认 600ms，本身不构成限制，不参与比较。
+     *
+     * stallMs 与 lossBurstLen 不参与比较：前者只在丢包率 > 0 时才用到，后者
+     * 只改变丢包的「分布」而不改变总量 —— 单独改这两项不产生任何限制。
+     * 与桌面版 has_limits 的口径必须一致，否则同一份参数在两端会得出
+     * 「有没有在限速」的不同结论。
      */
     public boolean hasLimits() {
         Profile d = new Profile();
         return latencyUpMs != d.latencyUpMs || latencyDownMs != d.latencyDownMs
-                || jitterMs != d.jitterMs || downKbps != d.downKbps || upKbps != d.upKbps
-                || lossPct != d.lossPct || disconnectPct != d.disconnectPct
+                || jitterMs != d.jitterMs || reorderPct != d.reorderPct
+                || downKbps != d.downKbps || upKbps != d.upKbps
+                || lossPct != d.lossPct || lossUpPct != d.lossUpPct
+                || lossDownPct != d.lossDownPct
+                || disconnectPct != d.disconnectPct
                 || timeoutPct != d.timeoutPct || dnsFailPct != d.dnsFailPct
                 || rejectPct != d.rejectPct || flapSec != d.flapSec;
     }
@@ -680,8 +721,14 @@ public class Profile {
             add(sb, "延迟 " + latencyDownMs + "/" + latencyUpMs + " ms（下/上）");
         }
         if (jitterMs != 0) add(sb, "抖动 ±" + jitterMs + " ms");
-        if (lossPct > 0) {
-            add(sb, "丢包 " + pctText(lossPct) + "%");
+        if (reorderPct > 0) add(sb, "乱序 " + pctText(reorderPct) + "%");
+        double lUp = lossRateUp();
+        double lDown = lossRateDown();
+        if (lUp > 0 || lDown > 0) {
+            // 双向相同时只说一个数：大多数场景是对称的，写「上 5% / 下 5%」纯属噪音
+            if (lUp == lDown) add(sb, "丢包 " + pctText(lUp) + "%");
+            else add(sb, "丢包 上 " + pctText(lUp) + "% / 下 " + pctText(lDown) + "%");
+            if (lossBurstLen > 1) add(sb, "每次连续 " + lossBurstLen + " 块");
             // 卡顿时长只在丢包后生效（模拟 TCP 重传等待），单独列出来没意义
             if (stallMs > 0) add(sb, "丢包后停顿 " + stallMs + " ms");
         }

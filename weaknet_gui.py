@@ -677,6 +677,15 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
             v.pack(side="left", padx=(4, 0))
             self.stat[k] = v
 
+        # 接管范围（常显一行）：这是最容易被误读的一条 —— Windows 侧是应用层
+        # TCP 代理，走 QUIC/HTTP3 的 App 根本不经过这里。界面不写，用户就会拿
+        # 「弱网下视频也没事」当结论。文案来自 spec.json 的 scope.win，
+        # 与 Android 端同源，避免两端各写一句、久而久之变成两种口径。
+        self.lab_scope = tk.Label(top, text=W.SCOPE_WIN, font=FONT, bg=CARD,
+                                  fg=MUTED, anchor="w", justify="left",
+                                  wraplength=780)
+        self.lab_scope.pack(fill="x", padx=14, pady=(0, 10))
+
         self.refresh_header()
 
     # ---------------- GitHub 新版本提示 ----------------
@@ -808,8 +817,8 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
             self.param_btns[key] = self._param_help_btn(cell, key, gap)
             v = tk.StringVar(value="0")
             # 宽度 7：够放最大的 1000000（kbps 上限），再加「！」后两列才装得下
-            sp = ttk.Spinbox(cell, from_=0, to=top, width=7, textvariable=v,
-                             font=FONT, format="%.1f")
+            sp = ttk.Spinbox(cell, from_=W.PARAM_MINS.get(key, 0), to=top, width=7,
+                             textvariable=v, font=FONT, format="%.1f")
             sp.pack(side="left")
             # 滚轮落在数字框上时翻页而不是改数值：ttk.Spinbox 默认滚轮 ±1，
             # 翻页时手一滑就把参数静默改了，比翻不动更坑

@@ -52,7 +52,9 @@ public final class ReportGen {
     /** 固定口径说明——与桌面版逐字一致，避免两端解读口径漂移 */
     private static final String[] CAVEATS = {
         "延迟是**逐包注入**的，不是只在建连时加一次；一次往返约等于上行延迟 + 下行延迟。",
-        "丢包由停顿（`stall_ms`）实现，**不是 TCP 重传语义**——别按重传模型去推断吞吐。",
+        "丢包由停顿（`stall_ms`）实现，**不是 TCP 重传语义**——别按重传模型去推断吞吐。开了「丢包突发」时，突发内每块各停一次，总停顿约等于突发块数 × 卡顿时长。",
+        "「乱序率」是把块排到下一块之后（相邻交换），与「抖动」不是一回事：抖动只会把块往后推，产生不了乱序。注意：交换在字节块层、不经过 TCP 重组，HTTP 头与正文分块时可能打乱消息格式；测 Web 应用请设 0，真实 TCP 乱序请用 tc/netem。",
+        "丢包可分开配上下行：方向项 > 0 时覆盖总丢包率，= 0 时沿用总丢包率。",
         "上下行字节是引擎对**已接管连接**的计数，不含直通（未接管）流量；有会话基线时只统计本次测试的增量。",
         "五类故障（断连 / DNS / 超时 / 拒连 / 网络切换）取**累计计数**，不受 300 条事件环形缓冲影响；其余事件仍是最新 300 条的快照。",
         "运行时长是**引擎本次启动**至今的时间；「测试会话」的已运行时间才是本次测试的时长。"
@@ -567,6 +569,9 @@ public final class ReportGen {
         // 7. 口径说明
         o.append("## 口径说明\n\n");
         for (String c : CAVEATS) o.append("- ").append(c).append("\n");
+        // 接管范围随快照带进来：两端能力不同，写死在 CAVEATS 里必然有一端说错
+        String scopeNote = s(status, "scope_note", "");
+        if (scopeNote.length() > 0) o.append("- ").append(scopeNote).append("\n");
         o.append("\n");
 
         // 8. 产物指纹
@@ -720,9 +725,13 @@ public final class ReportGen {
         m.put("latency_down_ms", p.latencyDownMs);
         m.put("latency_up_ms", p.latencyUpMs);
         m.put("jitter_ms", p.jitterMs);
+        m.put("reorder_pct", p.reorderPct);
         m.put("down_kbps", p.downKbps);
         m.put("up_kbps", p.upKbps);
         m.put("loss_pct", p.lossPct);
+        m.put("loss_up_pct", p.lossUpPct);
+        m.put("loss_down_pct", p.lossDownPct);
+        m.put("loss_burst_len", p.lossBurstLen);
         m.put("stall_ms", p.stallMs);
         m.put("disconnect_pct", p.disconnectPct);
         m.put("timeout_pct", p.timeoutPct);
@@ -742,6 +751,8 @@ public final class ReportGen {
         m.put("version", version == null ? "?" : version);
         m.put("build", build);
         m.put("spec_hash", SpecGen.SPEC_HASH);
+        // 接管范围（本端口径）：与桌面端同源、内容按平台不同
+        m.put("scope_note", SpecGen.SCOPE_NOTE);
         m.put("profile", profileMap(WeakNet.I.profile));
         m.put("last_profile", WeakNet.I.lastProfile == null ? null
                 : profileMap(WeakNet.I.lastProfile));

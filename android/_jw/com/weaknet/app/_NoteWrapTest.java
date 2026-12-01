@@ -142,7 +142,7 @@ public class _NoteWrapTest {
         ck("P8a 空文本返回空列表", Profile.wrapNoteLines("", m, 200).isEmpty());
         ck("P8b null 返回空列表", Profile.wrapNoteLines(null, m, 200).isEmpty());
 
-        // ---- P9 全部 13 个参数的真实文案都不出规则问题 ----
+        // ---- P9 全部 17 个参数的真实文案都不出规则问题 ----
         StringBuilder p9 = new StringBuilder();
         for (String[] f : MainPanels.FIELDS) {
             Object[] parts = Profile.splitNote(f[0]);
@@ -163,7 +163,7 @@ public class _NoteWrapTest {
                 }
             }
         }
-        ck("P9a 13 个参数的真实文案全部符合排版规则", p9.length() == 0,
+        ck("P9a 17 个参数的真实文案全部符合排版规则", p9.length() == 0,
                 p9.length() == 0 ? "全部合规" : p9.toString());
 
         // ---- P10 折行后文字一个字都不丢 ----

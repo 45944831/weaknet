@@ -106,7 +106,9 @@ def test_parse_custom_fields_bad_value_keeps_current_not_zero():
     cur = W.default_profile("当前场景")
     cur["down_kbps"] = 500
     cur["latency_down_ms"] = 120
-    raw = {key: "0" for key, _l, _u, _t in FIELDS}
+    # 基准值取每个参数自己的下限：「丢包突发」的下限是 1，填 0 属于越界，
+    # 用它当「合法基准」会把一条正常的越界用例变成三条失败
+    raw = {key: str(W.PARAM_MINS.get(key, 0)) for key, _l, _u, _t in FIELDS}
     raw["down_kbps"] = "abc"
     raw["latency_down_ms"] = "99999999"  # 越界
     prof, bad = parse_custom_fields(raw, cur)

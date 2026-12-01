@@ -83,7 +83,10 @@ def test_nondefault_params_listed_with_values():
     text = R.build(p, SPECS, NOTES, generated_at="t")
     assert "下行延迟" in text and "150 ms" in text
     assert "下行带宽" in text and "8000 kbps" in text
-    assert "丢包率" not in text       # 默认值不该占报告篇幅
+    # 默认值不该占参数表的篇幅。只查参数快照那一段：口径说明里本来就会
+    # 提到「丢包率」（方向项与总丢包率的关系），拿全文断言会误伤。
+    table = text.split("## 参数快照")[1].split("\n## ")[0]
+    assert "丢包率" not in table
     assert "固定延迟" in text         # 带一句人话解释
 
 

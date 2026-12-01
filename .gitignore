@@ -4,9 +4,11 @@ android/_cm/
 android/_cm_check/
 # _jw/ 只有 out/ 是编译产物；com/ 下是手写回归单测（拦过 PortIdx 越界、
 # FlowMatch 漏核端口两个上线级缺陷），必须入库，不能当中间产物忽略掉
-# WN_JW_OUT 可指定隔离输出目录，统一按 out* 忽略（目录不存在时可跳过清理，
-# 避开沙箱对批量删除已有产物的拦截）
+# WN_JW_OUT 可指定隔离输出目录：out* 是常规命名，o* 是沙箱拦截批量删除时
+# 换用的全新目录名（o17/o19/o20...），两者都要忽略，否则 git status 一片 ??。
+# 目录不存在时可跳过清理，避开沙箱对批量删除已有产物的拦截。
 android/_jw/out*/
+android/_jw/o*/
 android/_tmpcls/
 android/_tmpdex/
 _build*/

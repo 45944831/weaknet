@@ -31,6 +31,8 @@ public class UdpSession {
     /** 建连/发送的锁：读循环会把同一个流的包派发给线程池，两个线程可能同时进 send()，
      *  早年会各自 new 一个 DatagramSocket（一个被赋值、另一个泄漏且永不关闭） */
     private final Object sendLock = new Object();
+    /** 上行丢包状态（突发相关性跨包保持） */
+    private final LossState loss = new LossState();
     private final int fastIdx;
 
     /**
@@ -104,7 +106,9 @@ public class UdpSession {
             return;
         }
         try {
-            if (p.lossPct > 0 && Math.random() * 100 < p.lossPct) {
+            // 只作用于上行：UDP 的下行本来就没有丢包注入（真实 UDP 丢包应表现为
+            // 直接丢弃数据报，而不是停顿），这里保持一致，不新增语义。
+            if (loss.hit(p.lossRateUp(), p.lossBurstLen, WeakNet.I.profileGen)) {
                 Thread.sleep((long) (p.stallMs * (0.5 + Math.random())));
             }
             synchronized (sendLock) {
@@ -140,7 +144,7 @@ public class UdpSession {
                             // ignore
                         }
                     }
-                }, len)) noteDrop();
+                }, len, reorderOf(p.reorderPct))) noteDrop();
             }
         } catch (Exception e) {
             // ignore
@@ -179,7 +183,8 @@ public class UdpSession {
                                 vpn.write(IpUtil.buildUdp(remoteIpB, remotePort,
                                         clientIpB, clientPort, data, data.length));
                             }
-                        }, data.length)) noteDrop();
+                        }, data.length,
+                           reorderOf(WeakNet.I.profile.reorderPct))) noteDrop();
                     } catch (Exception e) {
                         if (System.currentTimeMillis() - lastActive > 60000) break;
                     }
@@ -189,6 +194,11 @@ public class UdpSession {
         }, "udp-recv");
         t.setDaemon(true);
         t.start();
+    }
+
+    /** 按乱序率掷骰：与 TCP 路径同一口径（>0 才掷，100% 必中，0 不掷） */
+    private static boolean reorderOf(double pct) {
+        return pct > 0 && (pct >= 100 || Math.random() * 100 < pct);
     }
 
     /** 队列满丢包：计总并做指数退避提示（第 1/2/4/8… 次各记一条），避免刷屏 */

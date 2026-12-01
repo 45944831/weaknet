@@ -370,9 +370,12 @@ def test_pipe_uses_current_gen_for_later_blocks(monkeypatch):
     seen = []
 
     class _RecordingSubmit(W.DelayLine):
-        async def submit(self, data, delay, gen):
+        # reorder 是后加的形参（乱序注入点）：测试替身必须跟着签名走，
+        # 否则 pipe() 一传关键字就 TypeError —— 这类失败与被测逻辑无关，
+        # 却会让整条用例变红，比没有用例更误导。
+        async def submit(self, data, delay, gen, reorder=False):
             seen.append(gen)
-            return await super().submit(data, delay, gen)
+            return await super().submit(data, delay, gen, reorder=reorder)
 
     monkeypatch.setattr(W, "DelayLine", _RecordingSubmit)
 
@@ -409,3 +412,82 @@ def test_pipe_uses_current_gen_for_later_blocks(monkeypatch):
     assert len(seen) >= 2, "应至少提交两块，实际 %d" % len(seen)
     assert seen[0] == 10, "第 1 块应带入队时的 gen=10"
     assert seen[1] == 11, "第 2 块应带切场景后的当代 gen=11，实际 %d" % seen[1]
+
+
+# ---------------------------------------------------------------- 乱序注入
+#
+# 乱序不能靠抖动实现：本队列是 FIFO，写出顺序等于入队顺序，抖动再大也
+# 只会让所有块一起晚。真正的乱序只能在入队顺序上动手（押一块、下一块
+# 入队后再放行）。这组用例守住三件事：真的换序、绝不丢块、绝不卡住。
+
+def test_reorder_swaps_adjacent_blocks():
+    async def go():
+        w = _Writer()
+        dl = W.DelayLine(w, "ro").start()
+        await dl.submit(b"A", 0, 0, reorder=True)   # 押住
+        await dl.submit(b"B", 0, 0)                 # 先走
+        await dl.submit(b"C", 0, 0)
+        await dl.aclose(timeout=2)
+        return w.data()
+
+    assert run_async(go()) == b"BAC", "乱序应把 A 排到 B 之后，C 保持在后"
+
+
+def test_reorder_does_not_take_zero_delay_fast_path():
+    """命中乱序时不能走「零延迟直接写」的快路径，否则根本换不了序"""
+    async def go():
+        w = _Writer()
+        dl = W.DelayLine(w, "ro-fast").start()
+        await dl.submit(b"A", 0, 0, reorder=True)
+        wrote = list(w.chunks)          # 押住期间不该写出任何东西
+        await dl.aclose(timeout=2)
+        return wrote, w.data()
+
+    wrote, total = run_async(go())
+    assert wrote == [], "押住期间就写出去了，乱序等于没生效"
+    assert total == b"A", "收尾必须把它放出来，不能丢"
+
+
+def test_reorder_flushes_after_timeout(monkeypatch):
+    """只有一块时等不到「下一块」，必须靠超时兜底放行"""
+    monkeypatch.setattr(W.DelayLine, "HOLD_SEC", 0.01)
+
+    async def go():
+        w = _Writer()
+        dl = W.DelayLine(w, "ro-timeout").start()
+        await dl.submit(b"only", 0, 0, reorder=True)
+        await asyncio.sleep(0.1)
+        data = w.data()
+        await dl.aclose(timeout=2)
+        return data
+
+    assert run_async(go()) == b"only"
+
+
+def test_reorder_releases_pending_accounting():
+    """押住的块必须计入 pending（背压要靠它），放行后必须归零"""
+    async def go():
+        dl = W.DelayLine(_Writer(), "ro-pending").start()
+        await dl.submit(b"x" * 32, 0, 0, reorder=True)
+        held = dl.pending
+        await dl.submit(b"y" * 8, 0, 0)
+        await dl.aclose(timeout=2)
+        return held, dl.pending
+
+    held, after = run_async(go())
+    assert held == 32, "押住的块没计入 pending，队列会无限堆积"
+    assert after == 0, "收尾后 pending 应归零，实际 %d" % after
+
+
+def test_reorder_two_in_a_row_keeps_both_blocks():
+    """连续两次命中乱序时只押一块：第二块正常入队，数据一块都不能少"""
+    async def go():
+        w = _Writer()
+        dl = W.DelayLine(w, "ro-twice").start()
+        await dl.submit(b"A", 0, 0, reorder=True)
+        await dl.submit(b"B", 0, 0, reorder=True)
+        await dl.submit(b"C", 0, 0)
+        await dl.aclose(timeout=2)
+        return sorted(w.chunks)
+
+    assert run_async(go()) == [b"A", b"B", b"C"]
