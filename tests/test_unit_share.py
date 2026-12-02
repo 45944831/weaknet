@@ -247,12 +247,3 @@ def test_clean_name_strips_control_chars():
     assert W.clean_name("正常 设备") == "正常 设备"
     assert W.clean_name("   ") == "WeakNet"
     assert len(W.clean_name("超" * 50)) == 24
-
-
-def test_clean_name_strips_control_chars():
-    """设备名会进日志/事件环/报告：ANSI 转义能伪造终端输出，NUL 会截断下游。"""
-    assert W.clean_name("\x1b[31m红\x1b[0m") == "[31m红[0m"
-    assert W.clean_name("a\x00b") == "ab"
-    assert W.clean_name("正常 设备") == "正常 设备"
-    assert W.clean_name("   ") == "WeakNet"
-    assert len(W.clean_name("超" * 50)) == 24

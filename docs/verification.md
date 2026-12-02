@@ -39,9 +39,16 @@
 
 ### 验证
 
-版本一致性 **16/16**；pytest 全量 **641 通过 / 0 失败 / 18 跳过**；Java 纯 JDK **29 套**连续 5 次全绿；跨端规格 **25/25**（含 Android 运行时）；API 契约 **16/16**；发布真值离线 **14/0**；期望来源 37 模块 / 1290 断言 / 19 镜像登记通过。
+版本一致性 **16/16**；pytest 全量 **641 通过 / 0 失败 / 18 跳过**；Java 纯 JDK **29 套**连续 5 次全绿；跨端规格 **25/25**（含 Android 运行时）；API 契约 **16/16**；发布真值离线 **14/0**；期望来源 37 模块 / 1292 断言 / 19 镜像登记通过。
 
 真机（Android 13，`45EU65AQIR49PFD6`，安装 v1.1.24/build 134）：ProxyServer 数据面 **19/19**、代理路径 E2E **13/13**、tun 数据面 **12/12**、APK 边界 **27/27**、API 契约 **16/16**。辅助脚本 `_t_dev_install.py` 为 **11/13**：A-005-a 依赖 `run-as`，发布版 APK 不可调试故必然失败；A-001-b 的 `input tap` 在该 ROM 上被丢弃（`TouchStates: <no displays touched>`），接口路径 `/api/vpn` 已验证 `vpn_active=True` / `mtu_ready=True`。两项均为设备与构建形态限制，与本次改动无关（`_t_dev_install.py` / `MainActivity.java` / `VpnNetService.java` 未改）。
+
+**CI 补记（2026-12-02 晚）**：`perf` 工作流 `lint-and-java` 的 ruff 步骤报 F811——
+`tests/test_unit_share.py` 里 `test_clean_name_strips_control_chars` 被重复定义两次（同一提交引入）。
+已删除重复定义（pytest 运行时本来就只收集后者，断言总数由 1297 降为 1292，上表已更正）；
+本地 ruff 0.17.3 全绿、pytest 641 通过、期望来源检查 37 模块 / 1292 断言通过；
+`lint-and-java` 其余步骤 `_t_version.py` 16/16、`_t_spec_parity.py` 23/23、
+`_t_api_parity.py` 12/12、Java 纯 JDK 单测全部通过。
 
 ## v1.1.23（第十九轮）· 2026-12-01 月报全量修正版发版
 
