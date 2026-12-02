@@ -1,6 +1,47 @@
 # 验证记录
 
-各版本的实测结果与已修缺陷。当前版本 v1.1.23 的汇总在最前面，更早的记录按时间倒序排列。
+各版本的实测结果与已修缺陷。当前版本 v1.1.24 的汇总在最前面，更早的记录按时间倒序排列。
+
+## v1.1.24（第二十轮）· 2026-12-02 从零安全审计修复版发版
+
+基线 v1.1.23 / build 133 / spec hash `098a0fd5`。从零审计确认并修复 **13 项**（P1×2 / P2×5 / P3×6），真机回归又补掉一个审计初稿漏判的嵌套代理绕控制口。全程遵守产品红线：**弱网开启/控制不增加访问码 / token / 鉴权 / 配对码**。
+
+### 产物（发布资产）
+
+| 产物 | 大小 | SHA-256 |
+|---|---|---|
+| `WeakNet.exe` | 10,917,539 B | `4f5da8a97ad4551f19e87187ae8ff66f222b554be587db63fe7adb2d6c6d5134` |
+| `WeakNet.apk` | 242,724 B | `813c19298205e45ec884d03a80e0132c80125c6df7a232c3463e9171f02355f1` |
+
+版本四处真值同步：`version.py` 1.1.24/134、`android/build.sh`、`AndroidManifest.xml`、PyInstaller 版本资源；spec hash 未变。
+
+### 修复清单
+
+- **P1-1** Android 代理缺目标拦截：`ProxyServer.blockedTarget` + `isLoopbackHost`，CONNECT 与明文 HTTP 双路径都拦；IPv6 目标解析一并修复。
+- **P1-2** 控制口 Host 方括号绕过 `[::1]evil]`：方括号后仅允许 `:端口` 或空；Windows / Android 两端同步。
+- **P2-1** URL/query 泄露进日志与报告：`_redact_url` / `Util.redactUrl`，参数值打码。
+- **P2-2** 报告 Markdown 注入：`_md_text` / `mdText` 转义，阻断 `![](//evil)` 外连打点。
+- **P2-3** 共享收件箱畸形 `minutes` 导致条目丢失：先校验再 `pop`，`_safe_int` 拒绝 NaN/Inf。
+- **P2-4** Android CONNECT 的 `[::1]:443` 解析失败：改为方括号分支解析。
+- **P2-5** NaN 丢包率使阈值比较恒 False：显式拦截，与 Android 对齐。
+- **P3-1** 未知共享 action 默认覆盖：改显式白名单，条目保留可重试。
+- **P3-2** 设备名控制字符过滤（两端）。
+- **P3-3** 导出报告记录完整路径：改为只记 basename。
+- **P3-4** CAVEATS 补「明文 HTTP 请求体只吃延迟+限速」，两端逐字一致。
+- **P3-5** `docs/testing.md` 套件数 28 → 29。
+- **P3-6** `_LossStateTest` 概率性假失败：改确定性断言 + 大样本统计断言，连续 5 次复跑全绿。
+
+### 真机回归新增：嵌套代理绕控制口
+
+审计初稿判断「代理自身端口 8888 是常见开发端口，不宜拦」。真机脚本 `tests/_t_phone_proxy_e2e.py::guard_checks` 实测打出攻击链：`CONNECT 127.0.0.1:8888` 建隧道后，在隧道内再 `CONNECT 127.0.0.1:8899` —— 第二跳的目标校验发生在代理内部、看不到外层发起者；代理绑局域网时即可绕过控制面 Host 校验，不用 PIN 就能读 PIN / 改参数 / 开关 VPN。
+
+修复后两端统一口径：控制口 / 共享口 / 代理端口一律拒（与桌面 `_target_forbidden` 对齐），不增加任何用户门槛。真机复测 **8 项拦截全 403**，ProxyServer 数据面 **19/19**。
+
+### 验证
+
+版本一致性 **16/16**；pytest 全量 **641 通过 / 0 失败 / 18 跳过**；Java 纯 JDK **29 套**连续 5 次全绿；跨端规格 **25/25**（含 Android 运行时）；API 契约 **16/16**；发布真值离线 **14/0**；期望来源 37 模块 / 1290 断言 / 19 镜像登记通过。
+
+真机（Android 13，`45EU65AQIR49PFD6`，安装 v1.1.24/build 134）：ProxyServer 数据面 **19/19**、代理路径 E2E **13/13**、tun 数据面 **12/12**、APK 边界 **27/27**、API 契约 **16/16**。辅助脚本 `_t_dev_install.py` 为 **11/13**：A-005-a 依赖 `run-as`，发布版 APK 不可调试故必然失败；A-001-b 的 `input tap` 在该 ROM 上被丢弃（`TouchStates: <no displays touched>`），接口路径 `/api/vpn` 已验证 `vpn_active=True` / `mtu_ready=True`。两项均为设备与构建形态限制，与本次改动无关（`_t_dev_install.py` / `MainActivity.java` / `VpnNetService.java` 未改）。
 
 ## v1.1.23（第十九轮）· 2026-12-01 月报全量修正版发版
 
