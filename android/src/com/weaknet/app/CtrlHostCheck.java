@@ -47,6 +47,11 @@ public final class CtrlHostCheck {
         if (h.startsWith("[")) {                  // [::1]:18899
             int end = h.indexOf(']');
             if (end < 0) return false;
+            // 方括号后面只允许 ":端口" 或什么都没有：旧实现只取 ']' 之前的部分，
+            // `[::1]evil]` 会被判成 `[::1]` 而放行 —— 判定逻辑写错，不是风格问题。
+            // 端口本身不校验（与桌面版同口径，见 hostIsLoopback 注释）。
+            String rest = h.substring(end + 1);
+            if (rest.length() > 0 && !rest.startsWith(":")) return false;
             hostPart = h.substring(0, end + 1);
         } else {
             int colon = h.lastIndexOf(':');

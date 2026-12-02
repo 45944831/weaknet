@@ -36,11 +36,18 @@ public final class NameLimit {
         return s.substring(0, s.offsetByCodePoints(0, max));
     }
 
-    /** 压空白 + 截到上限；空了就用 fallback（fallback 同样受上限约束） */
+    /** 压空白 + 去掉控制字符 + 截到上限；空了就用 fallback（fallback 同样受上限约束） */
     public static String clean(String s, String fallback) {
         String t = s == null ? "" : s.replace('\r', ' ').replace('\n', ' ')
                 .replace('\t', ' ').trim().replaceAll("\\s+", " ");
-        t = trim(t, MAX).trim();
+        // 控制字符必须去掉：设备名来自局域网推送，会进日志与报告；
+        // 带 ESC 的名字能在终端里伪造输出，NUL 会让下游按 C 字符串截断
+        StringBuilder sb = new StringBuilder(t.length());
+        for (int i = 0; i < t.length(); i++) {
+            char ch = t.charAt(i);
+            if (!Character.isISOControl(ch)) sb.append(ch);
+        }
+        t = trim(sb.toString().trim(), MAX).trim();
         if (t.length() > 0) return t;
         String f = fallback == null ? "" : fallback.trim();
         return trim(f, MAX).trim();

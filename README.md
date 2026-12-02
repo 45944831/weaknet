@@ -21,7 +21,7 @@
 
 两端共用同一套场景、参数与文案规格（`spec/spec.json` 是**数据规格**唯一真源；API 路由/状态码由两端控制层实现并通过 `tests/_t_api_parity.py` 校验一致性），Windows ↔ Android 结果可直接对照。
 
-> **覆盖范围**：Windows / USB 走 HTTP 代理，只影响遵循系统代理的 HTTP/HTTPS 流量；Android 走 TUN 用户态转发，覆盖 IPv4 TCP/UDP。直连 socket、QUIC、ICMP 与 IPv6 不在接管范围（IPv6 不施加弱网），三类接入方式的差异见 [docs/precision.md](docs/precision.md)。
+> **覆盖范围**：Windows / USB 走 HTTP 代理，只影响遵循系统代理的 HTTP/HTTPS 流量 —— UDP、QUIC（HTTP/3）、ICMP 与 IPv6 完全不经过隧道，不受弱网影响。Android 走 TUN 用户态转发，接管 IPv4 的 TCP 与 UDP（含 QUIC）；IPv6 不进入隧道（系统会阻断该族出站）。三类接入方式的差异见 [docs/precision.md](docs/precision.md)。
 
 ## 下载
 

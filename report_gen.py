@@ -136,10 +136,11 @@ CAVEATS = [
     "延迟是**逐包注入**的，不是只在建连时加一次；一次往返约等于上行延迟 + 下行延迟。",
     "丢包由停顿（`stall_ms`）实现，**不是 TCP 重传语义**——别按重传模型去推断吞吐。开了「丢包突发」时，突发内每块各停一次，总停顿约等于突发块数 × 卡顿时长。",
     "「乱序率」是把块排到下一块之后（相邻交换），与「抖动」不是一回事：抖动只会把块往后推，产生不了乱序。注意：交换在字节块层、不经过 TCP 重组，HTTP 头与正文分块时可能打乱消息格式；测 Web 应用请设 0，真实 TCP 乱序请用 tc/netem。",
-    "丢包可分开配上下行：方向项 > 0 时覆盖总丢包率，= 0 时沿用总丢包率。",
+    "丢包可分开配上下行：方向项 > 0 时覆盖总丢包率，= 0 时沿用总丢包率。Android 的 UDP 只有上行会注入停顿，下行不注入，「下行丢包」只对 TCP 生效。",
     "上下行字节是引擎对**已接管连接**的计数，不含直通（未接管）流量；有会话基线时只统计本次测试的增量。",
     "五类故障（断连 / DNS / 超时 / 拒连 / 网络切换）取**累计计数**，不受 300 条事件环形缓冲影响；其余事件仍是最新 300 条的快照。",
     "运行时长是**引擎本次启动**至今的时间；「测试会话」的已运行时间才是本次测试的时长。",
+    "Windows 明文 HTTP 代理由此进：请求头与请求体只吃上行延迟 + 带宽，不吃丢包 / 方向丢包 / 乱序（会写坏分块边界）。HTTPS 隧道、Android 端与响应方向不受此限。",
 ]
 
 
@@ -167,6 +168,22 @@ def human_duration(sec):
 def _cell(text):
     """Markdown 表格单元格：转义竖线与换行，避免撑破表格。"""
     return str(text if text is not None else "").replace("|", "\\|").replace("\n", " ").strip()
+
+
+# 自由文本里会被 Markdown 解释成结构的字符。不转义 `_`：参数名（loss_pct）
+# 与场景 key 大量使用下划线，转义后代码块里会出现反斜杠。
+_MD_ESCAPE = str.maketrans({ch: "\\" + ch for ch in "\\`*[]!<>|"})
+
+
+def _md_text(text):
+    """自由文本进 Markdown 前转义。
+
+    事件消息里会拼进推送方的设备名（对端可控）与 URL；不转义的话，
+    一个叫 `![](//evil.example/x)` 的设备名就能让报告在 Typora / VSCode
+    预览时外连打点。这是「打开报告」即触发的被动泄露。
+    """
+    s = str(text if text is not None else "")
+    return s.translate(_MD_ESCAPE).replace("\n", " ").strip()
 
 
 def summarize_events(events):
@@ -624,9 +641,9 @@ def build(payload, param_specs=(), param_notes=None, frames=None, generated_at=N
         out.append("")
         for e in events[:30]:
             if isinstance(e, dict):
-                out.append("- `[%s]` %s" % (_cell(e.get("t", "")), _cell(e.get("msg", ""))))
+                out.append("- `[%s]` %s" % (_cell(e.get("t", "")), _md_text(e.get("msg", ""))))
             else:
-                out.append("- %s" % _cell(e))
+                out.append("- %s" % _md_text(e))
         out.append("")
 
     # 7. GUI 帧统计（可选）

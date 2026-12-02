@@ -87,6 +87,13 @@ def reset_engine_state():
     W.G.share_fail.clear()   # PIN 失败计数：上例遗留的锁定会污染下例
     W.G.share_port = 0
     W.G.share_server = None
+    # 代理 / 控制口全局端口：engine 夹具用 port=0 起真实服务，serve() 会把
+    # 实际分配到的随机端口回写进 G。不复位的话，上一条 engine 用例用过
+    # 34567 这类随机端口后，后续「代理自身端口必须拒」的用例会按
+    # G.proxy_port 去判，结果取决于用例顺序（单独跑绿、全量跑红）。
+    W.G.proxy_port = W.DEFAULT_PROXY_PORT
+    W.G.ctrl_port = W.DEFAULT_CTRL_PORT
+    W.G.proxy_host = "127.0.0.1"
 
 
 @pytest.fixture

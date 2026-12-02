@@ -102,6 +102,37 @@ def test_norm_user_profile_rejects_bool_and_unknown():
     assert "nope" not in prof
 
 
+def test_norm_user_profile_rejects_nan_and_clamps_infinity():
+    """NaN 不能落库，否则所有阈值比较恒为 False（丢包永不触发）。
+
+    json.loads 默认接受非标准的 `NaN` / `Infinity` 字面量。NaN 落进引擎后
+    `random.random()*100 < nan` 永远为假，用户以为设了 30% 丢包其实一点不丢；
+    Android 端 clampNum / pct 都有显式 isNaN 判断，这里对齐。无穷大按上限夹取
+    （与 Java clampNum 的 `d >= max -> max` 一致），不能回落成 0。
+    """
+    prof = W._norm_user_profile("x", {
+        "loss_pct": float("nan"),
+        "reorder_pct": float("nan"),
+        "latency_up_ms": float("inf"),
+        "down_kbps": float("-inf"),
+        "loss_burst_len": float("nan"),
+    })
+    base = W._norm_user_profile("x", {})
+    assert prof["loss_pct"] == base["loss_pct"]
+    assert prof["reorder_pct"] == base["reorder_pct"]
+    assert prof["loss_burst_len"] == base["loss_burst_len"]  # 下限 1 不被 NaN 破坏
+    assert prof["latency_up_ms"] == W.PROF_LIMITS["latency_up_ms"]
+    assert prof["down_kbps"] == 0
+
+
+def test_ctrl_profile_endpoint_rejects_nan():
+    """/api/profile 走同一套收敛：控制口推 NaN 不能以 NaN 落库。"""
+    import json
+    d = json.loads('{"loss_pct": NaN, "name": "自定义"}')
+    prof = W._norm_user_profile("自定义", d)
+    assert prof["loss_pct"] == W._norm_user_profile("自定义", {})["loss_pct"]
+
+
 def test_has_limits_ignores_dependent_params():
     """stall_ms / flap_blackout_sec 单独设置不构成限速（与 Java 同口径）。
 

@@ -1662,7 +1662,9 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
         except Exception as e:
             messagebox.showerror("导出报告", "保存失败：\n%s\n\n%r" % (path, e))
             return
-        W.log_event("export", "已导出测试报告：" + path)
+        # 只记文件名：完整路径含 Windows 用户名，会进 /api/status 的事件环
+        # 并随下一份报告导出，等于把本机账号名附送给报告接收方
+        W.log_event("export", "已导出测试报告：" + os.path.basename(path))
         if messagebox.askyesno(
                 "导出报告",
                 "报告已保存：\n%s\n\n是否现在打开？" % path):

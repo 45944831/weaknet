@@ -26,6 +26,10 @@ public class _CtrlHostCheckTest {
         ck("adb forward 改写端口仍可用", CtrlHostCheck.ok("127.0.0.1:18899", null, port), null);
         ck("畸形端口不影响主机判定", CtrlHostCheck.ok("localhost:abc", null, port), null);
         ck("大小写不敏感", CtrlHostCheck.ok("LOCALHOST:8899", null, port), null);
+        // 旧实现取 `]` 之前的部分，`[::1]evil]` 会被判成 `[::1]` 而放行
+        ck("方括号后拼接内容拒绝", !CtrlHostCheck.ok("[::1]evil]", null, port), null);
+        ck("方括号后接非端口拒绝", !CtrlHostCheck.ok("[::1]evil:8899", null, port), null);
+        ck("方括号回环带端口仍可用", CtrlHostCheck.ok("[::1]:8899", null, port), null);
 
         System.out.println("== Origin 校验 ==");
         ck("无 Origin 放行", CtrlHostCheck.ok("127.0.0.1:8899", null, port), null);

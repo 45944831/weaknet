@@ -390,6 +390,8 @@ FORBIDDEN_TARGETS = [
     ("localhost", 80, True),
     ("LOCALHOST", 80, True),
     ("[::1]", 8080, True),             # IPv6 字面量带方括号
+    ("::ffff:127.0.0.1", 80, True),    # IPv4-mapped IPv6：字符串上不以 127. 开头
+    ("::ffff:7f00:1", 80, True),       # 同上，十六进制写法
     ("0.0.0.0", 80, True),
     ("::", 80, True),
     ("app.localhost", 80, True),       # 子域也是本机
@@ -404,6 +406,37 @@ FORBIDDEN_TARGETS = [
                          ids=["%s:%s" % (h, p) for h, p, _w in FORBIDDEN_TARGETS])
 def test_target_forbidden(host, port, want):
     assert W._target_forbidden(host, port) is want
+
+
+# 嵌套代理：只拒控制口/共享口等于留门。`CONNECT 127.0.0.1:8888` 隧道建立后，
+# 客户端在隧道内再发 `CONNECT 127.0.0.1:8899`，第二层目标校验看不到外层发起者。
+# 真机测试（tests/_t_phone_proxy_e2e.py 的 guard_checks）实际打出了这条链。
+NESTED_PROXY_TARGETS = [
+    ("127.0.0.1", 8888, True),        # 代理自身端口：必须拒
+    ("localhost", 8888, True),
+    ("example.com", 8888, True),      # 远端同端口也拒，口径同控制口
+    ("[::1]", 8888, True),
+]
+
+
+@pytest.mark.parametrize("host,port,want", NESTED_PROXY_TARGETS,
+                         ids=["%s:%s" % (h, p) for h, p, _w in NESTED_PROXY_TARGETS])
+def test_proxy_self_port_blocked(host, port, want):
+    assert W._target_forbidden(host, port) is want
+
+
+def test_proxy_target_blocked_blocks_self_port_even_when_loopback_only(monkeypatch):
+    """代理只绑回环时也拒自身端口：嵌套代理不需要第二跳就能成环。"""
+    monkeypatch.setattr(W.G, "proxy_host", "127.0.0.1")
+    assert W._proxy_target_blocked("127.0.0.1", 8888) is True
+    monkeypatch.setattr(W.G, "proxy_host", "0.0.0.0")
+    assert W._proxy_target_blocked("127.0.0.1", 8888) is True
+    assert W._proxy_target_blocked("127.0.0.1", 8899) is True
+    assert W._proxy_target_blocked("127.0.0.1", 8900) is True
+    # 正常业务端口不能被误伤
+    monkeypatch.setattr(W.G, "proxy_host", "127.0.0.1")
+    assert W._proxy_target_blocked("127.0.0.1", 8080) is False
+    assert W._proxy_target_blocked("example.com", 443) is False
 
 
 # ---------------------------------------------------------------- 请求头上限
@@ -433,3 +466,56 @@ def test_proxy_headers_under_limit_are_returned():
     chunks = [b"Host: a.example\r\n", b"X: 1\r\n", b"\r\n"]
     got = run_async(W.read_proxy_headers(_FakeReader(chunks)))
     assert got == chunks[:2]
+
+
+# ---------------------------------------------------------------- 日志脱敏
+
+@pytest.mark.parametrize("raw,want", [
+    ("/api/v1/items", "/api/v1/items"),
+    ("/search?q=secret", "/search?q=***"),
+    ("/oauth?code=abc&state=xyz", "/oauth?code=***&state=***"),
+    ("/a?token=abc", "/a?token=***"),
+    ("/a?", "/a?"),
+    ("http://example.com/p?x=1", "http://example.com/p?x=***"),
+    # URL 后面跟说明文字：只脱敏查询串本身，尾巴原样保留
+    ("/a?k=v 后接说明", "/a?k=*** 后接说明"),
+])
+def test_redact_url_masks_query_values(raw, want):
+    assert W._redact_url(raw) == want
+
+
+def test_redact_url_never_leaks_value():
+    out = W._redact_url("/p?access_token=SECRET123&q=%E4%B8%AD")
+    assert "SECRET123" not in out and "%E4%B8%AD" not in out
+
+
+# ---------------------------------------------------------------- 控制口 Host
+
+@pytest.mark.parametrize("host,want", [
+    ("127.0.0.1:8899", True),
+    ("localhost:8899", True),
+    ("LOCALHOST", True),
+    ("[::1]:8899", True),
+    ("[::1]", True),
+    ("localhost:abc", True),          # 端口不参与判定（adb forward 会改写）
+    ("[::1]evil]", False),            # 旧实现取 ']' 之前，会误判成 [::1]
+    ("[::1]evil:8899", False),
+    ("evil.example:8899", False),
+    ("0.0.0.0:8899", False),
+    # 127.0.0.0/8 网段其它地址确实是本机，但这里刻意只认 127.0.0.1：
+    # 放行它们对正常使用没有收益，只会扩大可被 rebinding 利用的写法集合
+    ("127.0.0.2:8899", False),
+    ("127.1", False),
+    ("[::ffff:127.0.0.1]:8899", False),
+    ("", False),
+    (None, False),
+])
+def test_ctrl_host_is_loopback(host, want):
+    assert W._ctrl_host_is_loopback(host) is want
+
+
+def test_ctrl_host_ok_rejects_any_origin():
+    assert W.ctrl_host_ok({"host": "127.0.0.1:8899"}) is True
+    assert W.ctrl_host_ok({"host": "127.0.0.1:8899", "origin": "null"}) is False
+    assert W.ctrl_host_ok({"host": "127.0.0.1:8899",
+                           "origin": "http://127.0.0.1:8899"}) is False

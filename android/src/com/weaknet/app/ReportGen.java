@@ -54,10 +54,11 @@ public final class ReportGen {
         "延迟是**逐包注入**的，不是只在建连时加一次；一次往返约等于上行延迟 + 下行延迟。",
         "丢包由停顿（`stall_ms`）实现，**不是 TCP 重传语义**——别按重传模型去推断吞吐。开了「丢包突发」时，突发内每块各停一次，总停顿约等于突发块数 × 卡顿时长。",
         "「乱序率」是把块排到下一块之后（相邻交换），与「抖动」不是一回事：抖动只会把块往后推，产生不了乱序。注意：交换在字节块层、不经过 TCP 重组，HTTP 头与正文分块时可能打乱消息格式；测 Web 应用请设 0，真实 TCP 乱序请用 tc/netem。",
-        "丢包可分开配上下行：方向项 > 0 时覆盖总丢包率，= 0 时沿用总丢包率。",
+        "丢包可分开配上下行：方向项 > 0 时覆盖总丢包率，= 0 时沿用总丢包率。Android 的 UDP 只有上行会注入停顿，下行不注入，「下行丢包」只对 TCP 生效。",
         "上下行字节是引擎对**已接管连接**的计数，不含直通（未接管）流量；有会话基线时只统计本次测试的增量。",
         "五类故障（断连 / DNS / 超时 / 拒连 / 网络切换）取**累计计数**，不受 300 条事件环形缓冲影响；其余事件仍是最新 300 条的快照。",
-        "运行时长是**引擎本次启动**至今的时间；「测试会话」的已运行时间才是本次测试的时长。"
+        "运行时长是**引擎本次启动**至今的时间；「测试会话」的已运行时间才是本次测试的时长。",
+        "Windows 明文 HTTP 代理由此进：请求头与请求体只吃上行延迟 + 带宽，不吃丢包 / 方向丢包 / 乱序（会写坏分块边界）。HTTPS 隧道、Android 端与响应方向不受此限。"
     };
 
     // ------------------------------------------------------------------ 工具
@@ -98,6 +99,28 @@ public final class ReportGen {
     static String cell(Object v) {
         if (v == null) return "";
         return String.valueOf(v).replace("|", "\\|").replace("\n", " ").trim();
+    }
+
+    /**
+     * 自由文本进 Markdown 前转义（与桌面版 _md_text 同语义）。
+     *
+     * 事件消息里会拼进推送方的设备名（对端可控）与 URL；不转义的话，
+     * 一个叫 `![](//evil.example/x)` 的设备名就能让报告在 Typora / VSCode
+     * 预览时外连打点。不转义下划线：参数名与场景 key 大量使用它。
+     */
+    static String mdText(Object v) {
+        if (v == null) return "";
+        StringBuilder sb = new StringBuilder();
+        String s = String.valueOf(v);
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch == '\\' || ch == '`' || ch == '*' || ch == '[' || ch == ']'
+                    || ch == '!' || ch == '<' || ch == '>' || ch == '|') {
+                sb.append('\\');
+            }
+            sb.append(ch == '\n' ? ' ' : ch);
+        }
+        return sb.toString().trim();
     }
 
     static long l(Map<String, Object> o, String key) {
@@ -544,9 +567,9 @@ public final class ReportGen {
             int n = Math.min(30, evs.size());
             for (int i = 0; i < n; i++) {
                 Map<String, Object> e = asMap(evs.get(i));
-                if (e == null) { o.append("- ").append(cell(evs.get(i))).append("\n"); continue; }
+                if (e == null) { o.append("- ").append(mdText(evs.get(i))).append("\n"); continue; }
                 o.append("- `[").append(cell(s(e, "t", ""))).append("]` ")
-                 .append(cell(s(e, "msg", ""))).append("\n");
+                 .append(mdText(s(e, "msg", ""))).append("\n");
             }
             o.append("\n");
         }

@@ -258,4 +258,39 @@ class Util {
         if (s == null) return "";
         return s.length() > 80 ? s.substring(0, 80) : s;
     }
+
+    /**
+     * 日志 / 事件 / 报告里的 URL：只保留路径与参数名，参数值一律打码。
+     *
+     * 与桌面版 `_redact_url` 同语义。connect 事件会进日志并随报告导出，
+     * query 里的 token、一次性 code、搜索词不该跟着外发；参数名保留，
+     * 排查「哪个接口慢」还要靠它。
+     */
+    public static String redactUrl(String s) {
+        if (s == null) return "";
+        int q = s.indexOf('?');
+        if (q < 0) return s;
+        String base = s.substring(0, q);
+        String rest = s.substring(q + 1);
+        if (rest.isEmpty()) return base + "?";
+        int end = rest.length();
+        for (int i = 0; i < rest.length(); i++) {
+            char ch = rest.charAt(i);
+            if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n'
+                    || ch == '"' || ch == '\'') {
+                end = i;
+                break;
+            }
+        }
+        String query = rest.substring(0, end);
+        String tail = rest.substring(end);
+        StringBuilder sb = new StringBuilder();
+        for (String seg : query.split("&")) {
+            if (seg.isEmpty()) continue;
+            if (sb.length() > 0) sb.append('&');
+            int eq = seg.indexOf('=');
+            sb.append(eq >= 0 ? seg.substring(0, eq) : seg).append("=***");
+        }
+        return base + "?" + sb + tail;
+    }
 }

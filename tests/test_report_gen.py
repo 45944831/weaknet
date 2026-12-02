@@ -620,3 +620,21 @@ def test_fault_counts_prefer_session_delta_over_lifetime():
     counts = R.merge_fault_counts(payload, {})
     assert counts["timeout"] == 2, counts       # 本次增量
     assert counts["error"] == 5, counts         # 其余类型仍取引擎快照
+
+
+def test_md_text_escapes_link_and_image_syntax():
+    """设备名对端可控：不转义就能在报告里注入图片，打开即外连。"""
+    assert R._md_text("![](//evil.example/x)") == "\\!\\[\\](//evil.example/x)"
+    assert R._md_text("[点我](https://evil.example)") == "\\[点我\\](https://evil.example)"
+    assert R._md_text("<img src=x>") == "\\<img src=x\\>"
+    # 参数名里的下划线不转义：转义后代码块里会出现反斜杠
+    assert R._md_text("loss_pct") == "loss_pct"
+
+
+def test_event_message_is_escaped_in_report():
+    p = base_payload(events=[
+        {"t": "share", "msg": "收到 ![](//evil.example/x) 推送的环境：甲"},
+    ])
+    text = R.build(p, SPECS, NOTES, generated_at="t")
+    assert "![](//evil.example/x)" not in text
+    assert "\\!\\[\\](//evil.example/x)" in text

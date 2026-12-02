@@ -139,6 +139,59 @@ def rtt_via_proxy(timeout=60):
         s.close()
 
 
+def via_proxy_raw(req_bytes, timeout=15):
+    """把任意原始请求发进代理，返回 (是否连上, 首段响应字节, 异常)。"""
+    try:
+        s = socket.create_connection(PROXY, timeout=timeout)
+    except Exception as e:
+        return False, b"", e
+    try:
+        s.sendall(req_bytes)
+        buf = b""
+        while b"\r\n\r\n" not in buf and len(buf) < 4096:
+            d = s.recv(512)
+            if not d:
+                break
+            buf += d
+        return True, buf, None
+    except Exception as e:
+        return True, buf, e
+    finally:
+        s.close()
+
+
+def guard_checks():
+    """P1 回归：代理不得把请求转发到本机控制口 / 共享口 / 代理自身。
+
+    这两个端口是管理面，任何能连到 8888 的人（USB 转发、局域网监听开启时
+    的整网）都应当被挡住；不加访问码，只做目标拦截。
+
+    判定用「必须拿到 403」而不是「没有 2xx」：拦截分支固定回
+    `HTTP/1.1 403 Forbidden` + Content-Length: 0（见 ProxyServer.blockedTarget
+    的两处调用），而 502 是「模拟拒连 / 连接失败」，两者在场景开启时可能
+    同时出现，只有 403 能证明是目标拦截而不是别的路径。
+    """
+    cases = [
+        ("GET", "127.0.0.1:8899"), ("GET", "127.0.0.1:8900"),
+        ("GET", "127.0.0.1:8888"), ("CONNECT", "127.0.0.1:8899"),
+        ("CONNECT", "127.0.0.1:8900"), ("CONNECT", "127.0.0.1:8888"),
+        ("CONNECT", "[::1]:8899"), ("GET", "[::1]:8899"),
+    ]
+    set_scene("direct")
+    for meth, target in cases:
+        if meth == "GET":
+            raw = ("GET http://%s/api/status HTTP/1.1\r\nHost: %s\r\n"
+                   "Connection: close\r\n\r\n" % (target, target)).encode()
+        else:
+            raw = ("CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n"
+                   % (target, target)).encode()
+        ok, buf, err = via_proxy_raw(raw)
+        head = buf.split(b"\r\n", 1)[0] if buf else b""
+        rec("代理拒绝 %s %s" % (meth, target),
+            head.startswith(b"HTTP/1.1 403") or head.startswith(b"HTTP/1.0 403"),
+            "首行=%r err=%r" % (head[:60], err))
+
+
 def main():
     srv = S(("127.0.0.1", SRV_PORT), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -213,6 +266,10 @@ def main():
     g2, e2 = res.get("r", (0, 0))
     rec("代理路径 限速中切直连立即放行", g2 == 8 * 1024 * 1024 and sw < 5.0,
         "切换后 %.2fs 收完 8MB（512kbps 下需 ~125s）got=%d" % (sw, g2))
+
+    # ---- P1 回归：代理不得转发到控制口 / 共享口 / 自身 ----
+    print("\n=== 代理目标拦截（P1）===", flush=True)
+    guard_checks()
 
     # ---- 停止限速后恢复直连 ----
     set_scene("congestion")

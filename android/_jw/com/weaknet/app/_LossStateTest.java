@@ -105,11 +105,27 @@ public class _LossStateTest {
         ck("改回 0 后清状态", !rs.hit(0, 8), "");
 
         // 8) 切场景（代数变化）清掉上一段的突发状态
+        //    不能在切场景的那次 hit 后直接断言 !hitBad()：那次掷骰仍可能以
+        //    pGb≈0.66% 重新进入坏状态，断言本身是概率性的（实测踩到过）。
+        //    代数更新做确定性断言；状态清空用大样本首次命中率验证：
+        //    清空后 ≈pGb=0.0066，没清空则 ≈pBg=0.125，阈值 0.03 余量充足。
         LossState gs = new LossState();
-        for (int i = 0; i < 2000; i++) gs.hit(50, 8, 1);
-        ck("切换前处于坏状态", gs.sceneGen() == 1, "gen=" + gs.sceneGen());
+        for (int i = 0; i < 2000 && !gs.hitBad(); i++) gs.hit(50, 8, 1);
+        ck("切换前处于坏状态", gs.hitBad(), "gen=" + gs.sceneGen());
         gs.hit(5, 8, 2);
-        ck("切场景清坏状态", !gs.hitBad(), "gen=" + gs.sceneGen());
+        ck("切场景后代数更新", gs.sceneGen() == 2, "gen=" + gs.sceneGen());
+        int trials = 5000, ready = 0, badAfterSwitch = 0;
+        for (int i = 0; i < trials; i++) {
+            LossState t = new LossState();
+            for (int j = 0; j < 100 && !t.hitBad(); j++) t.hit(50, 8, 1);
+            if (!t.hitBad()) continue;
+            ready++;
+            t.hit(5, 8, 2);
+            if (t.hitBad()) badAfterSwitch++;
+        }
+        double firstRate = badAfterSwitch / (double) Math.max(1, ready);
+        ck("切场景清坏状态（首次命中率≈0.6%）", ready > 4900 && firstRate < 0.03,
+                String.format(java.util.Locale.US, "实测 %.4f（%d/%d）", firstRate, badAfterSwitch, ready));
         int n3 = 20000, h3 = 0;
         for (int i = 0; i < n3; i++) if (gs.hit(50, 8, 2)) h3++;
         double r3 = h3 / (double) n3;

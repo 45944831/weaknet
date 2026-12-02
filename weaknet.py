@@ -869,6 +869,14 @@ def _norm_user_profile(name, prof):
     p = default_profile(name)
     for k, v in (prof or {}).items():
         if k in p and k != "name" and isinstance(v, (int, float)) and not isinstance(v, bool):
+            # NaN 必须显式拦掉，不能指望下面的夹取：`json.loads` 默认接受
+            # 非标准的 `NaN` 字面量，而 `min(max(MIN, nan), MAX)` 之所以还能
+            # 得到 0，全靠 max 的第一个实参是有限常量（`max(0, nan)` 返回 0，
+            # `max(nan, 0)` 返回 nan）。参数顺序一改就漏，且 NaN 落进引擎会让
+            # 所有比较恒为 False（丢包永不触发、带宽夹取失效）。Android 端
+            # clampNum / pct 都写了显式 isNaN 判断，这里对齐（`v != v` 即 NaN）。
+            if v != v:
+                continue
             # 下限也来自 spec：目前只有「丢包突发」不是 0，夹到 0 会让
             # 「1 块 = 不聚合」的语义变成「0 块」，引擎侧还得再兜一次
             p[k] = min(max(PARAM_MINS.get(k, 0), v), PROF_LIMITS.get(k, v))
@@ -926,8 +934,9 @@ def _combos_payload(combos=None):
         combos = get_combos()
     return [{"id": c["id"], "name": c["name"], "loop": bool(c.get("loop")),
              "summary": combo_summary(c),
-             "steps": [{"key": s["key"], "minutes": int(s.get("minutes", 0) or 0),
-                        "seconds": int(s.get("seconds", 0) or 0)}
+             "steps": [{"key": s["key"],
+                        "minutes": _safe_int(s.get("minutes", 0), 0),
+                        "seconds": _safe_int(s.get("seconds", 0), 0)}
                        for s in c.get("steps", [])]}
             for c in combos]
 
@@ -1401,8 +1410,8 @@ def share_steps(combo):
         if not key:
             continue
         item = {"key": key,
-                "minutes": max(0, int(s.get("minutes", 0) or 0)),
-                "seconds": max(0, int(s.get("seconds", 0) or 0))}
+                "minutes": max(0, _safe_int(s.get("minutes", 0), 0)),
+                "seconds": max(0, _safe_int(s.get("seconds", 0), 0))}
         try:
             prof = scene_profile(key)
         except Exception:
@@ -1469,6 +1478,22 @@ def _resolve_shared_step(step):
     return None, "本机没有「%s」这一档" % (nm or key)
 
 
+def _safe_int(v, default=0):
+    """把外部输入转成 int，失败返回 default。
+
+    收件箱里的组合段来自对端推送，`minutes: "abc"` 这类畸形值以前会让
+    `int()` 抛 ValueError；调用方（resolve_inbox）已经把条目从收件箱里
+    pop 出来了，于是条目凭空消失、界面/HTTP 侧没有任何提示。
+    """
+    try:
+        return int(v)
+    except (TypeError, ValueError, OverflowError):
+        try:
+            return int(float(v))
+        except (TypeError, ValueError, OverflowError):
+            return default
+
+
 def _resolve_shared_steps(steps):
     """整份组合的段做本机映射，返回 (可用段, 被丢掉的说明列表)"""
     out, dropped = [], []
@@ -1480,8 +1505,10 @@ def _resolve_shared_steps(steps):
             dropped.append("第%d段（%s）" % (i, why))
             continue
         out.append({"key": key,
-                    "minutes": max(0, min(STEP_MAX_MINUTES, int(s.get("minutes", 0) or 0))),
-                    "seconds": max(0, min(STEP_MAX_SECONDS, int(s.get("seconds", 0) or 0)))})
+                    "minutes": max(0, min(STEP_MAX_MINUTES,
+                                             _safe_int(s.get("minutes", 0), 0))),
+                    "seconds": max(0, min(STEP_MAX_SECONDS,
+                                             _safe_int(s.get("seconds", 0), 0)))})
     return out, dropped
 
 
@@ -3139,6 +3166,34 @@ async def _client_502(writer):
         pass
 
 
+def _redact_url(text):
+    """日志 / 事件环 / 报告里的 URL：只保留路径与参数名，参数值一律打码。
+
+    代理的 connect 事件会进 weaknet.log、/api/status 的事件环，并随报告
+    导出给开发者。query 里的 token、一次性 code、搜索词不该跟着外发；
+    但参数名要保留 —— 排查「哪个接口慢」还需要它。
+    """
+    s = str(text or "")
+    q = s.find("?")
+    if q < 0:
+        return s
+    base, rest = s[:q], s[q + 1:]
+    if not rest:
+        return base + "?"
+    # 查询串到空白 / 引号为止：事件文本里 URL 后面可能还跟着说明
+    end = len(rest)
+    for i, ch in enumerate(rest):
+        if ch in " \t\r\n\"'":
+            end = i
+            break
+    query, tail = rest[:end], rest[end:]
+    names = []
+    for seg in query.split("&"):
+        if seg:
+            names.append(seg.split("=", 1)[0] + "=***")
+    return base + "?" + "&".join(names) + tail
+
+
 def _split_host_port(target, default_port=443):
     """把 `host:port` / `[v6]:port` / `host` 拆成 (host, port)。
 
@@ -3454,7 +3509,8 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
                     continue
                 await _client_502(c_writer)
                 return
-            log_event("connect", f"HTTP 代理 {cur_target[0]}:{cur_target[1]}{path[:60]}")
+            log_event("connect", f"HTTP 代理 {cur_target[0]}:{cur_target[1]}"
+                      + _redact_url(path)[:80])
 
             # ---------- 响应头（含 1xx 临时响应） ----------
             upgrade = False
@@ -3590,7 +3646,7 @@ UPSTREAM_403 = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: clos
 # WeakNet 自己，正常转发永远不会以它们为目标。
 def _forbidden_target_ports():
     ports = {DEFAULT_CTRL_PORT, SHARE_PORT}
-    for p in (G.ctrl_port, G.share_port):
+    for p in (G.ctrl_port, G.share_port, G.proxy_port):
         try:
             if int(p or 0) > 0:
                 ports.add(int(p))
@@ -3614,10 +3670,19 @@ def _target_forbidden(host, port):
     h = (host or "").strip().strip("[]").strip().lower().rstrip(".")
     if h == "localhost" or h.endswith(".localhost"):
         return True
-    if h in ("::1", "::", "0.0.0.0"):
-        return True
-    if h.startswith("127."):
-        return True
+    # 按 IP 解析判回环，而不是只匹配 "127." 前缀：`::ffff:127.0.0.1` 是
+    # IPv4-mapped IPv6 写法，字符串上既不以 127. 开头、也不等于 ::1，
+    # 旧实现会直接放行；而它连的就是本机。`0x7f.0.0.1` / `127.1` 不是
+    # 合法 IP 字面量（open_connection 也不会按回环解析），解析失败即放行。
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if getattr(ip, "ipv4_mapped", None) is not None:
+            ip = ip.ipv4_mapped
+        if ip.is_loopback or ip.is_unspecified:
+            return True
     try:
         p = int(port)
     except (TypeError, ValueError):
@@ -3634,12 +3699,17 @@ def _proxy_exposed():
 def _proxy_target_blocked(host, port):
     """运行时判定：这条转发要不要拒。
 
-    控制口/共享口一律拒（本机、局域网都不转发）；回环目标只在代理对局域网
-    开放时才拒 —— 绑 127.0.0.1 时代理本来就只有本机进程能用，而本机进程
-    直接连 127.0.0.1:8899 根本不需要绕代理，封掉只会误伤「用弱网测本机
-    服务」这条常用路径。
+    控制口 / 共享口 / 代理自身一律拒（本机、局域网都不转发）；回环目标只在
+    代理对局域网开放时才拒 —— 绑 127.0.0.1 时代理本来就只有本机进程能用，
+    而本机进程直接连 127.0.0.1:8899 根本不需要绕代理。
 
-    取舍：远端主机上恰好也用 8899/8900 的服务无法经本代理做弱网测试。
+    为什么必须把代理自身端口也拒掉：只拒 8899/8900 等于给嵌套代理留门。
+    `CONNECT 127.0.0.1:8888` 隧道建立后，客户端可在隧道内再发
+    `CONNECT 127.0.0.1:8899`，第二层的目标校验发生在代理内部、看不到外层
+    发起者；代理一旦绑到局域网，外部请求就能经第一层隧道打到控制口。
+    把代理端口加进黑名单后，这条链在第一跳就被切断。
+
+    取舍：远端主机上恰好也用 8899/8900/8888 的服务无法经本代理做弱网测试。
     这是有意的——控制口是本工具的本地管理面，不能因为「可能有人要测远端
     同端口服务」就留一条可被利用的隧道。
     """
@@ -3786,10 +3856,10 @@ async def handle_proxy(reader, writer):
         if prof["reject_pct"] and random.random() * 100 < prof["reject_pct"]:
             writer.write(UPSTREAM_502)
             await writer.drain()
-            log_event("reject", "模拟拒连（完全断网）：" + target[:80])
+            log_event("reject", "模拟拒连（完全断网）：" + _redact_url(target)[:80])
             return
         if prof["timeout_pct"] and random.random() * 100 < prof["timeout_pct"]:
-            log_event("timeout", "模拟黑洞（无响应）：" + target[:80])
+            log_event("timeout", "模拟黑洞（无响应）：" + _redact_url(target)[:80])
             # 挂起期间若用户切换场景 / 点停止，立即放行，按新参数继续处理
             gen0 = G.gen
             if not await nap(600, gen0):
@@ -3803,7 +3873,7 @@ async def handle_proxy(reader, writer):
             writer.write(b"HTTP/1.1 502 DNS resolution failed (simulated)"
                          b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             await writer.drain()
-            log_event("dns", "模拟 DNS 故障：" + target[:80])
+            log_event("dns", "模拟 DNS 故障：" + _redact_url(target)[:80])
             return
 
         # ---- CONNECT 隧道（HTTPS 主流量）----
@@ -4375,8 +4445,14 @@ def save_settings(d):
 
 
 def clean_name(name, fallback="WeakNet"):
-    """用户名/场景名清洗：压掉多余空白，限长"""
-    s = " ".join(str(name or "").split())[:24]
+    """用户名/场景名清洗：压掉多余空白，去掉控制字符，限长。
+
+    控制字符必须去掉：设备名来自局域网推送，会进日志、事件环与报告；
+    一个带 `\\x1b[31m` 的名字能在终端里伪造输出，`\\x00` 会让下游按 C 字符串
+    截断。`str.split()` 只处理空白，管不到这些。
+    """
+    s = " ".join(str(name or "").split())
+    s = "".join(ch for ch in s if ch.isprintable())[:24]
     return s or fallback
 
 
@@ -4774,21 +4850,28 @@ def resolve_inbox(iid, action, new_name=None):
     自定义环境与弱网组合共用这套处理（kind 区分）：组合要在这一步才把段映射到本机
     场景 —— 收件箱里的条子随时可能被「保留本地」丢掉，提前写库会白留一堆自定义场景。
     """
-    item = G.inbox.pop(iid, None)
+    item = G.inbox.get(iid)
     if item is None:
         return {"ok": False, "error": "该请求已处理或不存在"}
+    if action not in ("keep", "rename", "overwrite"):
+        # 未知动作不能默认按「覆盖」处理：那等于一个拼错的参数就改掉了本地场景
+        return {"ok": False, "error": "未知操作：%s" % (action or "(空)")}
     name = item["name"]
     kind = item.get("kind") or "preset"
     if action == "keep":
+        G.inbox.pop(iid, None)
         log_event("share", "保留本地的「%s」，丢弃 %s 推送的版本" % (name, item["from"]))
         return {"ok": True, "action": "keep", "name": name, "kind": kind}
     if kind == "combo":
         raw = item.get("combo") or {}
         steps, dropped = _resolve_shared_steps(raw.get("steps"))
         if not steps:
+            # 条目留在收件箱里：以前先 pop 再校验，畸形段（minutes:"abc"）
+            # 一抛异常条目就凭空消失，用户既没覆盖也没保留，还查不出原因
             log_event("share", "%s 推送的组合「%s」没有一段能落在本机，已丢弃"
                       % (item["from"], name))
             return {"ok": False, "error": "这个组合里没有任何一段在本机可用"}
+        G.inbox.pop(iid, None)
         loop = bool(raw.get("loop"))
         if action == "rename":
             nm = limit_item_name(new_name) or limit_item_name(
@@ -4809,6 +4892,7 @@ def resolve_inbox(iid, action, new_name=None):
         if dropped:
             log_event("share", "组合「%s」丢掉 %s" % (combo["name"], "、".join(dropped)))
         return {"ok": True, "action": "overwrite", "name": combo["name"], "kind": kind}
+    G.inbox.pop(iid, None)          # 自定义环境：校验已通过，后面只做写库
     if action == "rename":
         nm = limit_item_name(new_name)
         if not nm:
@@ -5241,15 +5325,34 @@ async def read_http_request(reader, max_body, header_timeout=10.0, body_timeout=
 
 
 def _ctrl_host_is_loopback(host):
-    """Host 头是否指向回环。只做判定，不返回/记录原值（原值会被展示并随报告导出）。"""
+    """Host 头是否指向回环。只做判定，不返回/记录原值（原值会被展示并随报告导出）。
+
+    方括号写法必须严格是 `[v6]` 或 `[v6]:port`：旧实现只取 `]` 之前的部分，
+    `[::1]evil]` 会被判成 `[::1]` 而放行 —— 判定逻辑写错，不是风格问题。
+    """
     h = (host or "").strip().lower()
     if not h:
         return False
-    if h.startswith("["):                 # [::1]:8899
-        h = h.split("]")[0] + "]"
-    elif ":" in h:
-        h = h.rsplit(":", 1)[0]
-    return h in ("127.0.0.1", "localhost", "[::1]")
+    if h.startswith("["):
+        end = h.find("]")
+        if end < 0:
+            return False
+        rest = h[end + 1:]
+        if rest and not rest.startswith(":"):
+            # 只允许 `[v6]` 或 `[v6]:port`；`[::1]evil]` 这类拼接必须拒
+            return False
+        try:
+            return ipaddress.ip_address(h[1:end]).is_loopback
+        except ValueError:
+            return False
+    if ":" in h:
+        # 端口不参与判定（与 Android CtrlHostCheck 同口径）：adb forward 会把
+        # Host 端口改写成转发端口，要求端口一致会把调试通道挡成 403
+        h = h.rpartition(":")[0]
+    # 只认这两个字面量，不按 127.0.0.0/8 网段放宽：`127.0.0.2`、`127.1` 确实
+    # 也是本机，但放行它们对正常使用毫无收益（没有任何客户端会这么写 Host），
+    # 只会扩大「能被 DNS rebinding 利用的写法」集合。安全校验只收不放。
+    return h in ("127.0.0.1", "localhost")
 
 
 def ctrl_host_ok(headers):
@@ -5396,8 +5499,8 @@ async def _h_combo_save(writer, method, body):
         if not isinstance(s, dict):
             continue
         steps.append({"key": str(s.get("key") or ""),
-                      "minutes": max(0, int(s.get("minutes", 0) or 0)),
-                      "seconds": max(0, int(s.get("seconds", 0) or 0))})
+                      "minutes": max(0, _safe_int(s.get("minutes", 0), 0)),
+                      "seconds": max(0, _safe_int(s.get("seconds", 0), 0))})
     # 保存前校验引用：存下一支「每段都指向已删除场景」的组合，播的时候只会空转
     missing = combo_missing_refs(steps)
     if missing:
@@ -5725,7 +5828,7 @@ async def _h_push(writer, method, body):
     peer = d.get("peer")
     if isinstance(peer, str) and ":" in peer:      # 兼容 "ip:port" 写法
         ip, _, pstr = peer.partition(":")
-        peer = {"ip": ip, "share": int(pstr or SHARE_PORT), "name": ip}
+        peer = {"ip": ip, "share": _safe_int(pstr, SHARE_PORT), "name": ip}
     if not isinstance(peer, dict) or not peer.get("ip"):
         _json_err(writer, 400, "bad peer")
     else:

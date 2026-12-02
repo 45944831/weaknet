@@ -42,6 +42,13 @@ public class ProxyServer implements Runnable {
         return host;
     }
 
+    /** 代理是否绑在回环之外（用户把「允许同网段设备连接」打开时的 0.0.0.0） */
+    private boolean exposed() {
+        String h = host == null ? "" : host.trim().toLowerCase();
+        return !(h.isEmpty() || "127.0.0.1".equals(h) || "localhost".equals(h)
+                || "::1".equals(h) || "[::1]".equals(h));
+    }
+
     public int port() {
         return port;
     }
@@ -141,11 +148,11 @@ public class ProxyServer implements Runnable {
             // 故障模拟（每连接判定）
             if (p.rejectPct > 0 && Math.random() * 100 < p.rejectPct) {
                 Util.writeAscii(client, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                WeakNet.I.log("reject", "模拟拒连（完全断网）：" + Util.safe(target));
+                WeakNet.I.log("reject", "模拟拒连（完全断网）：" + Util.safe(Util.redactUrl(target)));
                 return;
             }
             if (p.timeoutPct > 0 && Math.random() * 100 < p.timeoutPct) {
-                WeakNet.I.log("timeout", "模拟黑洞（无响应）：" + Util.safe(target));
+                WeakNet.I.log("timeout", "模拟黑洞（无响应）：" + Util.safe(Util.redactUrl(target)));
                 // 挂起期间用户切换场景 / 点停止 → 立即放行并按新参数继续处理
                 if (!WeakNet.I.sleepInterruptible(600000)) return;
                 WeakNet.I.log("config", "黑洞解除，恢复处理：" + Util.safe(target));
@@ -156,7 +163,7 @@ public class ProxyServer implements Runnable {
             if (p.dnsFailPct > 0 && !isIpLiteral(target)
                     && Math.random() * 100 < p.dnsFailPct) {
                 Util.writeAscii(client, "HTTP/1.1 502 DNS resolution failed (simulated)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                WeakNet.I.log("dns", "模拟 DNS 故障：" + Util.safe(target));
+                WeakNet.I.log("dns", "模拟 DNS 故障：" + Util.safe(Util.redactUrl(target)));
                 return;
             }
 
@@ -168,15 +175,18 @@ public class ProxyServer implements Runnable {
         }
 
         private void doConnect(ConnCtx ctx, String target, BufferedInputStream in) throws Exception {
-            String host;
-            int port;
-            int i = target.indexOf(':');
-            if (i > 0) {
-                host = target.substring(0, i);
-                port = Integer.parseInt(target.substring(i + 1).trim());
-            } else {
-                host = target;
-                port = 443;
+            String[] hp = splitHostPort(target);
+            if (hp == null) {
+                Util.writeAscii(client, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                WeakNet.I.log("error", "CONNECT 目标方括号不完整：" + Util.safe(target));
+                return;
+            }
+            String host = hp[0];
+            int port = Integer.parseInt(hp[1]);
+            if (blockedTarget(host, port, exposed())) {
+                Util.writeAscii(client, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                WeakNet.I.log("share", "代理拒绝转发到本机/控制口目标：" + Util.safe(host) + ":" + port);
+                return;
             }
             Socket up = new Socket();
             try {
@@ -200,6 +210,12 @@ public class ProxyServer implements Runnable {
             int port = u.getPort() > 0 ? u.getPort() : ("https".equals(u.getScheme()) ? 443 : 80);
             String path = (u.getRawPath() == null || u.getRawPath().length() == 0) ? "/" : u.getRawPath();
             if (u.getRawQuery() != null) path = path + "?" + u.getRawQuery();
+
+            if (blockedTarget(host, port, exposed())) {
+                Util.writeAscii(client, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                WeakNet.I.log("share", "代理拒绝转发到本机/控制口目标：" + Util.safe(host) + ":" + port);
+                return;
+            }
 
             Socket up = new Socket();
             try {
@@ -226,7 +242,7 @@ public class ProxyServer implements Runnable {
             // 请求头也要吃上行延迟：请求是逐行 read 的，读到的瞬间就离开管道，
             // 不经过 DelayLine——正文为空的 GET 会只能吃到单向延迟，RTT 少一半。
             Pipe.writeDelayed(uout, req.toString().getBytes("ISO-8859-1"), true);
-            WeakNet.I.log("connect", "HTTP 代理 " + host + ":" + port + path);
+            WeakNet.I.log("connect", "HTTP 代理 " + host + ":" + port + Util.redactUrl(path));
             pump(ctx, in, up);
         }
 
@@ -280,6 +296,122 @@ public class ProxyServer implements Runnable {
                 ctx.cleanup();
             }
         }
+    }
+
+    /**
+     * 这个转发目标是否属于「绝不该被代理转发」的一类。
+     *
+     * 与桌面版 weaknet.py 的 `_proxy_target_blocked` 同语义，缺了它会出现一个
+     * 真实提权路径：`POST /api/listen {"host":"0.0.0.0"}` 把代理开到全网段后，
+     * 同网段任意设备可以 `CONNECT 127.0.0.1:8899`，经代理隧道打进只服务本机
+     * 的控制口 —— 控制口的 Host 校验看到的是 `Host: 127.0.0.1:8899`（代理
+     * 自己填的），必然放行，于是不用 PIN 就能读 PIN、改参数、开关 VPN。
+     *
+     * 两类目标：
+     *  - 控制口 / 共享口 / 代理自身：一律拒（转发到它们没有正常用途）；
+     *  - 回环地址：只在代理绑到回环之外时才拒 —— 绑 127.0.0.1 时代理本来
+     *    只有本机进程能用，而本机进程直接连 127.0.0.1 不需要绕代理。
+     *
+     * 代理自身也必须拦：拦了 8899/8900 却不拦 8888，等于给嵌套代理留门。
+     * 攻击链是「CONNECT 127.0.0.1:8888 → 隧道内再发 CONNECT 127.0.0.1:8899」，
+     * 第二层的目标校验发生在代理内部、看不到外层是谁发起的；而代理绑到
+     * 局域网时，外网请求经第一层隧道进来后，第二层仍能命中控制口。
+     * 桌面版 `_target_forbidden` 早已把回环一律拒（因此 8888 同样被拒），
+     * 这里与之一致：回环目标在暴露时全拒，端口白名单只是给「非回环但恰好
+     * 是这几个端口」的远端主机兜底。
+     *
+     * 拦的是「目标」，不是「用户」，不增加任何使用门槛。
+     */
+    static boolean blockedTarget(String h, int p, boolean exposed) {
+        if (p == NetService.CTRL_PORT || p == ShareNet.SHARE_PORT
+                || p == NetService.PROXY_PORT) {
+            return true;
+        }
+        return exposed && isLoopbackHost(h);
+    }
+
+    /**
+     * 把 CONNECT 目标拆成 {host, port}；方括号不完整时返回 null。
+     *
+     * IPv6 字面量必须带方括号（RFC 3986 §3.2.2）：`[::1]:443`。
+     * 旧实现按第一个冒号切分，得到 host="["、port 解析抛异常，整条 IPv6
+     * 隧道路径直接不可用（桌面版 `_split_host_port` 早已处理这种写法）。
+     */
+    static String[] splitHostPort(String target) {
+        String t = target == null ? "" : target.trim();
+        if (t.startsWith("[")) {
+            int end = t.indexOf(']');
+            if (end < 0) return null;
+            String host = t.substring(1, end);
+            String rest = t.substring(end + 1).trim();
+            int port = 443;
+            if (rest.startsWith(":")) {
+                try {
+                    port = Integer.parseInt(rest.substring(1).trim());
+                } catch (NumberFormatException e) {
+                    port = 443;
+                }
+            }
+            return new String[]{host, String.valueOf(port)};
+        }
+        int i = t.lastIndexOf(':');
+        if (i > 0) {
+            int port = 443;
+            try {
+                port = Integer.parseInt(t.substring(i + 1).trim());
+            } catch (NumberFormatException e) {
+                port = 443;
+            }
+            return new String[]{t.substring(0, i), String.valueOf(port)};
+        }
+        return new String[]{t, "443"};
+    }
+
+    /** 主机名是否指向本机（回环 / 未指定地址），含 IPv4-mapped IPv6 写法 */
+    static boolean isLoopbackHost(String h) {
+        String s = h == null ? "" : h.trim().toLowerCase();
+        while (s.startsWith("[")) s = s.substring(1);
+        while (s.endsWith("]")) s = s.substring(0, s.length() - 1);
+        while (s.endsWith(".")) s = s.substring(0, s.length() - 1);
+        if (s.isEmpty()) return true;
+        if (s.equals("localhost") || s.endsWith(".localhost")) return true;
+        if (s.indexOf(':') >= 0) {
+            // 含冒号必是 IPv6 字面量（域名不含冒号）：getByName 不会查 DNS，
+            // 交给它才能覆盖 ::ffff:7f00:1 这类十六进制写法
+            try {
+                java.net.InetAddress a = java.net.InetAddress.getByName(s);
+                return a.isLoopbackAddress() || a.isAnyLocalAddress();
+            } catch (Exception e) {
+                return false;
+            }
+        }
+        return isIpv4Loopback(s);
+    }
+
+    /**
+     * IPv4 字面量是否回环。
+     *
+     * 不用 `startsWith("127.")`：`127.example.com` 是普通域名，前缀匹配会误伤
+     * （与桌面版 `_target_forbidden` 的口径一致：那里用 ipaddress 解析，
+     * 解析失败即放行）。也不用 `InetAddress.getByName`：它会为域名查 DNS，
+     * 既阻塞又给 DNS rebinding 留了口子。
+     */
+    private static boolean isIpv4Loopback(String s) {
+        String[] parts = s.split("\\.", -1);
+        if (parts.length != 4) return false;
+        for (int i = 0; i < 4; i++) {
+            String p = parts[i];
+            if (p.isEmpty() || p.length() > 3) return false;
+            for (int j = 0; j < p.length(); j++) {
+                if (!Character.isDigit(p.charAt(j))) return false;
+            }
+            if (Integer.parseInt(p) > 255) return false;
+        }
+        boolean allZero = true;
+        for (int i = 0; i < 4; i++) {
+            if (!"0".equals(parts[i])) allZero = false;
+        }
+        return "127".equals(parts[0]) || allZero;
     }
 
     /** 请求目标是否为 IP 字面量（v4/v6）。IP 直连不经过 DNS */

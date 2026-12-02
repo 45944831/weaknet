@@ -680,10 +680,11 @@ public class Profile {
     /**
      * 与全默认（直连）相比，这组参数是否真的会「动」流量。
      *
-     * stallMs 与 lossBurstLen 不参与比较：前者只在丢包率 > 0 时才用到，后者
-     * 只改变丢包的「分布」而不改变总量 —— 单独改这两项不产生任何限制。
+     * stallMs、flapBlackoutSec 与 lossBurstLen 不参与比较：前者只在丢包率 > 0
+     * 时才用到，flapBlackoutSec 只在 flapSec > 0 时才用到，lossBurstLen 只改变
+     * 丢包的「分布」而不改变总量 —— 单独改这三项不产生任何限制。
      * 与桌面版 has_limits 的口径必须一致，否则同一份参数在两端会得出
-     * 「有没有在限速」的不同结论。
+     * 「有没有在限速」的不同结论（桌面版把这三项显式跳过）。
      */
     public boolean hasLimits() {
         Profile d = new Profile();
