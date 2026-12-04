@@ -1,0 +1,31 @@
+# 覆盖率口径：只统计会被最终用户执行到的生产代码。
+#
+# 为什么把 tests/ 排除：pytest 会 import 测试辅助模块，把它们算进来会让
+# 总覆盖率虚高（测试代码自己 100% 覆盖自己）。真正要看的是 weaknet.py /
+# gui_*.py / report_gen.py 这些用户会跑的模块。
+#
+# 为什么排除 tools/：一次性脚本（图标生成、性能采样、iperf 封装）不是产品
+# 路径，测它们没有回归价值。
+[run]
+source = .
+branch = True
+omit =
+    tests/*
+    tools/*
+    android/*
+    _tmp/*
+    _build_gui/*
+    .workbuddy-ai/*
+    gen_icon.py
+
+[report]
+# 跳过完全覆盖的文件，报告只列有缺口的
+skip_covered = True
+skip_empty = True
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__.:
+    raise NotImplementedError
+    # 平台分支：Windows 专用路径在非 Windows 上不会执行
+    if os.name != .nt.:
+    if sys.platform

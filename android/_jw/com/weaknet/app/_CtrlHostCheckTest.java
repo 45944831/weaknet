@@ -24,12 +24,25 @@ public class _CtrlHostCheckTest {
         // adb forward 会把 Host 端口改写成转发端口（18899），与监听端口不同；
         // 要求端口一致会把官方调试通道和所有真机脚本挡成 403（2026-11-26 实测）。
         ck("adb forward 改写端口仍可用", CtrlHostCheck.ok("127.0.0.1:18899", null, port), null);
-        ck("畸形端口不影响主机判定", CtrlHostCheck.ok("localhost:abc", null, port), null);
+        // 端口数值不参与判定，但写法必须是数字（RFC 3986 §3.2.2）：
+        // `localhost:abc` 不是合法 Host，旧实现会把它当 localhost 放行。
+        ck("非数字端口拒绝", !CtrlHostCheck.ok("localhost:abc", null, port), null);
+        ck("端口后带垃圾拒绝", !CtrlHostCheck.ok("127.0.0.1:8899extra", null, port), null);
+        ck("空端口拒绝", !CtrlHostCheck.ok("127.0.0.1:", null, port), null);
         ck("大小写不敏感", CtrlHostCheck.ok("LOCALHOST:8899", null, port), null);
+        // 回环网段里其它地址（127.0.0.2 / 127.1）也是本机，但没有任何客户端
+        // 会这么写 Host；安全校验只收不放，与桌面版口径一致。
+        ck("127.0.0.2 拒绝（只认字面量）", !CtrlHostCheck.ok("127.0.0.2:8899", null, port), null);
+        ck("127.1 拒绝（省略写法）", !CtrlHostCheck.ok("127.1:8899", null, port), null);
+        ck("域名后缀伪装拒绝", !CtrlHostCheck.ok("localhost.evil.com:8899", null, port), null);
         // 旧实现取 `]` 之前的部分，`[::1]evil]` 会被判成 `[::1]` 而放行
         ck("方括号后拼接内容拒绝", !CtrlHostCheck.ok("[::1]evil]", null, port), null);
         ck("方括号后接非端口拒绝", !CtrlHostCheck.ok("[::1]evil:8899", null, port), null);
         ck("方括号回环带端口仍可用", CtrlHostCheck.ok("[::1]:8899", null, port), null);
+        ck("方括号端口后带垃圾拒绝", !CtrlHostCheck.ok("[::1]:8899extra", null, port), null);
+        ck("方括号空端口拒绝", !CtrlHostCheck.ok("[::1]:", null, port), null);
+        // IPv4-mapped 指向本机，但没有客户端会这么写 Host；从严（两端一致）
+        ck("IPv4-mapped 写法拒绝", !CtrlHostCheck.ok("[::ffff:127.0.0.1]:8899", null, port), null);
 
         System.out.println("== Origin 校验 ==");
         ck("无 Origin 放行", CtrlHostCheck.ok("127.0.0.1:8899", null, port), null);

@@ -1,0 +1,159 @@
+# -*- coding: utf-8 -*-
+"""故障注入：磁盘满、路径不可写、端口被占、持久化失败。
+
+这些不是「异常输入」，而是**环境坏了**。它们最容易被忽略，因为本机开发
+永远遇不到；一旦遇到，正确行为是「降级 + 留一条可检索的日志」，而不是
+崩掉或者静默丢数据。
+
+本项目已有的约定：
+  * `save_settings` / `_dump_store` 失败返回 False，由调用方决定怎么提示；
+  * `load_user_presets` 读失败返回 []，但要 log 一行（静默会让「场景全没了」
+    变成一个查不出来的现象）；
+  * `log()` 自身绝不能再抛（否则日志系统坏了会把业务也带崩）；
+  * 端口被占时自动顺延，顺延不到就保留原端口让上层报错，不能死循环。
+"""
+import errno
+import socket
+import time
+
+import pytest
+
+import weaknet as W
+
+pytestmark = pytest.mark.unit
+
+
+# ---------------------------------------------------------------- 端口顺延
+
+
+def _occupy(port=0):
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.bind(("127.0.0.1", port))
+    s.listen(1)
+    return s, s.getsockname()[1]
+
+
+def test_can_bind_false_when_port_is_taken():
+    s, port = _occupy()
+    try:
+        assert W.can_bind(port, "127.0.0.1") is False
+    finally:
+        s.close()
+    # 释放之后必须能重新 bind（否则顺延逻辑会把可用端口也跳过）
+    assert W.can_bind(port, "127.0.0.1") is True
+
+
+def test_find_free_port_skips_occupied_ones():
+    s1, p1 = _occupy()
+    s2, p2 = _occupy()
+    try:
+        # 从较小的端口开始，保证两个占用的都在搜索区间内
+        start = min(p1, p2)
+        got = W.find_free_port(start, "127.0.0.1", limit=500)
+        assert got not in (p1, p2), (start, p1, p2, got)
+        assert W.can_bind(got, "127.0.0.1") is True
+    finally:
+        s1.close()
+        s2.close()
+
+
+def test_find_free_port_gives_up_without_infinite_loop(monkeypatch):
+    """200 个候选全被占时必须返回原端口，不能死循环。"""
+    monkeypatch.setattr(W, "can_bind", lambda *a, **k: False)
+    t0 = time.monotonic()
+    got = W.find_free_port(50000, "127.0.0.1", limit=50)
+    assert got == 50000
+    assert time.monotonic() - t0 < 2
+
+
+# ---------------------------------------------------------------- 持久化失败
+
+
+def test_save_settings_returns_false_when_path_is_directory(tmp_path, monkeypatch):
+    d = tmp_path / "weaknet_settings.json"
+    d.mkdir()                       # 同名目录：写入必然失败
+    monkeypatch.setattr(W, "_settings_file", lambda: d)
+    assert W.save_settings({"name": "x"}) is False
+
+
+def test_save_settings_returns_false_on_unserializable_value(tmp_path, monkeypatch):
+    """set 不是 JSON 可序列化类型：返回 False，不能把异常抛给调用方。"""
+    f = tmp_path / "weaknet_settings.json"
+    monkeypatch.setattr(W, "_settings_file", lambda: f)
+    assert W.save_settings({"bad": {1, 2, 3}}) is False
+    assert not f.exists()
+
+
+def test_dump_store_returns_false_when_no_candidate_writable(tmp_path, monkeypatch):
+    d = tmp_path / "weaknet_presets.json"
+    d.mkdir()
+    monkeypatch.setattr(W, "_preset_files", lambda: [d])
+    assert W._dump_store(items=[], combos=[]) is False
+
+
+def test_dump_store_survives_disk_full(tmp_path, monkeypatch):
+    """磁盘满（ENOSPC）：返回 False，不抛；不能留下半截文件让下次读崩。"""
+    f = tmp_path / "weaknet_presets.json"
+    monkeypatch.setattr(W, "_preset_files", lambda: [f])
+
+    def boom(_data):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(type(f), "write_bytes", boom, raising=False)
+    assert W._dump_store(items=[], combos=[]) is False
+    # 写失败时不应留下可被误读的残缺文件
+    assert not f.exists() or f.stat().st_size == 0
+
+
+def test_load_user_presets_returns_empty_when_path_is_directory(tmp_path, monkeypatch):
+    d = tmp_path / "weaknet_presets.json"
+    d.mkdir()
+    monkeypatch.setattr(W, "_preset_files", lambda: [d])
+    assert W.load_user_presets() == []
+
+
+def test_load_user_presets_returns_empty_on_permission_error(tmp_path, monkeypatch):
+    f = tmp_path / "weaknet_presets.json"
+    f.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(W, "_preset_files", lambda: [f])
+
+    real = type(f).read_text
+
+    def deny(self, *a, **k):
+        raise PermissionError(errno.EACCES, "denied")
+
+    monkeypatch.setattr(type(f), "read_text", deny, raising=False)
+    assert W.load_user_presets() == []
+    monkeypatch.setattr(type(f), "read_text", real, raising=False)
+
+
+def test_load_user_presets_falls_back_to_second_candidate(tmp_path, monkeypatch):
+    """第一个候选坏了，必须继续尝试第二个 —— 不能因为一个坏路径就丢全部场景。"""
+    bad = tmp_path / "bad.json"
+    bad.mkdir()
+    good = tmp_path / "good.json"
+    good.write_text('{"items":[{"id":"p1","name":"好存档","profile":{}}]}',
+                    encoding="utf-8")
+    monkeypatch.setattr(W, "_preset_files", lambda: [bad, good])
+    items = W.load_user_presets()
+    assert len(items) == 1 and items[0]["name"] == "好存档"
+
+
+# ---------------------------------------------------------------- 日志自身
+
+
+def test_log_never_raises_when_sink_is_broken(monkeypatch):
+    """日志系统坏掉时 log() 必须吞掉异常，否则会连带业务一起崩。"""
+    class _Boom:
+        def write(self, _msg):
+            raise OSError(errno.ENOSPC, "disk full")
+
+    monkeypatch.setattr(W, "_LOG_SINK", _Boom())
+    W.log("这条日志写不下去，但不能抛")   # 不抛即通过
+
+
+def test_log_never_raises_when_stdout_is_none(monkeypatch):
+    """GUI（--windowed）模式下 sys.stdout 为 None，print 会抛 AttributeError。"""
+    monkeypatch.setattr(W.sys, "stdout", None)
+    monkeypatch.setattr(W, "_LOG_SINK", None)
+    W.log("windowed 模式")

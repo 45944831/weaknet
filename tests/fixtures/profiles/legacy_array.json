@@ -1,0 +1,19 @@
+[
+  {
+    "id": "p_arr01",
+    "name": "顶层数组格式",
+    "profile": {
+      "latency_down_ms": 50,
+      "latency_up_ms": 50
+    }
+  },
+  {
+    "name": "",
+    "profile": {}
+  },
+  {
+    "id": "p_arr03",
+    "name": "没有 profile 字段",
+    "profile": null
+  }
+]

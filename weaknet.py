@@ -182,6 +182,10 @@ class _LogSink:
         self.lock = threading.Lock()
 
     def write(self, msg):
+        # 一条日志必须是一行：msg 里带 \r\n 会把后续内容挤成新行，
+        # 按行解析的排查脚本只能读到半截记录（事件类型与消息被拆开）。
+        # 消息来源包含设备名、Host、URL 等外部输入，不能假设它们没有控制字符。
+        msg = str(msg).replace("\r", " ").replace("\n", " ")
         line = time.strftime("%H:%M:%S ") + msg + "\n"
         with self.lock:
             self.buf.append(line)
@@ -3027,6 +3031,13 @@ def _resp_frame(status, resp_headers, method):
     # 缓冲里，两边状态机从此错位（RFC 9112 §6.3 第 1 步针对的是**最终**响应）。
     if 100 <= status < 200 and status != 101:
         return "interim", 0
+    if status == 101:
+        # 101 Switching Protocols：之后这条连接是裸流（WebSocket 等），
+        # 没有 HTTP 正文。不能落到下面的 'eof' 分支 —— 那会让调用方
+        # force_close=True，把 `Connection: Upgrade` 改写成 `Connection: close`，
+        # 严格的客户端会认为升级被拒绝（浏览器 DevTools 里表现为
+        # 「WebSocket 握手失败」，而服务端日志一切正常）。
+        return "nobody", 0
     if method == "HEAD" or status in (204, 304):
         return "nobody", 0
     te = _hdr_tokens(resp_headers, b"transfer-encoding")
@@ -3200,26 +3211,38 @@ def _split_host_port(target, default_port=443):
     CONNECT 的目标可以是方括号包起来的 IPv6 字面量（RFC 3986 §3.2.2）：
     `[::1]:443`。老实现按第一个冒号切分，得到 host="["、port 解析失败 ——
     整条 IPv6 隧道路径直接不可用。
+
+    畸形输入一律收敛到 default_port，不做「尽力猜测」：
+      - 端口必须是 1..65535。`host:-1` / `host:999999` 交给下游会变成
+        OverflowError（被外层 catch 成 502），日志里却是一条看似正常的
+        目标 —— 排查时会被误导。
+      - 方括号后面只允许 `:端口` 或什么都不跟。`[::1]evil]:443` 宽松解析
+        会得到 host="::1"，等于把畸形目标当成合法回环地址；这里判无效，
+        与 CtrlHostCheck 的收紧口径保持一致。
     """
     t = str(target or "").strip()
+
+    def _port(raw):
+        try:
+            n = int(raw)
+        except (TypeError, ValueError):
+            return default_port
+        return n if 1 <= n <= 65535 else default_port
+
     if t.startswith("["):
         end = t.find("]")
         if end < 0:
             return t, default_port
         host = t[1:end]
         rest = t[end + 1:]
-        if rest.startswith(":"):
-            try:
-                return host, int(rest[1:] or default_port)
-            except ValueError:
-                return host, default_port
-        return host, default_port
+        if not rest:
+            return host, default_port
+        if not rest.startswith(":"):
+            return "", default_port
+        return host, _port(rest[1:]) if rest[1:] else default_port
     if t.count(":") == 1:
         h, _, p = t.partition(":")
-        try:
-            return h, int(p or default_port)
-        except ValueError:
-            return h, default_port
+        return h, _port(p) if p else default_port
     # 0 个冒号（裸主机名）或 ≥2 个（没有方括号的 IPv6 字面量）：没有端口可拆
     return t, default_port
 
@@ -5338,17 +5361,25 @@ def _ctrl_host_is_loopback(host):
         if end < 0:
             return False
         rest = h[end + 1:]
-        if rest and not rest.startswith(":"):
-            # 只允许 `[v6]` 或 `[v6]:port`；`[::1]evil]` 这类拼接必须拒
-            return False
+        if rest:
+            # 只允许 `[v6]` 或 `[v6]:纯数字端口`。
+            # `[::1]evil]`（拼接）与 `[::1]:8899extra`（端口后带垃圾）都必须拒 ——
+            # 后者曾被放行：只看 rest 是否以 ":" 开头，等于承认 `:8899extra`
+            # 是一个端口。安全判定只收不放。
+            if not rest.startswith(":") or not rest[1:].isdigit():
+                return False
         try:
             return ipaddress.ip_address(h[1:end]).is_loopback
         except ValueError:
             return False
     if ":" in h:
         # 端口不参与判定（与 Android CtrlHostCheck 同口径）：adb forward 会把
-        # Host 端口改写成转发端口，要求端口一致会把调试通道挡成 403
-        h = h.rpartition(":")[0]
+        # Host 端口改写成转发端口，要求端口一致会把调试通道挡成 403。
+        # 但冒号后必须是纯 ASCII 数字：`127.0.0.1:8899extra` 不是合法 Host，
+        # 旧实现用 rpartition 直接取前半段，等于承认「8899extra 是端口」。
+        h, _, port_part = h.rpartition(":")
+        if not (port_part.isascii() and port_part.isdigit()):
+            return False
     # 只认这两个字面量，不按 127.0.0.0/8 网段放宽：`127.0.0.2`、`127.1` 确实
     # 也是本机，但放行它们对正常使用毫无收益（没有任何客户端会这么写 Host），
     # 只会扩大「能被 DNS rebinding 利用的写法」集合。安全校验只收不放。

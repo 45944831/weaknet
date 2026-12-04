@@ -2,7 +2,7 @@
 
 仓库里的测试分四层。**日常改动只需要跑第一、二层**，真机层按需。
 
-## 1. 单元 / 集成回归（本机 ~30 秒）
+## 1. 单元 / 集成回归（本机 ~65 秒）
 
 ```bash
 py -3 -m pytest -q                 # 默认排除 perf 与 device
@@ -11,6 +11,34 @@ py -3 -m pytest -m integration -q  # 只跑真实 socket 链路
 ```
 
 分层标记定义在 `pytest.ini`：`unit` / `integration` / `perf` / `device`。
+
+### 覆盖率
+
+```bash
+py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
+```
+
+口径由 `.coveragerc` 定义：**只统计生产模块**（`weaknet.py` / `gui_*.py` /
+`report_gen.py` 等），排除 `tests/` 与 `tools/`。不排除的话测试代码自己
+覆盖自己，总数会从 60% 虚高到 72%，看不出真正的盲区。
+
+2026-12-04 基线：生产模块 **61.0%**（含分支）。CI 的 `unit-tests` job 用
+`--cov-fail-under=58` 防倒退；补测把实测值推上去之后再抬门槛。
+盲区主要集中在 GUI 逻辑层（`gui_share.py` / `gui_usb.py` / `gui_notes.py`）
+与 `weaknet_gui.py` 的事件处理，核心引擎 `weaknet.py` 为 72%。
+
+### 属性测试
+
+`tests/test_prop_invariants.py` 用 hypothesis 断言「任意输入下都成立的性质」，
+而不是枚举具体输入：
+
+- CONNECT 目标解析：任意字符串不抛，端口必在 1..65535；
+- 参数归一化：任意 dict 进来，字段必在 spec 区间内且幂等；
+- 丢包模型：任意 (丢包率, 突发块数)，长跑命中率收敛到设定值；
+- 延迟队列：写出顺序恒等于入队顺序，且不早于到期时间。
+
+hypothesis 会自动缩小失败样例，报错信息里直接给可复现输入。
+新增解析类 / 归一化类函数时，优先补一条属性断言，而不是再加十个手写用例。
 
 > **性能基线含 `spec_hash` / `version` / `build`**：这三项任一与当前构建不一致时，
 > `tests/perf/baseline.py` 的 `compare()` 返回 `stale-baseline`（不判 ok/fail）并提示重刷 ——
@@ -76,6 +104,7 @@ sh _jw/run.sh
 | 测试期望来源（防「改实现 → 改期望 → 绿」） | `tests/_t_expect.py` |
 | 变异测试（测试能不能抓住改坏的实现） | `tests/_t_mutation.py`（抽样 99 个变异体，约 4 分钟） |
 | 崩溃一致性（写注册表途中被 kill） | `tests/_probe_crash.py`（20 个场景，约 20 秒） |
+| Windows 浸泡（RSS / 句柄 / 线程斜率） | `tests/perf/soak.py --minutes 30`（短跑自检用 `--minutes 1`） |
 
 变异探针会把 `WN_TEST_TIMEOUT` 收到 5 秒：被改坏的循环条件经常变成死循环，
 默认 30 秒会让一轮变异跑一小时。正常测试不受影响（默认仍是 30 秒）。

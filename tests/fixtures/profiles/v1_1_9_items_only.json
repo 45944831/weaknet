@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "p_old001",
+      "name": "公司弱网（旧存档）",
+      "profile": {
+        "name": "公司弱网（旧存档）",
+        "latency_down_ms": 300,
+        "latency_up_ms": 120,
+        "jitter_ms": 40,
+        "down_kbps": 800,
+        "up_kbps": 300,
+        "loss_pct": 2.5
+      }
+    },
+    {
+      "name": "公司弱网（旧存档）",
+      "profile": {
+        "latency_down_ms": 1000000000,
+        "loss_pct": -5
+      }
+    },
+    {
+      "id": "p_old003",
+      "name": "这是一个非常非常非常非常非常非常长的旧版场景名字远远超过取名上限",
+      "profile": {
+        "unknown_field": 1,
+        "loss_pct": 999,
+        "loss_burst_len": 0
+      }
+    }
+  ]
+}

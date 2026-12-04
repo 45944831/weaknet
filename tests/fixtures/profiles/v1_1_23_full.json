@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "seed": "2026-11",
+  "items": [
+    {
+      "id": "p_full01",
+      "name": "完整格式存档",
+      "profile": {
+        "name": "完整格式存档",
+        "latency_down_ms": 200,
+        "latency_up_ms": 100,
+        "jitter_ms": 20,
+        "reorder_pct": 1,
+        "down_kbps": 2000,
+        "up_kbps": 800,
+        "loss_pct": 1,
+        "loss_up_pct": 2,
+        "loss_down_pct": 0.5,
+        "loss_burst_len": 3,
+        "stall_ms": 0,
+        "disconnect_pct": 0,
+        "timeout_pct": 0,
+        "dns_fail_pct": 0,
+        "reject_pct": 0,
+        "flap_sec": 0,
+        "flap_blackout_sec": 5
+      }
+    }
+  ],
+  "combos": [
+    {
+      "id": "c_full01",
+      "name": "完整格式组合",
+      "loop": false,
+      "summary": "弱 Wi-Fi 10s → 4G 10s",
+      "steps": [
+        {"key": "wifi", "minutes": 0, "seconds": 10},
+        {"key": "4g", "minutes": 0, "seconds": 10}
+      ]
+    }
+  ]
+}

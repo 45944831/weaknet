@@ -47,18 +47,39 @@ public final class CtrlHostCheck {
         if (h.startsWith("[")) {                  // [::1]:18899
             int end = h.indexOf(']');
             if (end < 0) return false;
-            // 方括号后面只允许 ":端口" 或什么都没有：旧实现只取 ']' 之前的部分，
-            // `[::1]evil]` 会被判成 `[::1]` 而放行 —— 判定逻辑写错，不是风格问题。
-            // 端口本身不校验（与桌面版同口径，见 hostIsLoopback 注释）。
+            // 方括号后面只允许 ":纯数字端口" 或什么都没有：
+            //   `[::1]evil]`      旧实现只取 ']' 之前的部分，会被判成 `[::1]` 放行；
+            //   `[::1]:8899extra` 旧实现只看是否以 ':' 开头，等于承认垃圾是端口。
+            // 端口数值本身不校验（与桌面版同口径，见上方注释）。
             String rest = h.substring(end + 1);
-            if (rest.length() > 0 && !rest.startsWith(":")) return false;
+            if (rest.length() > 0) {
+                if (!rest.startsWith(":")) return false;
+                if (!allDigits(rest.substring(1))) return false;
+            }
             hostPart = h.substring(0, end + 1);
         } else {
             int colon = h.lastIndexOf(':');
-            hostPart = colon >= 0 ? h.substring(0, colon) : h;
+            if (colon >= 0) {
+                // 冒号后必须是纯数字端口；`127.0.0.1:8899extra` 不是合法 Host
+                if (!allDigits(h.substring(colon + 1))) return false;
+                hostPart = h.substring(0, colon);
+            } else {
+                hostPart = h;
+            }
         }
         return "127.0.0.1".equals(hostPart) || "localhost".equals(hostPart)
                 || "[::1]".equals(hostPart);
+    }
+
+    /** 只认 ASCII 数字：Character.isDigit 会接受全角/阿拉伯-印度数字，
+     *  那些不是合法端口写法，放行等于扩大可被利用的 Host 集合。 */
+    private static boolean allDigits(String s) {
+        if (s.length() == 0) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
     }
 
 }

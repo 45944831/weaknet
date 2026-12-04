@@ -229,24 +229,16 @@ public class ProxyServer implements Runnable {
             WeakNet.I.register(client);
             WeakNet.I.register(up);
 
-            StringBuilder req = new StringBuilder();
-            req.append(method).append(" ").append(path).append(" HTTP/1.1\r\n");
-            for (String h : headers) {
-                String lower = h.toLowerCase();
-                if (lower.startsWith("proxy-connection") || lower.startsWith("connection")
-                        || lower.startsWith("keep-alive")) continue;
-                req.append(h).append("\r\n");
-            }
-            req.append("Connection: close\r\n\r\n");
+            String[] upHead = buildUpstreamHead(method, path, headers);
             OutputStream uout = up.getOutputStream();
             // 请求头也要吃上行延迟：请求是逐行 read 的，读到的瞬间就离开管道，
             // 不经过 DelayLine——正文为空的 GET 会只能吃到单向延迟，RTT 少一半。
-            Pipe.writeDelayed(uout, req.toString().getBytes("ISO-8859-1"), true);
+            Pipe.writeDelayed(uout, upHead[0].getBytes("ISO-8859-1"), true);
             WeakNet.I.log("connect", "HTTP 代理 " + host + ":" + port + Util.redactUrl(path));
             pump(ctx, in, up);
         }
 
-        private void pump(ConnCtx ctx, BufferedInputStream cin, Socket up) throws Exception {
+    private void pump(ConnCtx ctx, BufferedInputStream cin, Socket up) throws Exception {
             Profile p = WeakNet.I.profile;
             final OutputStream cout = client.getOutputStream();
             final InputStream uin = up.getInputStream();
@@ -343,28 +335,38 @@ public class ProxyServer implements Runnable {
             int end = t.indexOf(']');
             if (end < 0) return null;
             String host = t.substring(1, end);
-            String rest = t.substring(end + 1).trim();
-            int port = 443;
-            if (rest.startsWith(":")) {
-                try {
-                    port = Integer.parseInt(rest.substring(1).trim());
-                } catch (NumberFormatException e) {
-                    port = 443;
-                }
-            }
-            return new String[]{host, String.valueOf(port)};
+            String rest = t.substring(end + 1);
+            if (rest.isEmpty()) return new String[]{host, "443"};
+            // 方括号后只允许 :端口。`[::1]evil]:443` 宽松解析会得到 host="::1"，
+            // 等于把畸形目标当成合法回环地址；判无效交给调用方回 400，
+            // 与桌面版 _split_host_port 的口径一致。
+            if (!rest.startsWith(":")) return null;
+            return new String[]{host, String.valueOf(portOr(rest.substring(1), 443))};
         }
-        int i = t.lastIndexOf(':');
-        if (i > 0) {
-            int port = 443;
-            try {
-                port = Integer.parseInt(t.substring(i + 1).trim());
-            } catch (NumberFormatException e) {
-                port = 443;
-            }
-            return new String[]{t.substring(0, i), String.valueOf(port)};
+        // 只有「恰好一个冒号」才拆端口：`a:b:c` 与裸 IPv6 都没有端口可拆，
+        // 整体当 host（与桌面版 count(":")==1 对齐；旧实现用 lastIndexOf
+        // 会把 `a:b:c` 拆成 host="a:b" port="c"，两端行为不一致）。
+        int first = t.indexOf(':');
+        if (first >= 0 && first == t.lastIndexOf(':')) {
+            return new String[]{t.substring(0, first),
+                    String.valueOf(portOr(t.substring(first + 1), 443))};
         }
         return new String[]{t, "443"};
+    }
+
+    /** 端口必须落在 1..65535；越界或非数字一律回落到默认端口。
+     *
+     * 不做这个收敛时，`CONNECT host:-1` 会让 InetSocketAddress 抛
+     * IllegalArgumentException，`host:999999` 同样 —— 被外层 catch 成 502，
+     * 日志里却是一条看起来正常的目标，排查时会被误导。
+     */
+    static int portOr(String raw, int dflt) {
+        try {
+            int n = Integer.parseInt(raw.trim());
+            return (n >= 1 && n <= 65535) ? n : dflt;
+        } catch (NumberFormatException e) {
+            return dflt;
+        }
     }
 
     /** 主机名是否指向本机（回环 / 未指定地址），含 IPv4-mapped IPv6 写法 */
@@ -386,6 +388,32 @@ public class ProxyServer implements Runnable {
             }
         }
         return isIpv4Loopback(s);
+    }
+
+    /**
+     * 构造发往源站的请求头。返回 {head, "1"/"0"}，第二项表示是否 Upgrade。
+     *
+     * 单独提取是为了能单测：Upgrade 请求（明文 WebSocket）必须把
+     * `Connection: Upgrade` 与 `Upgrade: xxx` 原样带到上游。旧实现无条件
+     * 丢弃 Connection 并追加 `Connection: close`，源站永远不回 101 ——
+     * 表现为「Android 上 ws:// 连不上，wss:// 正常」（后者走 CONNECT 隧道）。
+     */
+    static String[] buildUpstreamHead(String method, String path, List<String> headers) {
+        StringBuilder req = new StringBuilder();
+        req.append(method).append(" ").append(path).append(" HTTP/1.1\r\n");
+        boolean upgrade = false;
+        for (String h : headers) {
+            String lower = h.toLowerCase();
+            if (lower.startsWith("proxy-connection") || lower.startsWith("keep-alive")) continue;
+            if (lower.startsWith("connection")) {
+                if (lower.contains("upgrade")) upgrade = true;
+                continue;
+            }
+            if (lower.startsWith("upgrade")) upgrade = true;
+            req.append(h).append("\r\n");
+        }
+        req.append(upgrade ? "Connection: Upgrade\r\n\r\n" : "Connection: close\r\n\r\n");
+        return new String[]{req.toString(), upgrade ? "1" : "0"};
     }
 
     /**

@@ -81,3 +81,10 @@ android/_shots_*/
 _tmp/
 # 根目录的分析报告不入库；正式文档是 README.md 与 docs/*.md
 _*.md
+
+# ===== 覆盖率产物 =====
+# 每次 pytest --cov 都会重写；HTML 报告体积大且随代码变动，不入库
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml

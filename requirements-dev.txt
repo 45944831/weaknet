@@ -4,4 +4,13 @@
 # 国内网络可用镜像：-i https://pypi.tuna.tsinghua.edu.cn/simple
 pytest>=8,<9
 pytest-cov>=5
+coverage>=7
 ruff>=0.6
+
+# 属性测试：解析器 / 归一化函数要的是「任意输入都不崩、且落在合法域」，
+# 手写用例只能穷举自己想到的输入。hypothesis 会自动生成并缩小反例。
+hypothesis>=6
+
+# 报告「渲染后」验证：只断言 Markdown 文本不够，表格错行、转义失效
+# 要真的渲染成 HTML 才看得出来。
+markdown>=3.5

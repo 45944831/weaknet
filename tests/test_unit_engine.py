@@ -497,7 +497,13 @@ def test_redact_url_never_leaks_value():
     ("LOCALHOST", True),
     ("[::1]:8899", True),
     ("[::1]", True),
-    ("localhost:abc", True),          # 端口不参与判定（adb forward 会改写）
+    # 端口数值不参与判定（adb forward 会把 8899 改写成 18899），
+    # 但写法必须是 ASCII 数字：`localhost:abc` 不是合法 Host（RFC 3986 §3.2.2）
+    ("localhost:abc", False),
+    ("127.0.0.1:8899extra", False),
+    ("127.0.0.1:", False),
+    ("[::1]:8899extra", False),
+    ("[::1]:", False),
     ("[::1]evil]", False),            # 旧实现取 ']' 之前，会误判成 [::1]
     ("[::1]evil:8899", False),
     ("evil.example:8899", False),

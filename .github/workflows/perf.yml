@@ -163,11 +163,56 @@ jobs:
       - name: 期望来源检查
         run: python tests/_t_expect.py --list
 
-      - name: 全量功能回归
-        run: python -m pytest -q
+      - name: 全量功能回归（带覆盖率）
+        # 覆盖率不是「越高越好」的虚荣指标，这里只用它防倒退：
+        # 2026-12-04 实测生产模块 61.0%（weaknet.py 72%、report_gen 94%、
+        # GUI 逻辑层偏低）。门槛设 58% 留 3 点余量，避免平台差异误红；
+        # 补测把实测值推上去之后再抬门槛。
+        # 口径见 .coveragerc：排除 tests/ 与 tools/，否则测试代码自己覆盖
+        # 自己会把总数刷到 72%，看不出真正的盲区。
+        run: python -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov --cov-fail-under=58
+
+      - name: 上传覆盖率报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-html
+          path: htmlcov/
+          retention-days: 14
 
       - name: 崩溃一致性（系统代理）
         run: python tests/_probe_crash.py
+
+  # ---- 夜间 / 手动：浸泡（长时间运行下的资源泄漏）----
+  # 代理是常驻进程，泄漏比崩溃更常见。20 分钟足够让「连接建立/销毁」与
+  # 「会话起停」跑上千轮；判定看斜率而不是绝对值（GC 会让 RSS 阶梯上涨）。
+  # 不进 PR：单轮 20 分钟对合并门禁太重。
+  soak:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: 浸泡 20 分钟（RSS / 句柄 / 线程斜率）
+        run: python tests/perf/soak.py --minutes 20 --interval 15
+
+      - name: 上传采样 CSV
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: soak-samples
+          path: _tmp/soak_*.csv
+          retention-days: 14
 
   # ---- 夜间 / 手动：变异测试（约 4 分钟，验证「测试真的会因实现改坏而变红」）----
   # 不进 PR：单轮 4 分钟对合并门禁太重；但它是唯一能发现「断言恒真 / 测试跟着

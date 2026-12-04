@@ -91,6 +91,45 @@ public class _ProxyGuardTest {
         ck("IPv6 回环解析后可被拦", ProxyServer.blockedTarget(
                 ProxyServer.splitHostPort("[::ffff:127.0.0.1]:8080")[0], 8080, true), null);
 
+        System.out.println("== 畸形目标收敛（与桌面版 _split_host_port 同口径）==");
+        ck("方括号后跟垃圾判无效", ProxyServer.splitHostPort("[::1]evil]:443") == null, null);
+        ck("端口负数回落 443", java.util.Arrays.equals(
+                ProxyServer.splitHostPort("example.com:-1"),
+                new String[]{"example.com", "443"}), null);
+        ck("端口超上限回落 443", java.util.Arrays.equals(
+                ProxyServer.splitHostPort("example.com:999999"),
+                new String[]{"example.com", "443"}), null);
+        ck("端口 0 回落 443", java.util.Arrays.equals(
+                ProxyServer.splitHostPort("example.com:0"),
+                new String[]{"example.com", "443"}), null);
+        ck("端口 65535 保留", java.util.Arrays.equals(
+                ProxyServer.splitHostPort("example.com:65535"),
+                new String[]{"example.com", "65535"}), null);
+        ck("两个冒号整体当 host", java.util.Arrays.equals(
+                ProxyServer.splitHostPort("a:b:c"),
+                new String[]{"a:b:c", "443"}), null);
+        ck("裸 IPv6 整体当 host", java.util.Arrays.equals(
+                ProxyServer.splitHostPort("::1"),
+                new String[]{"::1", "443"}), null);
+
+        System.out.println("== 明文 WebSocket 请求头 ==");
+        java.util.List<String> plain = java.util.Arrays.asList(
+                "Host: example.com", "Connection: keep-alive", "Proxy-Connection: keep-alive");
+        String[] h1 = ProxyServer.buildUpstreamHead("GET", "/x", plain);
+        ck("普通请求以 Connection: close 收尾", h1[0].endsWith("Connection: close\r\n\r\n"), h1[0]);
+        ck("普通请求不标 Upgrade", "0".equals(h1[1]), h1[1]);
+        ck("Proxy-Connection 被丢弃", !h1[0].toLowerCase().contains("proxy-connection"), h1[0]);
+
+        java.util.List<String> ws = java.util.Arrays.asList(
+                "Host: example.com", "Connection: Upgrade", "Upgrade: websocket",
+                "Sec-WebSocket-Version: 13");
+        String[] h2 = ProxyServer.buildUpstreamHead("GET", "/ws", ws);
+        ck("Upgrade 请求保留 Upgrade 头", h2[0].toLowerCase().contains("upgrade: websocket"), h2[0]);
+        ck("Upgrade 请求以 Connection: Upgrade 收尾",
+                h2[0].endsWith("Connection: Upgrade\r\n\r\n"), h2[0]);
+        ck("Upgrade 请求标记为 1", "1".equals(h2[1]), h2[1]);
+        ck("Upgrade 请求不被改写成 close", !h2[0].endsWith("Connection: close\r\n\r\n"), h2[0]);
+
         System.out.println("\n结果: " + pass + " 通过 / " + fail + " 失败");
         if (fail > 0) System.exit(1);
     }
