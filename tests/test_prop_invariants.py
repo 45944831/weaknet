@@ -50,15 +50,20 @@ def test_split_host_port_never_raises_and_port_in_range(target):
 @PROP
 def test_split_host_port_bracketed_garbage_is_invalid(target):
     """方括号后面不是 `:端口` 的，必须判无效（空 host），不能宽松解析。"""
-    t = "[" + target
+    # 实现会先对整串 strip（`" [0] "` → `"[0]"`），所以**尾部空白不算垃圾**。
+    # 期望值必须按 strip 之后的串来推：拿未 strip 的 target 去取 tail，会得到
+    # `" "` 这种「非空且不以 : 开头」的尾巴，于是随机生成到 `"0] "` 就假红
+    # （2026-12-05 实际撞上过：CI 每次都是全新反例库，红得很随机）。
+    t = ("[" + target).strip()
     host, port = W._split_host_port(t)
-    if "]" not in target:
+    # 端口合法性与解析分支无关，任何输入都要守住
+    assert 1 <= port <= 65535, (t, host, port)
+    if "]" not in t:
         # 方括号没闭合：原样返回，调用方会因 host 非空而尝试连接 ——
-        # 这是既有行为（host 就是那个畸形串），但端口仍须合法
-        assert 1 <= port <= 65535
+        # 这是既有行为（host 就是那个畸形串）
         return
     # 有闭合方括号时，方括号后的内容决定了是否有效
-    tail = target.split("]", 1)[1]
+    tail = t.split("]", 1)[1]
     if tail and not tail.startswith(":"):
         assert host == "", (t, host)
 

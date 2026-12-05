@@ -33,8 +33,10 @@ def tk_root():
     """
     try:
         root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("没有可用显示，跳过 GUI 冒烟")
+    except tk.TclError as e:
+        # 把原始错误带上：只写「没有可用显示」的话，真实原因（例如上一个
+        # 用例把 Tk 解释器弄坏了）会被这句通用文案盖住，排查时只能靠猜。
+        pytest.skip("没有可用显示，跳过 GUI 冒烟：%s" % e)
     root.withdraw()
     try:
         yield root

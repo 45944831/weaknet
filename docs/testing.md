@@ -27,6 +27,31 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 盲区主要集中在 GUI 逻辑层（`gui_share.py` / `gui_usb.py` / `gui_notes.py`）
 与 `weaknet_gui.py` 的事件处理，核心引擎 `weaknet.py` 为 72%。
 
+**同一个数字要能复现，否则覆盖率没有意义。** 2026-12-05 踩过一次：同一条
+`pytest --cov` 命令连跑三次得到 63% / 23% / 63%，看起来像代码退化，实际是
+**测量不稳**——`test_gui_layout.py` 在 pytest 进程里建了 Tk 根窗口，随后
+`test_gui_refresh.py` 再 `tk.Tk()` 时会间歇性抛
+`couldn't read file ".../tcl8.6/auto.tcl"`（文件其实存在），而它把 TclError
+当成「没有可用显示」`skip` 掉，7 个用例静默消失，`gui_scope.py` 就从 63%
+掉到 23%，整套测试却还是绿的。
+
+两条规矩，避免再被同类问题骗：
+
+- **建窗的测量一律放子进程**（`tests/_gui_layout_probe.py` 就是这么做的），
+  pytest 进程里只读它写出的 JSON。跨用例的 Tk 状态无法可靠清理。
+- **`skip` 必须带上原始异常文本**。只写「没有可用显示」，真实原因就会被
+  这句通用文案盖住，排查时只能靠猜——上面那个问题正是靠异常文本才定位到。
+
+判覆盖率是否真的变了，看 `--cov-context=test` 记录的行级归属：
+
+```bash
+py -3 -m pytest -q --cov --cov-context=test
+py -3 -c "from coverage import Coverage; d=Coverage().get_data(); \
+print(sorted(d.contexts_by_lineno('gui_scope.py')[42]))"
+```
+
+某个用例本该覆盖的行突然只挂在别的用例上，就是「它被跳过」而不是「代码没跑」。
+
 ### 属性测试
 
 `tests/test_prop_invariants.py` 用 hypothesis 断言「任意输入下都成立的性质」，
@@ -39,6 +64,16 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 
 hypothesis 会自动缩小失败样例，报错信息里直接给可复现输入。
 新增解析类 / 归一化类函数时，优先补一条属性断言，而不是再加十个手写用例。
+
+写属性断言有个坑：**期望值必须按实现归一化之后的输入来推**。2026-12-05
+撞到过一次——`_split_host_port` 会先 `strip()` 整串，属性测试却拿未 strip 的
+原始串去算「方括号后面有没有垃圾」，于是随机生成到 `"0] "` 就断言
+`host == ""`，而实现正确地返回了 `"0"`。本地有反例库时它记着这条、一直红；
+CI 每次都是全新反例库，于是**红得很随机**。修法是对齐归一化（先 `strip` 再
+推期望值），不是放宽断言。
+
+`.hypothesis/` 是运行产物、不入库（见 `.gitignore`）：别人的反例库会掩盖
+你自己代码路径下的新反例。
 
 ### 端到端旅程
 
