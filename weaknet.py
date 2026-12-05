@@ -271,7 +271,9 @@ def is_weaknet_running(port):
     try:
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}/api/status", method="GET")
-        urllib.request.urlopen(req, timeout=1.5)   # 系统代理可能指向自身，见下方说明
+        # URL 由本函数写死成 127.0.0.1（B310 只认 urlopen 这个函数名，不看实参）
+        # 系统代理可能指向自身，所以下面还要用直连 opener 再试一次
+        urllib.request.urlopen(req, timeout=1.5)   # nosec B310
     except Exception:
         # 连不上也可能是因为本机系统代理指向了失效端口，用直连再试一次
         try:
@@ -4686,7 +4688,8 @@ def _bind_discover():
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            s.bind(("0.0.0.0", p))
+            # 发现广播要收全网段：这是局域网发现功能本身，不是误开
+            s.bind(("0.0.0.0", p))   # nosec B104
             return s, p
         except OSError:
             try:
@@ -4935,7 +4938,9 @@ def _post_share(ip, port, payload, timeout=6):
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={"Content-Type": "application/json"}, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        # scheme 在上一句写死 http://；ip 只来自发现广播的源地址 addr[0]
+        # 或本机控制口的显式调用，都不是网络对端能任意填的字段
+        with urllib.request.urlopen(req, timeout=timeout) as r:   # nosec B310
             return json.loads(r.read(1 << 20).decode("utf-8"))
     except urllib.error.HTTPError as e:
         # 403/409/413 也带 JSON 原因：不能让调用方只看到「HTTP Error 403」
@@ -5079,9 +5084,10 @@ async def start_sharing():
     """开启共享服务与局域网发现。任何一步失败都不影响弱网功能本身。"""
     port = SHARE_PORT
     try:
-        if not can_bind(port, "0.0.0.0"):
-            port = find_free_port(port, "0.0.0.0")
-        G.share_server = await asyncio.start_server(handle_share, "0.0.0.0", port)
+        # 环境共享本来就要对同网段开放（用户点「开启局域网访问」才走到这里）
+        if not can_bind(port, "0.0.0.0"):        # nosec B104
+            port = find_free_port(port, "0.0.0.0")   # nosec B104
+        G.share_server = await asyncio.start_server(handle_share, "0.0.0.0", port)  # nosec B104
         G.share_port = port
         log_event("share", "环境共享已开启（端口 %d）" % port)
     except Exception as e:
@@ -5757,6 +5763,17 @@ async def _h_targets(writer, method, body):
     })
 
 
+# 控制口只允许在这两个地址之间切换监听：127.0.0.1（默认，只有本机能连）与
+# 0.0.0.0（手机 Wi-Fi 直连场景，用户在界面上明确点过才切）。
+# 拆成常量是为了让「白名单就这两项」一眼可见。
+# 这里用不带 ID 的 nosec：B104 只认字符串字面量，写 `nosec B104` 的话 bandit
+# 会对同一条语句里的 127.0.0.1 报一句 "nosec but no failed test" 的噪音。
+_LISTEN_HOSTS = (
+    "127.0.0.1",
+    "0.0.0.0",   # nosec
+)
+
+
 @_route("/api/listen", "POST")
 async def _h_listen(writer, method, body):
     try:
@@ -5766,7 +5783,7 @@ async def _h_listen(writer, method, body):
     except Exception:
         req = {}
     host = req.get("host")
-    if host not in ("127.0.0.1", "0.0.0.0"):
+    if host not in _LISTEN_HOSTS:
         _json_err(writer, 400, "bad host")
     else:
         await restart_proxy(host)

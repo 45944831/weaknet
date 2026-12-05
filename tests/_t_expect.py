@@ -55,10 +55,12 @@ SOURCES = {
     "test_compat_archive.py": ["现状契约", "spec/spec.json"],
     "test_device_api.py": ["平台真值", "docs/verification.md"],
     "test_device_premise.py": ["平台真值", "产品决策"],
+    "test_e2e_journey.py": ["RFC 9112 §3.2.2", "实测真值", "产品决策"],
     "test_fault_injection.py": ["产品决策", "实测真值"],
     "test_golden_scripts.py": ["docs/build.md", "产品决策"],
     "test_gui_perf.py": ["跨端对拍", "android/src/com/weaknet/app/FrameStats.java"],
     "test_gui_keys.py": ["gui_keys.py", "文案快照"],
+    "test_gui_layout.py": ["产品决策", "文案快照"],
     "test_gui_refresh.py": ["产品决策", "文案快照"],
     "test_gui_state.py": ["产品决策", "文案快照"],
     "test_gui_text.py": ["spec/spec.json", "文案快照"],
@@ -137,6 +139,10 @@ MIRRORS = {
         "规格真值：对 spec.json 原始字节做 sha256 取前 8 位，与实现无关",
     ("test_unit_sysproxy.py", "SYSPROXY_OVERRIDE"):
         "产品决策：断言的是「我们写进去的就是这个值」，字符串内容本身是本地回环放行规则",
+    ("test_e2e_journey.py", "_reg_snapshot"):
+        "幂等不变量：接管前快照 vs 解除后重读，证明的是「注册表回到原样」而不是取值口径；"
+        "该函数确实读到了真值另有中间断言（ProxyEnable==1、ProxyServer 等于本实例端口）兜着，"
+        "不会因为快照恒返回空而假绿",
     ("test_unit_engine.py", "_redact_url"):
         "产品决策：用例表是手写的输入/期望对（不读实现），锁定「查询串的值一律不出现在输出里」这条不变量",
 }

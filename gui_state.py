@@ -48,7 +48,8 @@ def header_view(proxy_host, proxy_port, lan_ip, ctrl_port, sysproxy_on):
     局域网模式下直接给局域网 IP——手机把它填进 Wi-Fi 代理即可，
     不需要任何凭据（Android 原生代理设置也没有凭据输入口）。
     """
-    lan = proxy_host == "0.0.0.0"
+    # 这里只比较监听地址、不做绑定（B104 会把字符串字面量一律当成 bind 目标）
+    lan = proxy_host == "0.0.0.0"   # nosec B104
     addr = f"{lan_ip}:{proxy_port}" if lan else f"127.0.0.1:{proxy_port}"
     # 覆盖范围写在地址后面：代理只接 HTTP/HTTPS 的 TCP，IPv6 与 UDP/QUIC 都不经过
     # WeakNet。不写清楚的话，用户会拿 IPv6 直连或 QUIC 的测速结果当「弱网没生效」。

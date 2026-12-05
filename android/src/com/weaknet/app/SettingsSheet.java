@@ -8,7 +8,6 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
-import android.os.Build;
 import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -324,15 +323,14 @@ public class SettingsSheet {
     }
 
     private void requestOverlayPermission() {
-        if (Build.VERSION.SDK_INT >= 23) {
-            try {
-                Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:" + a.getPackageName()));
-                a.startActivityForResult(i, MainActivity.REQ_OVERLAY);
-                Toast.makeText(a, "请开启「显示在其他应用上层」权限后重试", Toast.LENGTH_LONG).show();
-            } catch (Exception e) {
-                Toast.makeText(a, "无法打开悬浮窗权限设置", Toast.LENGTH_SHORT).show();
-            }
+        // minSdk 24：ACTION_MANAGE_OVERLAY_PERMISSION（API 23 引入）恒可用
+        try {
+            Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + a.getPackageName()));
+            a.startActivityForResult(i, MainActivity.REQ_OVERLAY);
+            Toast.makeText(a, "请开启「显示在其他应用上层」权限后重试", Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(a, "无法打开悬浮窗权限设置", Toast.LENGTH_SHORT).show();
         }
     }
 

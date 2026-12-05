@@ -14,3 +14,8 @@ hypothesis>=6
 # 报告「渲染后」验证：只断言 Markdown 文本不够，表格错行、转义失效
 # 要真的渲染成 HTML 才看得出来。
 markdown>=3.5
+
+# 静态安全扫描（SAST）。ruff 的 S 规则只覆盖一小部分，
+# bandit 能查 urlopen/subprocess/绑 0.0.0.0 这类「用法」问题。
+# 配置与逐条定级见 bandit.yaml / docs/sast.md。
+bandit>=1.7

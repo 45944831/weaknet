@@ -87,7 +87,9 @@ def _open(req, timeout):
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         return opener.open(req, timeout=timeout)
     except Exception:
-        return urllib.request.urlopen(req, timeout=timeout)
+        # 地址只来自 API_LATEST 或开发者自设的 WEAKNET_UPDATE_API；
+        # 响应里的跳转地址另过 safe_page_url 白名单，不会被带去钓鱼站
+        return urllib.request.urlopen(req, timeout=timeout)   # nosec B310
 
 
 def fetch_latest(timeout=TIMEOUT, url=None):

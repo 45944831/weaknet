@@ -172,14 +172,13 @@ public class FloatWindow {
 
     /** 是否已获得悬浮窗权限 */
     public static boolean canOverlay(Context c) {
-        if (Build.VERSION.SDK_INT >= 23) {
-            try {
-                return Settings.canDrawOverlays(c);
-            } catch (Exception e) {
-                return false;
-            }
+        // minSdk 24：canDrawOverlays 从 API 23 就有，不必再判版本。
+        // try 保留：个别 ROM 在权限被策略禁用时会抛 SecurityException。
+        try {
+            return Settings.canDrawOverlays(c);
+        } catch (Exception e) {
+            return false;
         }
-        return true;
     }
 
     public void show() {

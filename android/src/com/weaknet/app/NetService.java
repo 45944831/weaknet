@@ -72,8 +72,8 @@ public class NetService extends Service {
             nb = new Notification.Builder(this);
         }
         Intent i = new Intent(this, MainActivity.class);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        // minSdk 24：FLAG_IMMUTABLE（API 23 引入）恒可用，不必再判版本
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         PendingIntent pi = PendingIntent.getActivity(this, 0, i, flags);
         nb.setContentTitle("WeakNet 弱网模拟运行中")
                 .setContentText("代理 " + PROXY_PORT + " · 控制台 " + CTRL_PORT)

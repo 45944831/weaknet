@@ -1,0 +1,38 @@
+# bandit 配置（静态安全扫描）。
+#
+# 首次全量扫描 2026-12-04：18 个生产文件 / 10189 行，170 条告警
+# （0 高危 / 11 中危 / 159 低危）。逐条定级结果见 docs/sast.md。
+#
+# 全局跳过的四条规则属于「结构性噪音」——它们对本项目的每条命中都成立，
+# 且都不指向可利用的缺陷，留着只会训练人忽略输出：
+#   B110/B112  try/except/pass|continue：138 条全在清理路径上（关 socket、
+#              abort transport、销毁已消失的 Tk 控件、CloseHandle/CloseKey）。
+#              这些地方再抛一次只会盖掉真正的错误。项目约定：吞异常要写理由。
+#   B311       非密码学随机：丢包/抖动模拟与短 id 生成。PIN 走
+#              secrets.randbelow（weaknet.py 的 new_pin），不依赖 random。
+#   B404/B603/B606  subprocess：只有 usb_phone.py 调 adb，列表参数、
+#              无 shell=True、adb 路径先过 os.path.isfile。
+#
+# 刻意保留 B104（绑 0.0.0.0）与 B310（urlopen）：这两条在本项目有真实意义
+# ——控制口必须只绑回环，新增的 urlopen 必须交代来源。已知安全的 11 处用
+# 行内 `# nosec` 逐处标注并写明理由，这样**新增**的绑定/打开才会浮出来。
+skips:
+  - B110
+  - B112
+  - B311
+  - B404
+  - B603
+  - B606
+
+exclude_dirs:
+  - tests
+  - tools
+  - android
+  - _tmp
+  - _build_gui
+  - _archive_20261114
+  - _archive_20261118
+  - _joblog_extract
+  - _shots
+  - .workbuddy-ai
+  - .git

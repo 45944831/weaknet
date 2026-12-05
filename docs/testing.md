@@ -40,6 +40,48 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 hypothesis 会自动缩小失败样例，报错信息里直接给可复现输入。
 新增解析类 / 归一化类函数时，优先补一条属性断言，而不是再加十个手写用例。
 
+### 端到端旅程
+
+`tests/test_e2e_journey.py` 真的起一个 WeakNet 进程（走 `weaknet.py` 的
+`main()`：argparse、端口冲突顺延、`serve()`、日志落盘），然后按用户的操作
+顺序走一遍：控制口就绪 → 经代理取一个本地 origin 的响应 → 下发带宽并开启
+限速 → 同一个请求被压到设定速率 → 停止后立刻回到直连 → 进程退出后端口释放。
+第二条用例复现「停止后再开启，参数不能被预设冲掉」。
+
+它补的是进程内夹具（`conftest.engine`）到不了的那一段：夹具直接调 `W.serve()`，
+跳过了参数解析与进程生命周期。浏览器那一侧用裸 socket 发 absolute-URI
+（`GET http://host:port/path`，RFC 9112 §3.2.2）—— 不用 `urllib` 是因为
+`ProxyHandler` 会按 `no_proxy` / 注册表把 `127.0.0.1` 直接绕过代理，测出来是直连。
+
+系统代理那一段（接管 → 经代理仍能上网 → 解除 → 注册表逐字段逐类型还原）
+会真的写本机注册表，**默认跳过**，要显式开：
+
+```bash
+WN_E2E_SYSPROXY=1 py -3 -m pytest tests/test_e2e_journey.py -q
+```
+
+CI 的 `unit-tests` job 里开着（runner 是一次性的）。用例自己会在 `finally`
+里按接管前的快照无条件还原，不依赖被测代码的回滚。
+
+### 界面布局
+
+`tests/test_gui_layout.py` 真的建主窗（放到屏幕外，映射但不可见），量每个控件的
+实际几何，再断言那些**不依赖字体度量**的性质：可见控件都在客户区内、同一父容器
+下的兄弟控件不互相重叠、子控件不溢出父容器、按钮都有文字且尺寸够点、顶栏在范围卡
+上方、左栏在右栏左边、折叠的「连接与本机设置」展开后仍在窗内且不压统计行。
+
+不断言具体像素：换 DPI / 字体后 852px 会变成 1065px，那种基线一换机器就红，
+最后只会被改成 `assert True`。要人工看一眼布局：
+
+```bash
+py -3 -m pytest tests/test_gui_layout.py -q            # 顺带写 _tmp/gui_layout_snapshot.json
+WN_GUI_SHOT=1 py -3 -m pytest tests/test_gui_layout.py -q   # 再存一张 _tmp/gui_layout_shot.png
+```
+
+> 布局检查只覆盖「同一父容器内的兄弟」重叠。跨子树的压盖（一个控件盖到表亲身上）
+> 不查 —— 那类问题几乎总是先表现为父容器被撑破，由「子控件不溢出父容器」兜住；
+> 全量两两比对会在滚动区、覆盖层上产生大量误报，得不偿失。
+
 > **性能基线含 `spec_hash` / `version` / `build`**：这三项任一与当前构建不一致时，
 > `tests/perf/baseline.py` 的 `compare()` 返回 `stale-baseline`（不判 ok/fail）并提示重刷 ——
 > 参数或版本变更后历史中位数已不可比。重刷：`WN_PERF_UPDATE_BASELINE=1 py -3 -m pytest -m perf`；
@@ -49,10 +91,15 @@ hypothesis 会自动缩小失败样例，报错信息里直接给可复现输入
 
 ```bash
 py -3 -m ruff check .              # E/F：未定义名、未使用导入、语法级问题
+py -3 -m bandit -c bandit.yaml -r . -q   # SAST：urlopen 来源 / subprocess / 绑 0.0.0.0
 ```
 
 只开 `E`、`F`，不做风格强制。`tests/_*.py` 是探针脚本，排版类规则已豁免；
 `F821`（未定义名）在所有文件上仍然生效。
+
+bandit 与 ruff 同一个 CI 步骤，扫的是「用法」而不是语法。2026-12-04 首次全量
+扫描的 170 条告警已逐条定级清零（其中 138 条是清理路径上的 `try/except/pass`），
+跳过规则与 11 处行内 `nosec` 的理由见 [静态安全扫描](sast.md)。
 
 > **契约一致性脚本的覆盖范围**：`python tests/_t_api_parity.py` 默认只校验 Windows 侧
 > API 契约（进程内隔离服务，无需设备）；Android-only 6 项（`/api/float` 读取、旧路径
@@ -87,6 +134,45 @@ sh _jw/run.sh
 套件清单以 `_jw/run.sh` 的 `for T in ...` 为唯一来源：`tests/_t_release.py` 会
 双向核对「清单里写的」与「磁盘上有的」，新增测试文件忘了列入会被它判失败 ——
 那种情况下测试永远不跑，而 CI 依然全绿。
+
+### 最低支持版本（minSdk 24 / Android 7）怎么验
+
+本机跑不了 Android 7 模拟器：`HypervisorPlatform`（WHPX）与 `Hyper-V` 两个
+Windows 功能都是 Disabled，开启需要管理员权限并重启；而 HAXM 在有 VBS 的机器上
+本来就用不了。纯软件模拟（`-accel off`）启动 API 24 镜像要十几分钟，跑一次冒烟
+没有可用性。所以 API 24 的兼容性用**静态检查**保证，比跑一次模拟器更持久：
+
+```bash
+android/sdk/cmdline-tools/latest/bin/lint.bat \
+  --sdk-home android/sdk \
+  --check NewApi,ObsoleteSdkInt \
+  --sources android/src --resources android/res \
+  --classpath android/sdk/platforms/android-34/android.jar \
+  --libraries android/sdk/platforms/android-34/android.jar \
+  android
+```
+
+- `NewApi`：调用了高于 minSdk 的 API 且没有版本分支 → 在 Android 7 上直接
+  `NoSuchMethodError`。**这一条正是模拟器才能发现的那类问题**，lint 在编译期就查。
+- `ObsoleteSdkInt`：`SDK_INT >= 23` 这类恒真判断（minSdk 已经是 24）。
+  2026-12-05 清掉了 4 处（`FloatWindow` / `NetService` / `VpnNetService` / `SettingsSheet`）。
+
+负对照：往 `android/src` 里临时放一个 `new NotificationChannel(...)`，上面这条命令
+必须报 `Call requires API level 26 (current min is 24)` —— 确认它不是「什么都没查」。
+
+全量 lint（不加 `--check`）还有 89 条告警，逐类定级后**都不改**：
+
+| 类别 | 条数 | 为什么接受 |
+| --- | --- | --- |
+| `SetTextI18n` | 多数 | 单语应用，文案硬编码在代码里、与 `spec.json` 的中文真值同源；抽成资源反而多一份要同步的真值 |
+| `RtlHardcoded` | 2 | 不做 RTL |
+| `IconLauncherShape` / `IconLocation` / `MonochromeLauncherIcon` | 8 | 图标是自绘的圆角方块，不走自适应图标那套 |
+| `DefaultLocale` | 28 | 只影响显示（悬浮窗 `1.5MB/s`、日志里的 `%.1f`），**协议路径不用 `String.format`**，JSON 全是手拼的 |
+| `QueryAllPackagesPermission`（error） | 1 | 功能必需：要列出全部应用才能选「接管谁」；APK 走 GitHub 分发，不受 Play 的该权限限制 |
+| 其余（`StaticFieldLeak` / `ClickableViewAccessibility` / `OldTargetApi` 等） | 各 1~5 | 单 Activity + 长驻 Service 的结构决定，逐条看过不构成实际泄漏 |
+
+真机覆盖仍是 Android 13（API 33），见下一节；两端相差 9 个 API level，
+`minSdk 24` 的静态保证 + API 33 的实机验证合起来覆盖「太老崩 / 太新不适配」两头。
 
 ## 4. 真机 / 真网络（需要设备或外网）
 

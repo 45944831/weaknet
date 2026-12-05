@@ -1864,9 +1864,11 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
             # restart_proxy 返回**实际**监听地址；失败时它会把旧监听恢复并抛错，
             # _run 返回 None。不按返回值判断的话，绑失败也会提示「已开启」，
             # 而界面上显示的是新地址、实际只有旧地址可用。
-            got = self._run(W.restart_proxy("0.0.0.0"))
+            # 用户在上面的弹窗里确认「开启局域网访问」后才有这一句
+            got = self._run(W.restart_proxy("0.0.0.0"))   # nosec B104
             self.refresh_header()
-            if got != "0.0.0.0":
+            # 回读比较，确认真的绑到了全网段
+            if got != "0.0.0.0":   # nosec B104
                 W.log_event("error", "局域网监听开启失败，仍保持 %s" % (W.G.proxy_host,))
                 return
             W.log_event("config", "代理监听切换为 0.0.0.0（同网段可访问）")

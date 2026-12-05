@@ -86,6 +86,13 @@ jobs:
       - name: 静态检查（ruff E/F）
         run: python -m ruff check .
 
+      - name: 静态安全扫描（bandit）
+        # 2026-12-04 首次全量扫描：18 个生产文件 / 10189 行 / 170 条告警，
+        # 逐条定级后清零（0 高危、11 中危全是设计内的 0.0.0.0 绑定与 urlopen）。
+        # 跳过规则与理由写在 bandit.yaml，定级明细写在 docs/sast.md。
+        # 放这里是因为它和 ruff 一样纯静态、无设备、秒级；有告警时 bandit 退出码 1。
+        run: python -m bandit -c bandit.yaml -r . -q
+
       - name: 版本 / 规格与 Windows API 契约一致性（_t_* 脚本不由 pytest 收集）
         # pytest.ini 的 python_files = test_*.py 不会收集 tests/_t_version.py、
         # _t_spec_parity.py、_t_api_parity.py；不显式跑的话 README 的「16/16」
@@ -170,6 +177,10 @@ jobs:
         # 补测把实测值推上去之后再抬门槛。
         # 口径见 .coveragerc：排除 tests/ 与 tools/，否则测试代码自己覆盖
         # 自己会把总数刷到 72%，看不出真正的盲区。
+        # WN_E2E_SYSPROXY=1 让端到端用例连系统代理接管一起跑：runner 是一次性的，
+        # 本机开发时默认不开（那条用例会写真实注册表）。
+        env:
+          WN_E2E_SYSPROXY: "1"
         run: python -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov --cov-fail-under=58
 
       - name: 上传覆盖率报告

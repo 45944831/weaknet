@@ -1255,8 +1255,8 @@ public class VpnNetService extends VpnService {
             nb = new Notification.Builder(this);
         }
         Intent i = new Intent(this, MainActivity.class);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        // minSdk 24：FLAG_IMMUTABLE（API 23 引入）恒可用，不必再判版本
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         PendingIntent pi = PendingIntent.getActivity(this, 0, i, flags);
         // 通知必须反映真实接管范围：原来固定写「全部 App」，但用户选了
         // 「仅指定 / 排除指定」时只有部分 App 被接管，文案与行为矛盾。
