@@ -2,7 +2,7 @@
 
 仓库里的测试分四层。**日常改动只需要跑第一、二层**，真机层按需。
 
-## 1. 单元 / 集成回归（本机 ~70 秒）
+## 1. 单元 / 集成回归（本机 70~95 秒，随负载浮动）
 
 ```bash
 py -3 -m pytest -q                 # 默认排除 perf 与 device
@@ -11,6 +11,15 @@ py -3 -m pytest -m integration -q  # 只跑真实 socket 链路
 ```
 
 分层标记定义在 `pytest.ini`：`unit` / `integration` / `perf` / `device`。
+
+耗时不是一个固定值：**最慢的单项是
+`test_integration_concurrency.py::test_profile_swap_never_exposes_empty_dict`，
+它要跑 400 次「切场景 + 等事件循环回话」，实测 16~28 秒，完全看当时机器负载**。
+机器一忙，总耗时就从 70 秒涨到 95 秒 —— 这是负载，不是回归。
+要判断是不是真的变慢了，看 `--durations=15` 里除它之外的项。
+
+另外 `pytest.ini` 里已经有 `-q`，命令行再写 `-q` 就是 `-qq`，
+**汇总行（`N passed in Xs`）会被压掉**，只剩进度点。要看数字就别再加 `-q`。
 
 ### 覆盖率
 
