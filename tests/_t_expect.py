@@ -55,6 +55,8 @@ SOURCES = {
     "test_compat_archive.py": ["现状契约", "spec/spec.json"],
     "test_device_api.py": ["平台真值", "docs/verification.md"],
     "test_device_premise.py": ["平台真值", "产品决策"],
+    # adb / Android settings 的行为属平台真值；「接管失败也不许留残骸」是产品约束
+    "test_device_usb.py": ["平台真值", "产品决策"],
     "test_e2e_journey.py": ["RFC 9112 §3.2.2", "实测真值", "产品决策"],
     "test_fault_injection.py": ["产品决策", "实测真值"],
     "test_golden_scripts.py": ["docs/build.md", "产品决策"],

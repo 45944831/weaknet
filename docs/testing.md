@@ -274,6 +274,22 @@ android/sdk/cmdline-tools/latest/bin/lint.bat \
 | 崩溃一致性（写注册表途中被 kill） | `tests/_probe_crash.py`（20 个场景，约 20 秒） |
 | Windows 浸泡（RSS / 句柄 / 线程斜率） | `tests/perf/soak.py --minutes 30`（短跑自检用 `--minutes 1`） |
 
+pytest 侧的真机用例分两组，都靠 `ANDROID_SERIAL` 门控（没设就整片跳过）：
+
+```bash
+set ANDROID_SERIAL=<adb devices 里的序列号>
+py -3 -m pytest -m device tests/test_device_api.py -q   # 手机 App 的控制接口
+py -3 -m pytest -m device tests/test_device_usb.py -q   # 电脑侧把手机接进代理
+```
+
+`test_device_usb.py` 断言的是一条**在任何 ROM 上都成立**的不变量：接管成功或
+干净失败二者必居其一，且**不许留半配置状态** —— 失败必须说明卡在哪一阶段、
+本次建的 `adb reverse` 必须撤掉、`http_proxy` 必须与接管前逐字段一致。
+它不假设 `settings put` 一定能写进去：本机这台 ROM 缺 `WRITE_SECURE_SETTINGS`，
+`connect()` 的成功路径根本跑不到，但「失败后手机还能不能上网」照样要验。
+接管前想留个后路：`python tools/device_proxy_reset.py --snapshot <文件>`，
+出事 `--reset <文件>` 一键还原（写不进去时会如实报告哪几项恢复不了）。
+
 变异探针会把 `WN_TEST_TIMEOUT` 收到 5 秒：被改坏的循环条件经常变成死循环，
 默认 30 秒会让一轮变异跑一小时。正常测试不受影响（默认仍是 30 秒）。
 
