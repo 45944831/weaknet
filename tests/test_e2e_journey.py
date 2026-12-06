@@ -49,6 +49,7 @@ for _p in (str(ROOT), str(HERE)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import support  # noqa: E402
 from support import CtrlClient, wait_until  # noqa: E402
 
 pytestmark = pytest.mark.integration
@@ -62,11 +63,35 @@ EXPECT_SEC = PAYLOAD * 8 / 1024.0 / THROTTLE_KBPS      # 2.0
 
 LAUNCH = '''\
 import asyncio
+import os
 import pathlib
 import sys
+import threading
+import time
 
 root, tmp = sys.argv[1], pathlib.Path(sys.argv[2])
 sys.path.insert(0, root)
+sys.path.insert(0, os.path.join(root, "tests"))
+
+from support import subcov_begin, subcov_end
+
+# 父进程在测覆盖率时，把本进程也接进同一条数据流（实现见 support.subcov_*）。
+# 必须在 import weaknet 之前启动，否则模块级代码不会被记到。
+_cov = subcov_begin(root)
+if _cov is not None:
+    # Proc.stop() 走 terminate()，Windows 上是 TerminateProcess，不给 atexit
+    # 也不给 finally 任何机会。所以定时落盘：最多丢最后 1 秒，而这些行下一秒
+    # 还会再执行一遍，对覆盖率统计没有影响。
+    def _keep_saving():
+        while True:
+            time.sleep(1.0)
+            try:
+                _cov.save()
+            except Exception:
+                pass
+
+    threading.Thread(target=_keep_saving, daemon=True).start()
+
 import weaknet as W
 
 W._PRESET_FILES = [tmp / "weaknet_presets.json"]
@@ -76,7 +101,10 @@ W._LOG_SINK = None
 
 # 剩下的参数原样交给 main() 的 argparse
 sys.argv = [sys.argv[0]] + sys.argv[3:]
-asyncio.run(W.main())
+try:
+    asyncio.run(W.main())
+finally:
+    subcov_end(_cov)
 '''
 
 
@@ -170,6 +198,14 @@ def fetch_via_proxy(proxy_port, origin_port, timeout=30.0):
     return len(body), max(time.monotonic() - t0, 1e-6)
 
 
+def _subcov_target(tag):
+    """父进程正在测覆盖率时，给子进程分配一个数据文件；否则返回 None。
+
+    `WN_E2E_NO_SUBCOV=1` 可关闭，用于排查「子进程覆盖率拖慢限速」这类问题。
+    """
+    return support.subcov_target(tag, disable_env="WN_E2E_NO_SUBCOV")
+
+
 class Proc:
     """跑着的 WeakNet 进程 + 它的控制口客户端。"""
 
@@ -184,6 +220,11 @@ class Proc:
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH",)}
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        subcov = _subcov_target("e2e.%d_%d" % (os.getpid(), self.proxy_port))
+        if subcov:
+            env[support.SUBCOV_ENV] = subcov
+        else:
+            env.pop(support.SUBCOV_ENV, None)
         self.proc = subprocess.Popen(
             [sys.executable, str(launch), str(ROOT), str(tmp_path),
              "--proxy-port", str(self.proxy_port),

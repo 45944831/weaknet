@@ -181,7 +181,7 @@ jobs:
         # 本机开发时默认不开（那条用例会写真实注册表）。
         env:
           WN_E2E_SYSPROXY: "1"
-        run: python -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov --cov-fail-under=58
+        run: python -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov --cov-fail-under=71
 
       - name: 上传覆盖率报告
         if: always()

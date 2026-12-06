@@ -61,11 +61,18 @@ SOURCES = {
     "test_gui_perf.py": ["跨端对拍", "android/src/com/weaknet/app/FrameStats.java"],
     "test_gui_keys.py": ["gui_keys.py", "文案快照"],
     "test_gui_layout.py": ["产品决策", "文案快照"],
+    # 回调的行为约束（未开启限速不许改参数、删除必须先问、到上限要禁用）是产品
+    # 决策；提示文案与窗口标题是显式快照，改文案就要一起改断言
+    "test_gui_callbacks.py": ["产品决策", "文案快照"],
     "test_gui_refresh.py": ["产品决策", "文案快照"],
     "test_gui_state.py": ["产品决策", "文案快照"],
     "test_gui_text.py": ["spec/spec.json", "文案快照"],
     "test_integration_concurrency.py": ["实测真值", "产品决策"],
+    # 组合播放的顺序 / 循环 / 停止语义是产品决策；每段的场景 key 来自规格
+    "test_integration_combo.py": ["产品决策", "规格真值"],
     "test_integration_ctrl.py": ["spec/spec.json", "产品决策"],
+    # 控制接口的入参校验、状态码、拒绝理由由产品决定；预设与参数名来自规格
+    "test_integration_ctrl_config.py": ["spec/spec.json", "产品决策"],
     "test_integration_http_framing.py": ["RFC 9112 §6.3", "RFC 9110 §10.1.1"],
     "test_integration_loss_features.py": ["spec/spec.json", "docs/precision.md"],
     "test_integration_protocol_edges.py": ["RFC 9110 §7.8", "RFC 9112 §6.3", "实测真值"],

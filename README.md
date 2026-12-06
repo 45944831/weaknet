@@ -232,7 +232,6 @@ weaknet/
 ├── usb_phone.py        USB 手机弱网（adb reverse / 系统代理 / 拔线守护）
 ├── report_gen.py       测试报告生成（纯函数：状态快照 → Markdown）
 ├── update_check.py     GitHub 新版本检查（后台线程 + 跳转域名白名单）
-├── logserver.py        限速校验用的简易速率记录服务端（测试辅助）
 ├── gen_icon.py         统一图标生成：EXE/APK 共用（需 Pillow）
 ├── version.py          版本号唯一真值（VERSION / BUILD）
 ├── requirements.txt    运行时依赖声明（零第三方包，只留说明；测试依赖见下）
@@ -240,7 +239,7 @@ weaknet/
 ├── ruff.toml           ruff 静态检查配置（只开 E/F，不做风格强制）
 ├── spec/spec.json      数据规格（参数 / 场景 / 组合规则）唯一真源；界面文案不在此列（API 契约见 tests/_t_api_parity.py）
 ├── tests/              pytest 用例 + 历史回归脚本
-├── tools/              性能采样、iperf3 真值、冷启动等工具脚本
+├── tools/              性能采样、iperf3 真值、冷启动、限速校验服务端等工具脚本
 ├── assets/             Windows 图标
 ├── LICENSE             MIT 许可证文本
 ├── WeakNet.exe         Windows 产物（源码仓库不含，由本机构建/发布流程生成）

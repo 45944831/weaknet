@@ -11,7 +11,7 @@ import weaknet as W
 import weaknet_gui as G
 from gui_text import (NOTE_PAD, NOTE_TEXT_W, NOTE_TIP_INDENT, NOTE_WIN_W,
                       SHORT, FIELDS, fmt_rate, fmt_bytes, summarize, detail,
-                      parse_custom_fields, _cap_name_var)
+                      loss_text, parse_custom_fields, _cap_name_var)
 
 pytestmark = pytest.mark.unit
 
@@ -126,3 +126,48 @@ def test_parse_custom_fields_all_valid_reports_no_bad():
     prof, bad = parse_custom_fields(raw, cur)
     assert bad == []
     assert all(prof[k] == 1 for k in raw)
+
+
+# ---------------------------------------------------------------- 丢包文案
+# 丢包有「双向 / 仅上行 / 仅下行 / 上下不同」四种情形。写错的后果不是排版
+# 难看，而是用户按「丢包 5%」去对照，实际只有上行丢了 5%，测出来对不上。
+
+
+def test_loss_text_direction_variants():
+    assert loss_text({}) == ""
+    assert loss_text({"loss_pct": 5}) == "丢包 5%"
+    # 单向丢包：要写清是哪个方向，不能笼统说「丢包」
+    assert loss_text({"loss_up_pct": 5, "loss_down_pct": 0}) == "仅上行丢包 5%"
+    assert loss_text({"loss_up_pct": 0, "loss_down_pct": 7}) == "仅下行丢包 7%"
+    # 上下不同：两个数都要给
+    assert loss_text({"loss_up_pct": 3, "loss_down_pct": 8}) == "丢包 上 3% / 下 8%"
+
+
+def test_loss_text_respects_custom_format():
+    """详情页用千分位/一位小数等格式时，方向文案要跟着变。"""
+    assert loss_text({"loss_up_pct": 2.5}, fmt="%.1f%%") == "仅上行丢包 2.5%"
+
+
+def test_summarize_covers_every_fault_field():
+    """每种故障都要在简述里露面，否则列表里两条场景看起来一模一样。"""
+    s = summarize({
+        "reorder_pct": 2, "disconnect_pct": 1, "timeout_pct": 3,
+        "dns_fail_pct": 4, "reject_pct": 5, "flap_sec": 30,
+    })
+    for want in ("乱序 2%", "断连 1%", "黑洞 3%", "DNS 4%", "拒连 5%", "周期断网 30s"):
+        assert want in s, (want, s)
+
+
+def test_detail_lists_jitter_and_burst_only_with_loss():
+    """抖动、连丢块数、丢包后停顿：都是「丢包时才有意义」的参数。"""
+    d = detail({"jitter_ms": 15, "reorder_pct": 1,
+                "loss_pct": 4, "loss_burst_len": 3, "stall_ms": 200})
+    assert "抖动 ±15 ms" in d
+    assert "乱序 1%" in d
+    assert "每次连续 3 块" in d
+    assert "丢包后停顿 200 ms" in d
+
+    # 没有丢包时不该冒出「每次连续 N 块」
+    no_loss = detail({"jitter_ms": 5})
+    assert "抖动 ±5 ms" in no_loss
+    assert "每次连续" not in no_loss

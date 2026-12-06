@@ -155,3 +155,81 @@ class CtrlClient:
 
     def post(self, path, body=None, **kw):
         return self.request("POST", path, body, **kw)
+
+
+# ---------------------------------------------------------------- 子进程覆盖率
+#
+# 默认口径只统计 pytest 本进程执行到的行。可 `main()` / GUI 建窗 / adb 这些
+# 恰恰只在子进程里跑 —— 于是它们永远显示 0 覆盖，让人误以为「这块没测」。
+# 这里把子进程也接进同一条数据流：父进程测覆盖率时给子进程分配一个数据文件，
+# pytest-cov 收尾的 `Coverage.combine()` 会把它并进来。
+
+SUBCOV_ENV = "WN_SUBCOV"        # 值为数据文件路径；不设就不采集，零开销
+
+
+def subcov_target(tag, disable_env="WN_SUBCOV_OFF"):
+    """父进程侧：分配一个子进程数据文件；没在测覆盖率时返回 None。
+
+    文件名必须以父进程的 `data_file` 开头 —— `Coverage.combine()` 是按前缀
+    glob 找并行数据文件的，换个不相干的名字（哪怕内容是对的）就永远不会被
+    合并进来。
+    """
+    if os.environ.get(disable_env):
+        return None
+    try:
+        import coverage
+        cov = coverage.Coverage.current()
+    except Exception:
+        return None
+    if cov is None:
+        return None
+    return "%s.%s" % (os.path.abspath(cov.config.data_file), tag)
+
+
+def subcov_begin(root):
+    """子进程侧：按 SUBCOV_ENV 启动覆盖率。任何异常都返回 None。
+
+    覆盖率是观测手段，绝不能因为它没装好就把被测旅程弄挂。
+    """
+    target = os.environ.get(SUBCOV_ENV)
+    if not target:
+        return None
+    try:
+        import coverage
+        cov = coverage.Coverage(source=[str(root)], branch=True,
+                                omit=_subcov_omit(root), data_file=target)
+        cov.start()
+        return cov
+    except Exception:
+        return None
+
+
+def subcov_end(cov):
+    """子进程侧：落盘。`terminate()` 杀掉的进程走不到这里，调用方需自行定时 save。"""
+    if cov is None:
+        return
+    try:
+        cov.stop()
+        cov.save()
+    except Exception:
+        pass
+
+
+def _subcov_omit(root):
+    """把 `.coveragerc` 的 omit 逐条转成绝对路径。
+
+    子进程的 cwd 不一定是仓库根（GUI 探针在临时目录里跑），配置里的相对模式
+    （`_tmp/*`、裸文件名 `gen_icon.py`）会解析到错误位置，于是 launch.py 和
+    gen_icon.py 会以 0% 混进报告，看着像凭空多了两个没人测的模块。
+    读同一份配置而不是抄第二份清单，免得以后跟主配置漂移。
+    """
+    import configparser
+    cp = configparser.ConfigParser()
+    cp.read(os.path.join(str(root), ".coveragerc"), encoding="utf-8")
+    out = []
+    for pat in cp.get("run", "omit", fallback="").splitlines():
+        pat = pat.strip()
+        if pat:
+            out.append(pat if os.path.isabs(pat)
+                       else os.path.join(str(root), pat))
+    return out

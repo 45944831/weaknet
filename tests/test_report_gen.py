@@ -638,3 +638,124 @@ def test_event_message_is_escaped_in_report():
     text = R.build(p, SPECS, NOTES, generated_at="t")
     assert "![](//evil.example/x)" not in text
     assert "\\!\\[\\](//evil.example/x)" in text
+
+
+# ---------------------------------------------------------------- 边角分支
+# 下面这些分支平时跑不到，但每一条都对应一个「报告会给出错误结论」的入口。
+# 用构造的快照直接喂，不启动引擎、不写文件。
+
+
+def test_redact_keeps_loopback_and_any_and_empty():
+    """回环 / 全零地址不脱敏：把「监听 0.0.x.x」印进报告只会让人以为数据坏了。"""
+    assert R.redact_text("") == ""
+    assert R.redact_text(None) is None
+    assert R.redact_text("监听 0.0.0.0:8888") == "监听 0.0.0.0:8888"
+    assert R.redact_text("来自 127.0.0.1") == "来自 127.0.0.1"
+    # 对照：普通内网地址照样要脱
+    assert R.redact_text("来自 10.1.2.3") == "来自 10.1.x.x"
+
+
+def test_redact_v6_keeps_time_like_strings():
+    """不足 4 组 / 短纯数字组不当 IPv6：那是时间或编号，脱敏了反而读不懂。"""
+    assert R.redact_text("时间 14:44:18") == "时间 14:44:18"
+    assert R.redact_text("短 12:34:56") == "短 12:34:56"
+    assert R.redact_text("编号 1:2:3:4") == "编号 1:2:3:4"
+    # 8 组齐全就是真 IPv6，全数字也要脱
+    assert R.redact_text("v6 1111:2222:3333:4444:5555:6666:7777:8888") == "v6 1111:****"
+
+
+def test_human_bytes_gigabyte_branch():
+    assert R.human_bytes(1024 ** 3) == "1.00 GB"
+    assert R.human_bytes(5 * 1024 ** 3) == "5.00 GB"
+
+
+def test_merge_fault_counts_skips_dirty_values():
+    """脏值跳过而不是当成 0：当成 0 会把真实的故障计数抹掉。"""
+    p = {"fault_counts_full": {"timeout": "不是数字", "error": 5, "reset": -3}}
+    counts = R.merge_fault_counts(p, {"timeout": 7})
+    assert "timeout" not in counts, counts      # 脏值跳过，不保留旧值也不写 0
+    assert counts["error"] == 5
+    assert counts["reset"] == 0, "负数夹到 0，不许出现负的故障次数"
+
+
+def test_merge_fault_counts_ignores_dirty_session_faults():
+    """会话增量里的脏值忽略掉，但不能连累其它键。
+
+    只合并 FAULT_TYPES 里的五类（disconnect/dns/timeout/reject/flap）：
+    connect/config/error 这些计数没有「本次增量」的概念，仍取引擎快照。
+    """
+    p = {"fault_counts_full": {"timeout": 9, "dns": 4},
+         "session": {"seq": 1, "faults": {"timeout": "坏值", "dns": 2}}}
+    counts = R.merge_fault_counts(p, {})
+    assert counts["timeout"] == 9, counts       # 脏值不覆盖全量值
+    assert counts["dns"] == 2, counts           # 干净的照常覆盖
+
+
+@pytest.mark.parametrize("payload,want", [
+    ({}, None),                                    # 不是 dict
+    ({"session": []}, None),                       # session 不是 dict
+    ({"session": {"seq": 0}}, None),               # 没开始过测试
+    ({"session": {"seq": -1}}, None),
+    ({"session": {"seq": "x"}}, None),             # 脏值
+    ({"session": {"seq": 3}}, {"seq": 3}),         # 正常
+])
+def test_session_stats_rejects_old_and_bad_snapshots(payload, want):
+    """老快照 / 老 APK 没有 session 字段时要返回 None，不能造一个空会话。"""
+    assert R.session_stats(payload) == want
+
+
+def test_scene_name_combo_variants():
+    """组合名可能带「」，也可能不带；两种写法都要取出干净的名字。
+
+    真实文案只有三种来源（都带冒号，或在「」里带摘要）：
+    GUI「开始播放组合：名」、引擎「开始播放组合「名」：摘要」、
+    飘窗「飘窗播放组合：名」。
+    """
+    assert R.scene_name("开始播放组合：三连") == "三连"
+    assert R.scene_name("飘窗播放组合：三连") == "三连"
+    assert R.scene_name("继续播放组合：三连") == "三连"
+    assert R.scene_name("开始播放组合「三连」：3 段") == "三连"
+    assert R.scene_name("继续播放组合「三连」：2/3 段") == "三连"
+    assert R.scene_name("收到推送") == ""
+
+
+def test_conclusion_with_faults_but_no_scene_name():
+    """有故障注入但事件里没场景名：结论仍要点出注入过什么。"""
+    p = base_payload(
+        profile={"name": "直连（不限制）"}, limit_on=False,
+        events=[{"type": "timeout", "msg": "模拟超时：内网网关"}],
+        stats={"total": 5, "active": 0, "up": 0, "down": 1024,
+               "bypass": 0, "uptime": 10})
+    c = R.conclusion(p, R.summarize_events(p["events"]))
+    assert "注入" in c, c
+
+
+def test_interpretation_warns_when_only_history_traffic():
+    """本次零连接、但引擎累计有连接：必须点明「历史不计入本次样本」。"""
+    p = base_payload(stats={"total": 42, "active": 0, "up": 0, "down": 0,
+                            "bypass": 0, "uptime": 5},
+                     session={"seq": 1, "started_at": 1700000000, "elapsed": 1})
+    text = "\n".join(R.interpretation(p, {}))
+    assert "历史连接" in text, text
+    assert "不能用于评估弱网效果" in text, text
+
+
+def test_interpretation_and_build_survive_bad_started_at():
+    """started_at 是脏值（溢出 / 非数字）时显示 "-"，不能让整个报告崩掉。"""
+    p = base_payload(session={"seq": 1, "started_at": 10 ** 20, "elapsed": 3},
+                     stats={"total": 1, "active": 0, "up": 1, "down": 1,
+                            "bypass": 0, "uptime": 3})
+    lines = "\n".join(R.interpretation(p, {}))
+    assert "开始（-）" in lines, lines
+    text = R.build(p, SPECS, NOTES, generated_at="t")
+    assert "开始于 -" in text, text
+
+
+def test_interpretation_mentions_faults_without_scene():
+    """识别不出场景名但记录了故障：解读里也要说明参数见快照。"""
+    p = base_payload(profile={"name": "直连（不限制）"},
+                     events=[{"type": "timeout", "msg": "模拟超时：内网网关"}],
+                     stats={"total": 3, "active": 0, "up": 0, "down": 100,
+                            "bypass": 0, "uptime": 8})
+    lines = "\n".join(R.interpretation(p, R.summarize_events(p["events"])))
+    assert "未识别到具体场景名" in lines, lines

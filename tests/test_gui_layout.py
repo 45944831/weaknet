@@ -46,6 +46,10 @@ import pytest
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 PROBE = HERE / "_gui_layout_probe.py"
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import support  # noqa: E402
 
 pytestmark = pytest.mark.integration
 
@@ -92,6 +96,11 @@ def layout():
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    subcov = support.subcov_target("gui_layout")
+    if subcov:
+        env[support.SUBCOV_ENV] = subcov
+    else:
+        env.pop(support.SUBCOV_ENV, None)
     p = subprocess.run([sys.executable, str(PROBE), str(out)],
                        cwd=str(ROOT), env=env, capture_output=True, text=True,
                        timeout=120)

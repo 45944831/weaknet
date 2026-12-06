@@ -42,6 +42,13 @@ import tkinter as tk
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(HERE))
+
+from support import subcov_begin, subcov_end  # noqa: E402
+
+# 父进程在测覆盖率时，把本探针也接进同一条数据流。必须在 import weaknet_gui
+# 之前启动，否则模块级代码与建窗过程都记不到 —— 那正是这个探针存在的意义。
+_COV = subcov_begin(ROOT)
 
 WIN_W, WIN_H = 880, 860
 OFFSCREEN = "+-3200+-3200"
@@ -178,6 +185,7 @@ def main():
             data["shot_error"] = str(e)
 
     out_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    subcov_end(_COV)
     root.destroy()
     return 0
 
