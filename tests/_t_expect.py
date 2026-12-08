@@ -88,6 +88,9 @@ SOURCES = {
     # 431 / 403 / 502 的选择是产品契约（谁该被拒、谁该报上游失败）；
     # 控制口与代理自身端口不可转发是安全约束
     "test_integration_proxy_guards.py": ["RFC 9110 §15.6", "产品决策"],
+    # 收件箱裁决规则、同名冲突处理、收件箱上限都是产品决策；
+    # 旧版（ver<2）必须拒收、PIN 校验与退避按共享协议的版本约定
+    "test_integration_share_engine.py": ["产品决策", "协议真值"],
     "test_integration_share.py": ["spec/spec.json", "RFC 9112 §6.3"],
     "test_perf.py": ["实测真值", "tests/perf/_perf_baseline.json"],
     "test_prop_invariants.py": ["spec/spec.json", "RFC 3986 §3.2.2", "数学真值"],
@@ -116,6 +119,12 @@ SOURCES = {
     # 状态码是产品契约（413 与 400 的区别决定调用方改参数还是改报文）；
     # 16KB / 100 行 / 不许 chunked 是防走私的实现约束
     "test_unit_http_read.py": ["产品决策", "RFC 9112 §6.3"],
+    # 计数口径（直通单列、上下行分开）是产品决策；半关闭与空闲回收的
+    # 语义来自 TCP 与 asyncio 的平台行为
+    "test_unit_pipe.py": ["产品决策", "平台真值"],
+    # 说明文案的「作用段 + 提醒条目」结构、组合段归一化规则都是产品决策；
+    # 坏存档不能让整个列表消失是容错约束（现状契约）
+    "test_unit_parsing_edges.py": ["产品决策", "现状契约"],
     # 慢回调探针的开关与阈值来自 asyncio 的 debug 语义；端口探测的两段式
     # （先走系统代理、失败后直连）是产品决策
     "test_unit_runtime_probe.py": ["平台真值", "产品决策"],
