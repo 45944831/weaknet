@@ -73,6 +73,20 @@ def connect_via_proxy(proxy, host, port, timeout=20.0):
     return s, rest
 
 
+def send_plain(sock, method, target, host, extra=(), body=b""):
+    """在一条已建好的连接上发明文请求（代理的「绝对 URL」模式）。
+
+    与 connect_via_proxy() 的区别：那条走 CONNECT 隧道，隧道里的请求由
+    对端解析；这条走明文代理，只有它才会进 http_keepalive_relay —— 多请求
+    复用、_send_down 的下行注入、换目标重连都在那条路径上。
+    """
+    lines = ["%s %s HTTP/1.1" % (method, target), "Host: %s" % host]
+    lines.extend(extra)
+    if body:
+        lines.append("Content-Length: %d" % len(body))
+    sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin1") + body)
+
+
 class HttpReader:
     """按 Content-Length 读响应，支持同一条连接连续读多个（keep-alive）。"""
 
@@ -109,12 +123,32 @@ class HttpReader:
                 break
             k, _, v = line.partition(b":")
             headers[k.strip().lower().decode("latin1")] = v.strip().decode("latin1")
+        if "chunked" in (headers.get("transfer-encoding") or "").lower():
+            return status, headers, self._read_chunked()
         n = int(headers.get("content-length") or 0)
         while len(self.buf) < n:
             self._fill()
         body = bytes(self.buf[:n])
         del self.buf[:n]               # 原地摘除，不重建整个缓冲
         return status, headers, body
+
+    def _read_chunked(self):
+        """按 chunked 分帧读完整正文，返回解码后的字节（去掉分帧开销）。
+
+        必须解帧而不是原样返回：调用方要判「正文有没有丢字节」，
+        把 `4\\r\\naaaa\\r\\n` 一起算进去就看不出丢没丢。
+        """
+        out = bytearray()
+        while True:
+            size = int(self._line().split(b";")[0].strip() or b"0", 16)
+            if size == 0:
+                while self._line():        # 吃掉 trailer，直到空行
+                    pass
+                return bytes(out)
+            while len(self.buf) < size + 2:
+                self._fill()
+            out += self.buf[:size]
+            del self.buf[:size + 2]        # 数据 + 结尾 CRLF
 
 
 Response = namedtuple("Response", "status body headers")

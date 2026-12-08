@@ -11,6 +11,7 @@
   需要它的用例自己起 handle_share（见 test_integration_share.py）。
 """
 import asyncio
+import json
 import sys
 import threading
 import time
@@ -258,6 +259,17 @@ class Origin:
         self.server = server
         self.host = "127.0.0.1"
         self.port = server.server_address[1]
+        # keep-alive 用例要判「三个请求只建一条上游连接」。客户端数不出来：
+        # 连接被复用时段口不变，只有源站自己按 peer 端口记账才看得见。
+        self.state = {"requests": 0, "conns": {}}
+        server.origin = self
+
+    def reset(self):
+        self.state["requests"] = 0
+        self.state["conns"].clear()
+
+    def url(self, path):
+        return "http://%s:%d%s" % (self.host, self.port, path)
 
 
 class _OriginHandler(BaseHTTPRequestHandler):
@@ -265,6 +277,20 @@ class _OriginHandler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         pass
+
+    def log_error(self, fmt, *args):
+        # 弱网用例会故意掐断连接，源站写失败是预期内的，不该在测试输出里
+        # 打一整段 traceback 把真正的失败信息淹掉
+        pass
+
+    def _track(self):
+        """按上游连接端口计数；/stats 自己不算，否则「3 请求」会读成 4。"""
+        if self.path.startswith("/stats"):
+            return
+        st = self.server.origin.state
+        st["requests"] += 1
+        port = self.connection.getpeername()[1]
+        st["conns"][port] = st["conns"].get(port, 0) + 1
 
     def _send_bytes(self, body, ctype="application/octet-stream"):
         self.send_response(200)
@@ -275,10 +301,56 @@ class _OriginHandler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def do_GET(self):
+        self._track()
         u = urllib.parse.urlparse(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         if u.path == "/small":
             self._send_bytes(b"weaknet-origin-small", "text/plain")
+            return
+        if u.path == "/cl":
+            # 精确匹配：/close 也以 /cl 开头，用前缀判断会被这条抢走
+            self._send_bytes(b"y" * (max(1, int(q.get("n", "1"))) * 1024))
+            return
+        if u.path == "/chunked":
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for part in (b"aaaa", b"bbbbbb", b"c" * 100):
+                self.wfile.write(b"%x\r\n" % len(part) + part + b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+            return
+        if u.path == "/close":
+            # 上游声明 Connection: close：代理应当主动重连，客户端无感
+            body = b"bye"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")   # 自动置 close_connection
+            self.end_headers()
+            self.wfile.write(body)
+            self.wfile.flush()
+            return
+        if u.path == "/silent-close":
+            # 发完整响应后直接关连接，但**不**声明 Connection: close。
+            # 代理会以为这条上游还能复用，下一个请求才撞上 EOF ——
+            # keep-alive 复用最经典的竞态，必须能重连重试而不是回 502。
+            self._send_bytes(b"bye", "text/plain")
+            self.close_connection = True
+            return
+        if u.path == "/interim":
+            # 1xx 只是过渡：代理要原样转给客户端，然后继续读最终响应
+            body = b"after-interim"
+            self.wfile.write(b"HTTP/1.1 103 Early Hints\r\n"
+                             b"Link: </a.css>; rel=preload\r\n\r\n")
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            self.wfile.flush()
+            return
+        if u.path == "/stats":
+            self._send_bytes(json.dumps(self.server.origin.state).encode(),
+                             "application/json")
             return
         if u.path == "/big":
             kb = max(1, int(q.get("kb", "512")))
@@ -304,6 +376,18 @@ class _OriginHandler(BaseHTTPRequestHandler):
                 pass
             return
         self.send_error(404)
+
+    def do_POST(self):
+        # 带回声的 POST：keep-alive 路径遇到带体请求会退回单请求分支，
+        # 要能验证「正文完整转发、响应原样回来」。
+        self._track()
+        n = int(self.headers.get("Content-Length") or 0)
+        data = self.rfile.read(n)
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+        self.wfile.flush()
 
 
 @pytest.fixture

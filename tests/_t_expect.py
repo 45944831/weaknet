@@ -79,9 +79,15 @@ SOURCES = {
     # 控制接口的入参校验、状态码、拒绝理由由产品决定；预设与参数名来自规格
     "test_integration_ctrl_config.py": ["spec/spec.json", "产品决策"],
     "test_integration_http_framing.py": ["RFC 9112 §6.3", "RFC 9110 §10.1.1"],
+    # 复用 / 重连 / 每请求故障注入 / 403 目标限制都由实现语义决定；
+    # 100-continue 与 1xx 转发按 RFC 9110 §10.1.1、§15.2
+    "test_integration_keepalive.py": ["RFC 9110 §10.1.1", "产品决策", "实测真值"],
     "test_integration_loss_features.py": ["spec/spec.json", "docs/precision.md"],
     "test_integration_protocol_edges.py": ["RFC 9110 §7.8", "RFC 9112 §6.3", "实测真值"],
     "test_integration_proxy.py": ["RFC 9112 §9.3", "实测真值"],
+    # 431 / 403 / 502 的选择是产品契约（谁该被拒、谁该报上游失败）；
+    # 控制口与代理自身端口不可转发是安全约束
+    "test_integration_proxy_guards.py": ["RFC 9110 §15.6", "产品决策"],
     "test_integration_share.py": ["spec/spec.json", "RFC 9112 §6.3"],
     "test_perf.py": ["实测真值", "tests/perf/_perf_baseline.json"],
     "test_prop_invariants.py": ["spec/spec.json", "RFC 3986 §3.2.2", "数学真值"],
@@ -107,6 +113,12 @@ SOURCES = {
     "test_unit_tab_sync.py": ["产品决策"],
     "test_unit_text_layout.py": ["产品决策", "文案快照"],
     "test_unit_tuning.py": ["平台真值"],
+    # 状态码是产品契约（413 与 400 的区别决定调用方改参数还是改报文）；
+    # 16KB / 100 行 / 不许 chunked 是防走私的实现约束
+    "test_unit_http_read.py": ["产品决策", "RFC 9112 §6.3"],
+    # 慢回调探针的开关与阈值来自 asyncio 的 debug 语义；端口探测的两段式
+    # （先走系统代理、失败后直连）是产品决策
+    "test_unit_runtime_probe.py": ["平台真值", "产品决策"],
     "test_unit_tunnel_hard_stop.py": ["产品决策"],
     "test_unit_update.py": ["平台真值", "产品决策"],
     # adb 的返回码 / 回读值语义是平台真值；「失败也要把已做的步骤退回去、
