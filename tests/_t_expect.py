@@ -68,6 +68,9 @@ SOURCES = {
     "test_gui_callbacks.py": ["产品决策", "文案快照"],
     "test_gui_refresh.py": ["产品决策", "文案快照"],
     "test_gui_state.py": ["产品决策", "文案快照"],
+    # 深色配色与采集端 style.css 同一套（设计决定）；主题判定优先级写在
+    # weaknet_gui.py 的注释里，改顺序要有人拍板
+    "test_gui_theme.py": ["产品决策"],
     "test_gui_text.py": ["spec/spec.json", "文案快照"],
     "test_integration_concurrency.py": ["实测真值", "产品决策"],
     # 组合播放的顺序 / 循环 / 停止语义是产品决策；每段的场景 key 来自规格
@@ -106,6 +109,9 @@ SOURCES = {
     "test_unit_tuning.py": ["平台真值"],
     "test_unit_tunnel_hard_stop.py": ["产品决策"],
     "test_unit_update.py": ["平台真值", "产品决策"],
+    # adb 的返回码 / 回读值语义是平台真值；「失败也要把已做的步骤退回去、
+    # 不许留半配置状态」是产品约束
+    "test_unit_usb_phone.py": ["平台真值", "产品决策"],
     "test_unit_usb_takeover.py": ["平台真值", "产品决策"],
 }
 

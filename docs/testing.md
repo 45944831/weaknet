@@ -31,13 +31,19 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 `report_gen.py` 等），排除 `tests/` 与 `tools/`。不排除的话测试代码自己
 覆盖自己，总数会从 60% 虚高到 72%，看不出真正的盲区。
 
-2026-12-06 基线：生产模块 **74%**（含分支）。CI 的 `unit-tests` job 用
-`--cov-fail-under=71` 防倒退；补测把实测值推上去之后再抬门槛。
+2026-12-06 基线：生产模块 **82%**（含分支）。CI 的 `unit-tests` job 用
+`--cov-fail-under=79` 防倒退；补测把实测值推上去之后再抬门槛。
 
-盲区剩在**必须接真机或真调系统 API** 的地方：`gui_usb.py` 16% 与
-`usb_phone.py` 55%（adb / 手机代理，见下节）、`gui_theme.py` 44%
-（注册表读深色主题、DWM 改标题栏）。核心引擎 `weaknet.py` 80%、
-`gui_share.py` 82%、`gui_notes.py` 81%、`report_gen.py` 98%。
+盲区剩在**必须接真机或真调系统 API** 的地方：`usb_phone.py` 84%（adb 与手机
+代理，见下节）、`gui_usb.py` 88%、`gui_theme.py` 93%（DWM 改标题栏那条
+`except` 与 `tk.TclError` 兜底跑不到）。核心引擎 `weaknet.py` 80%、
+`weaknet_gui.py` 69%（`main()` / `pick_ports` / 打包路径）、
+`report_gen.py` 98%、`gui_share.py` 88%。
+
+`weaknet_gui.py` 的 69% 不是「界面没法测」：建窗、点按钮、关窗都在
+`tests/_gui_callbacks_probe.py` 里真跑过（自定义参数、导出报告、系统代理、
+局域网开关、限速总开关、退出还原），剩下的是**只有真进程启动才会走到的**
+`main()` / `_announce` / `_headless_ready`，以及若干防御性 `except`。
 
 **子进程也要采集，否则「测了没记账」。** 默认口径只统计 pytest 本进程执行到的行，
 而 `main()`、GUI 建窗、adb 调用恰恰只在子进程里跑 —— 它们会一直显示 0 覆盖，

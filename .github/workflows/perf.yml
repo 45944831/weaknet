@@ -172,16 +172,17 @@ jobs:
 
       - name: 全量功能回归（带覆盖率）
         # 覆盖率不是「越高越好」的虚荣指标，这里只用它防倒退：
-        # 2026-12-04 实测生产模块 61.0%（weaknet.py 72%、report_gen 94%、
-        # GUI 逻辑层偏低）。门槛设 58% 留 3 点余量，避免平台差异误红；
-        # 补测把实测值推上去之后再抬门槛。
+        # 2026-12-04 实测 61.0%（weaknet.py 72%、report_gen 94%、GUI 逻辑层偏低）；
+        # 补测 GUI 回调 / 控制接口 / USB 接管 / 主题层后到 82.0%（weaknet_gui 69%、
+        # weaknet.py 80%、gui_*.py 84%~99%）。门槛设 79% 留 3 点余量，
+        # 避免平台差异误红；补测把实测值推上去之后再抬门槛。
         # 口径见 .coveragerc：排除 tests/ 与 tools/，否则测试代码自己覆盖
         # 自己会把总数刷到 72%，看不出真正的盲区。
         # WN_E2E_SYSPROXY=1 让端到端用例连系统代理接管一起跑：runner 是一次性的，
         # 本机开发时默认不开（那条用例会写真实注册表）。
         env:
           WN_E2E_SYSPROXY: "1"
-        run: python -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov --cov-fail-under=71
+        run: python -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov --cov-fail-under=79
 
       - name: 上传覆盖率报告
         if: always()
