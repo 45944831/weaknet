@@ -128,6 +128,8 @@ def main():
     gui_share.simpledialog.askstring = lambda *a, **k: "另存的名字"
     # 启动后的两件后台事（adb 刷新 / 查更新）不进测量；USB 面板要自己驱动，
     # 所以只关掉查更新，`usb_refresh` 保持真实实现。
+    # 原实现留一份：后面有一组步骤专门驱动「查一次 → 落到标签」这条链路。
+    _real_queue_update = GUI.App._queue_update_check
     GUI.App._queue_update_check = lambda self: None
 
     loop = asyncio.new_event_loop()
@@ -1263,6 +1265,1355 @@ def main():
 
     W.list_procs = _real_list_procs
 
+    # ------------------------------------------------------------ 快捷键守卫
+    # 这一组量的是「不该触发的时候有没有真的不触发」。快捷键守卫、左栏滚轮的
+    # 命中判断、滚动条按需显隐，坏掉都不会崩：只是打字时 Ctrl+R 把限速打开了、
+    # 滚右栏日志时左栏跟着跑、小屏上滚动条压住卡片 —— 全得人肉点一遍才发现。
+    #
+    # 焦点一律用桩代替 `root.focus_get()`：探针窗口在屏幕外，从没拿到过键盘焦点，
+    # 真去问只会得到 None，那「焦点在输入框时不劫持」这条就永远测不到。
+    def _tops():
+        return len([w for w in app.root.winfo_children()
+                    if isinstance(w, tk.Toplevel)])
+
+    class Broken:
+        """任何属性/方法访问都抛错的占位控件：用来走「控件已销毁」的兜底分支。"""
+
+        def __getattr__(self, name):
+            raise RuntimeError("控件已销毁：%s" % name)
+
+    # 前面几段留着说明窗（场景说明 / 参数说明 / 组合说明）没关。它们的「还在不在」
+    # 正是 _any_dialog_open 要判的东西 —— 不先收干净，快捷键守卫会一律短路，
+    # 后面所有动作都变成「什么都没发生」，测了个寂寞。
+    app.close_param_note()
+    app.close_preset_notes()
+    app.close_combo_notes()
+    app.close_combo_editor()
+    app.close_shortcuts()
+    pump(root, 2)
+
+    @step("shortcut_runs_action")
+    def _():
+        real = app.root.focus_get
+        app.root.focus_get = lambda: None
+        try:
+            before = bool(app._diag_body.winfo_manager())
+            app._shortcut("toggle_diag")       # 正常路径：动作真的执行了
+            mid = bool(app._diag_body.winfo_manager())
+            app._shortcut("toggle_diag")       # 收回原状，别影响后面的步骤
+        finally:
+            app.root.focus_get = real
+        return {"before": before, "mid": mid,
+                "restored": bool(app._diag_body.winfo_manager())}
+
+    @step("shortcut_blocked_in_text")
+    def _():
+        real = app.root.focus_get
+        app.root.focus_get = lambda: app.mine_name_ent
+        try:
+            before = bool(app._diag_body.winfo_manager())
+            app._shortcut("toggle_diag")
+            after = bool(app._diag_body.winfo_manager())
+        finally:
+            app.root.focus_get = real
+        return {"focused_class": app.mine_name_ent.winfo_class(),
+                "before": before, "after": after}
+
+    @step("shortcut_focus_error")
+    def _():
+        def boom():
+            raise RuntimeError("没有焦点窗口")
+        real = app.root.focus_get
+        app.root.focus_get = boom
+        try:
+            before = bool(app._diag_body.winfo_manager())
+            app._shortcut("toggle_diag")       # 问不到焦点也要照常执行
+            after = bool(app._diag_body.winfo_manager())
+            app._shortcut("toggle_diag")
+        finally:
+            app.root.focus_get = real
+        return {"before": before, "after": after}
+
+    @step("shortcut_unknown_action")
+    def _():
+        app._shortcut("这个动作不存在")          # 名字对不上：什么都不做，不能抛
+        return {"ok": True}
+
+    @step("shortcut_blocked_when_closing")
+    def _():
+        app._closing = True
+        before = bool(app._diag_body.winfo_manager())
+        app._shortcut("toggle_diag")
+        after = bool(app._diag_body.winfo_manager())
+        app._closing = False
+        return {"before": before, "after": after}
+
+    @step("dialog_open_blocks_shortcut")
+    def _():
+        base = app._any_dialog_open()
+        still_open = []
+        for name in ("notes_win", "param_win", "scope_win", "share_win",
+                     "combo_win", "combo_notes_win", "keys_win"):
+            win = getattr(app, name, None)
+            try:
+                if win is not None and win.winfo_exists():
+                    still_open.append(name)
+            except Exception:
+                still_open.append(name + "?")
+        app.show_shortcuts()
+        park(app.keys_win)
+        pump(root, 2)
+        with_keys = app._any_dialog_open()
+        real = app.root.focus_get
+        app.root.focus_get = lambda: None
+        try:
+            before = bool(app._diag_body.winfo_manager())
+            app._shortcut("toggle_diag")       # 说明窗开着：主窗快捷键让路
+            blocked = bool(app._diag_body.winfo_manager())
+        finally:
+            app.root.focus_get = real
+        app.close_shortcuts()
+        pump(root, 2)
+        # 判定不了「窗口还在不在」时不能抛：这时按 F1 应当重建而不是弹异常
+        app.scope_win = Broken()
+        broken = app._any_dialog_open()
+        app.scope_win = None
+        return {"base": base, "with_keys": with_keys, "before": before,
+                "blocked": blocked, "broken": broken,
+                "still_open": still_open,
+                "after": app._any_dialog_open()}
+
+    @step("shortcut_window_reentry")
+    def _():
+        app.show_shortcuts()
+        park(app.keys_win)
+        win = app.keys_win
+        n_before = _tops()
+        app.show_shortcuts()                   # 已经开着：提到前台，不建第二个
+        out = {"same": app.keys_win is win, "before": n_before,
+               "after": _tops(), "title": win.title()}
+        app.close_shortcuts()
+        return out
+
+    @step("shortcut_window_rebuild")
+    def _():
+        app.keys_win = Broken()                # 旧窗已被销毁，但引用还留着
+        n_before = _tops()
+        app.show_shortcuts()                   # 判定失效就重建，而不是把异常抛给用户
+        out = {"before": n_before, "after": _tops(),
+               "is_toplevel": isinstance(app.keys_win, tk.Toplevel)}
+        park(app.keys_win)
+        app.close_shortcuts()
+        return out
+
+    @step("shortcut_window_close_edges")
+    def _():
+        app.keys_win = None
+        app.close_shortcuts()                  # 没开过：什么都不做
+        no_win = app.keys_win is None
+        app.show_shortcuts()
+        park(app.keys_win)
+        win = app.keys_win
+        win.winfo_exists = lambda: False        # 被别处销毁了
+        app.close_shortcuts()                  # 仍要把引用清掉，否则下次 F1 提空窗
+        cleared = app.keys_win is None
+        win.destroy()
+        return {"no_win": no_win, "cleared": cleared}
+
+    # ------------------------------------------------------------ 左栏滚动
+    @step("left_hit")
+    def _():
+        class _BadMaster:
+            @property
+            def master(self):
+                raise RuntimeError("控件已销毁")
+
+        return {"inner": app._left_hit(app.mine_grid),
+                "col": app._left_hit(app.col_left),
+                "canvas": app._left_hit(app.left_canvas),
+                "canvas_strict": app._left_hit(app.left_canvas,
+                                               allow_canvas=False),
+                "none": app._left_hit(None),
+                "broken": app._left_hit(_BadMaster()),
+                "in_left": app._in_left_col(app.mine_grid),
+                "logbox": app._left_hit(app.logbox)}
+
+    @step("left_wheel")
+    def _():
+        class _Ev:
+            def __init__(self, widget, delta):
+                self.widget, self.delta = widget, delta
+
+        app.switch_tab("scene")
+        root.geometry("880x320%s" % OFFSCREEN)     # 压矮窗口，左栏一定装不下
+        pump(root, 3)
+        canvas = app.left_canvas
+        canvas.yview_moveto(0.0)
+        pump(root, 1)
+        before = canvas.yview()[0]
+        app._left_wheel(_Ev(app.mine_grid, -120))  # 指针在左栏：往下翻
+        pump(root, 1)
+        down = canvas.yview()[0]
+        app._left_wheel(_Ev(app.logbox, -120))     # 指针在右栏日志：不许抢
+        pump(root, 1)
+        after_other = canvas.yview()[0]
+        app._left_wheel(_Ev(app.mine_grid, 0))     # 触控板给 0：不动
+        pump(root, 1)
+        after_zero = canvas.yview()[0]
+        real_map = canvas.winfo_ismapped
+        canvas.winfo_ismapped = lambda: 0
+        try:
+            app._left_wheel(_Ev(app.mine_grid, -120))   # 还没显示出来：不翻
+            hidden = canvas.yview()[0]
+        finally:
+            canvas.winfo_ismapped = real_map
+        real_scroll = canvas.yview_scroll
+
+        def _dead_scroll(*_a, **_k):
+            raise tk.TclError("画布没了")
+
+        canvas.yview_scroll = _dead_scroll
+        try:
+            app._left_wheel(_Ev(app.mine_grid, -120))   # 翻不动也不能炸
+            broken_ok = True
+        finally:
+            canvas.yview_scroll = real_scroll
+        return {"before": before, "down": down, "after_other": after_other,
+                "after_zero": after_zero, "hidden": hidden,
+                "broken_ok": broken_ok,
+                "break_ret": app._left_wheel_break(_Ev(app.mine_grid, 120))}
+
+    @step("left_scrollbar_toggle")
+    def _():
+        app._left_sb_busy = False
+        app._left_scroll_set(0.0, 0.5)          # 装不下：滚动条出现
+        shown = bool(app.left_sb.winfo_manager())
+        app._left_scroll_set(0.0, 1.0)          # 装得下：收起来
+        hidden = not app.left_sb.winfo_manager()
+        app._left_scroll_set(0.0, 1.0)          # 已经收着，再调一次也不该重复动
+        return {"shown": shown, "hidden": hidden,
+                "still_hidden": not app.left_sb.winfo_manager()}
+
+    @step("left_scrollbar_defensive")
+    def _():
+        class _BadSet:
+            def set(self, *a):
+                raise tk.TclError("滚动条已销毁")
+
+        class _Stuck:
+            def set(self, *a):
+                pass
+
+            def winfo_manager(self):
+                return "pack"
+
+            def pack_forget(self):
+                raise tk.TclError("拆不掉")
+
+        real = app.left_sb
+        app.left_sb = _BadSet()
+        try:
+            app._left_scroll_set(0.0, 0.5)      # 滚动条坏了不能让回调炸掉
+            broken_set = True
+        finally:
+            app.left_sb = real
+        app.left_sb.pack_forget()
+        app._left_sb_busy = True
+        app._left_scroll_set(0.0, 0.5)          # 重入标记：自己调自己直接返回
+        blocked = not app.left_sb.winfo_manager()
+        app._left_sb_busy = False
+        app.left_sb = _Stuck()
+        try:
+            app._left_scroll_set(0.0, 1.0)      # 收不起来也不能炸
+            broken_hide = True
+        finally:
+            app.left_sb = real
+            app._left_sb_busy = False
+        return {"broken_set": broken_set, "blocked": blocked,
+                "broken_hide": broken_hide}
+
+    @step("left_ensure_visible")
+    def _():
+        app.switch_tab("scene")
+        root.geometry("880x320%s" % OFFSCREEN)
+        pump(root, 3)
+        canvas = app.left_canvas
+        canvas.yview_moveto(0.0)
+        pump(root, 1)
+        target = app.col_left.winfo_children()[-1]   # 最下面那张卡片
+        before = canvas.yview()[0]
+        app._left_ensure_visible(target)             # 在可视区外：滚过去
+        pump(root, 2)
+        moved = canvas.yview()[0]
+        app._left_ensure_visible(target)             # 已经可见：不该再动
+        pump(root, 2)
+        again = canvas.yview()[0]
+        app._left_ensure_visible(app.col_left)       # 比可视区还高：对齐顶部
+        pump(root, 2)
+        top = canvas.yview()[0]
+        app._left_ensure_visible(app.logbox)         # 不在左栏：不归它管
+        return {"before": before, "moved": moved, "again": again, "top": top,
+                "total": app.col_left.winfo_height(),
+                "view": canvas.winfo_height()}
+
+    # ------------------------------------------------------------ 折叠卡片
+    @step("fold_toggle")
+    def _():
+        inner = app.custom_fold_inner
+        if inner.winfo_manager():
+            app.custom_toggle()
+        app.custom_toggle()                    # 展开：on_toggle 先跑一次
+        expanded = bool(inner.winfo_manager())
+        app.custom_toggle()                    # 收起
+        collapsed = not inner.winfo_manager()
+        real = app.close_param_note
+
+        def _boom():
+            raise RuntimeError("小窗已销毁")
+
+        app.close_param_note = _boom
+        try:
+            app.custom_toggle()                # on_toggle 出错也要照常展开
+            after_err = bool(inner.winfo_manager())
+        finally:
+            app.close_param_note = real
+            if inner.winfo_manager():
+                app.custom_toggle()            # 收回收起状态
+        return {"expanded": expanded, "collapsed": collapsed,
+                "after_err": after_err, "restored": not inner.winfo_manager()}
+
+    @step("goto_new_scene")
+    def _():
+        inner = app.custom_fold_inner
+        if inner.winfo_manager():
+            app.custom_toggle()
+        before = bool(inner.winfo_manager())
+        focused = []
+        real_focus = app.mine_name_ent.focus_set
+        app.mine_name_ent.focus_set = lambda: focused.append(1)
+        try:
+            app.goto_new_scene()
+            pump(root, 8)                      # after(30) / after(60) 要真的跑到
+        finally:
+            app.mine_name_ent.focus_set = real_focus
+        return {"before": before, "after": bool(inner.winfo_manager()),
+                "focus_calls": len(focused)}
+
+    # ------------------------------------------------------------ 自定义场景增删
+    @step("save_mine_rejects_empty_name")
+    def _():
+        app.mine_name.set("   ")               # 全是空格 = 没填
+        n_before = len(W.get_user_presets())
+        app.save_mine()
+        return {"count": len(W.get_user_presets()), "before": n_before}
+
+    @step("save_mine_ok")
+    def _():
+        app.mine_name.set("自动化场景")
+        app.save_mine()
+        return {"names": [it["name"] for it in W.get_user_presets()],
+                "name_cleared": app.mine_name.get() == "",
+                "preset_key": W.G.preset_key}
+
+    @step("sync_mine_del_without_button")
+    def _():
+        real = app.btn_mine_del
+        del app.btn_mine_del
+        try:
+            app._sync_mine_del()               # 按钮还没建出来：直接返回
+            ok = True
+        finally:
+            app.btn_mine_del = real
+        return {"ok": ok}
+
+    @step("sync_mine_del_selected")
+    def _():
+        item = W.upsert_user_preset("待删除场景",
+                                    W.default_profile("待删除场景"))[0]
+        app.reload_mine()
+        W.G.preset_key = "u:" + item["id"]
+        app._sync_mine_del()
+        return {"btn": app.btn_mine_del.cget("text"),
+                "packed": bool(app.btn_mine_del.winfo_manager()),
+                "lab": app.lab_mine.cget("text")}
+
+    @step("del_mine_not_custom")
+    def _():
+        W.G.preset_key = "4g"
+        app.del_mine()                         # 选中的是内置场景：按钮本该是收起的
+        return {"count": len(W.get_user_presets())}
+
+    @step("del_mine_missing")
+    def _():
+        W.G.preset_key = "u:不存在的id"
+        app.del_mine()                         # 场景已在别处被删：只刷新，不弹窗
+        return {"count": len(W.get_user_presets())}
+
+    @step("del_mine_cancel")
+    def _():
+        item = W.get_user_presets()[0]
+        W.G.preset_key = "u:" + item["id"]
+        dialogs.answer = False
+        app.del_mine()
+        dialogs.answer = True
+        return {"count": len(W.get_user_presets()), "name": item["name"]}
+
+    @step("del_mine_ok")
+    def _():
+        item = W.get_user_presets()[0]
+        W.G.preset_key = "u:" + item["id"]
+        app.del_mine()
+        return {"count": len(W.get_user_presets()),
+                "preset_key": W.G.preset_key,
+                "profile": W.G.profile.get("name")}
+
+    @step("apply_missing_user_scene")
+    def _():
+        app.apply_preset("u:不存在的id")
+        return {"preset_key": W.G.preset_key}
+
+    @step("apply_combo_with_dead_step")
+    def _():
+        item = W.upsert_user_preset("临时场景",
+                                    W.default_profile("临时场景"))[0]
+        c = W.upsert_combo("半失效组合",
+                           [{"key": "4g", "seconds": 10},
+                            {"key": "u:" + item["id"], "seconds": 10}])[0]
+        W.delete_user_preset(item["id"])       # 场景没了，组合里那一段就成空段
+        app.apply_preset(W.COMBO_KEY_PREFIX + c["id"])
+        out = {"steps": len(c["steps"]),
+               "playable": len(W.combo_playable_steps(c)),
+               "combo_id": W.G.combo_id}
+        W.delete_combo(c["id"])
+        app.reload_combo()
+        return out
+
+    # ------------------------------------------------------------ 组合编辑器边界
+    @step("combo_editor_reentry_new")
+    def _():
+        app.open_combo_editor()                # 新建模式
+        park(app.combo_win)
+        win = app.combo_win
+        app.combo_name.set("填了一半的组合")
+        app._combo_add_row()
+        rows_before = len(app._combo_rows)
+        app.open_combo_editor()                # 再点一次「＋ 新建组合」
+        return {"same": app.combo_win is win, "rows_before": rows_before,
+                "rows_after": len(app._combo_rows),
+                "name": app.combo_name.get(),
+                "title": app.lab_combo_editor_title.cget("text")}
+
+    @step("combo_editor_switch_to_edit")
+    def _():
+        # 前面几段把 `good` 删掉了，这里现建一支，免得测的是「组合不存在」
+        c = W.upsert_combo("换看用的组合", [{"key": "4g", "seconds": 10}])[0]
+        win = app.combo_win
+        app.open_combo_editor(c["id"])         # 换看另一支：旧编辑器整个重建
+        out = {"rebuilt": app.combo_win is not win,
+               "editing": app._combo_editing == c["id"],
+               "title": app.combo_win.title()}
+        park(app.combo_win)
+        return out
+
+    @step("combo_editor_notes")
+    def _():
+        park(app.combo_win)
+        app._combo_open_notes()                # 说明窗挂在编辑器下面
+        win = getattr(app, "combo_notes_win", None)
+        out = {"notes_open": win is not None}
+        park(win)
+        app.close_combo_notes()
+        out["closed"] = getattr(app, "combo_notes_win", None) is None
+        real = app.open_combo_notes
+
+        def _boom(*a, **_k):
+            # 只让「带 parent」那一次失败：退回去不带 parent 再试一次才是兜底的本意
+            if a:
+                raise RuntimeError("说明窗打不开")
+            return None
+
+        app.open_combo_notes = _boom
+        try:
+            app._combo_open_notes()            # 带 parent 打不开就退回无 parent
+            out["fallback"] = True
+        finally:
+            app.open_combo_notes = real
+            app.close_combo_notes()
+        return out
+
+    @step("combo_save_rejects")
+    def _():
+        app.open_combo_editor()
+        park(app.combo_win)
+        app.combo_name.set("")
+        n_before = len(W.get_combos())
+        app.save_combo()                       # 没名字
+        out = {"no_name": len(W.get_combos()) == n_before}
+        app.combo_name.set("测试组合")
+        app._combo_rows[0]["cb"].set("")       # 清空选择 → current() 为 -1
+        app.save_combo()
+        out["no_scene"] = len(W.get_combos()) == n_before
+        app._combo_rows = []                   # 一段都没有
+        app.save_combo()
+        out["no_steps"] = len(W.get_combos()) == n_before
+        return out
+
+    @step("combo_save_bad_numbers")
+    def _():
+        app.open_combo_editor()
+        park(app.combo_win)
+
+        def _names():
+            return {c["name"] for c in W.get_combos()}
+
+        def _fresh(name, minutes, seconds):
+            before = _names()
+            app._combo_reset_to_new()
+            app.combo_name.set(name)
+            row = app._combo_rows[0]
+            row["mv"].set(minutes)
+            row["sv"].set(seconds)
+            app.save_combo()
+            return _names() - before
+
+        # 分填了非数字 → 当 0 处理，秒还有 30 秒，仍然能存
+        got_min = _fresh("测试组合-分坏", "abc", "30")
+        # 秒填了非数字 → 当 0 处理，分还有 1 分，仍然能存
+        got_sec = _fresh("测试组合-秒坏", "1", "abc")
+        # 分秒都是 0 → 这一段没有时长，必须拦下
+        before = _names()
+        app._combo_reset_to_new()
+        app.combo_name.set("测试组合-零时长")
+        app._combo_rows[0]["mv"].set("0")
+        app._combo_rows[0]["sv"].set("0")
+        app.save_combo()
+        got_zero = _names() - before
+        return {"min_bad_saved": sorted(got_min),
+                "sec_bad_saved": sorted(got_sec),
+                "zero_saved": sorted(got_zero)}
+
+    @step("combo_save_placeholder_and_dirty")
+    def _():
+        before = {c["name"] for c in W.get_combos()}
+        # 一行「暂无可用场景」的占位（cb 为 None）：保存时跳过它
+        app.open_combo_editor()
+        park(app.combo_win)
+        app.combo_name.set("测试组合-占位")
+        app._combo_rows.append({"frame": tk.Frame(app.combo_steps_box),
+                                "cb": None, "keys": [],
+                                "mv": tk.StringVar(value="0"),
+                                "sv": tk.StringVar(value="0")})
+        app.save_combo()
+        placeholder = {c["name"] for c in W.get_combos()} - before
+        # 旧存档带进来的嵌套组合：拒绝保存，并指明是第几段
+        before = {c["name"] for c in W.get_combos()}
+        app._combo_reset_to_new()
+        app.combo_name.set("测试组合-嵌套")
+        row = app._combo_rows[0]
+        row["keys"] = [W.COMBO_KEY_PREFIX + good["id"]]
+        row["cb"].config(values=["另一个组合"])
+        row["cb"].current(0)
+        row["mv"].set("0")
+        row["sv"].set("30")
+        app.save_combo()
+        nested = {c["name"] for c in W.get_combos()} - before
+        # 旧存档带进来的空 key：save_combo 拦不住（它不是组合前缀），
+        # 但 upsert_combo 归一化后一段不剩 —— 不能存一个 0 段的空壳
+        before = {c["name"] for c in W.get_combos()}
+        app._combo_reset_to_new()
+        app.combo_name.set("测试组合-空壳")
+        row = app._combo_rows[0]
+        row["keys"] = [""]
+        row["cb"].config(values=["（空）"])
+        row["cb"].current(0)
+        row["mv"].set("1")
+        row["sv"].set("0")
+        app.save_combo()
+        empty = {c["name"] for c in W.get_combos()} - before
+        return {"placeholder_saved": sorted(placeholder),
+                "nested_saved": sorted(nested),
+                "empty_saved": sorted(empty)}
+
+    @step("combo_save_then_reset")
+    def _():
+        app._combo_reset_to_new()
+        app.combo_name.set("保存后接着排")
+        app.combo_rows_reset = True
+        app.save_combo()                       # 存完切成「新建」，可以接着排下一支
+        out = {"name": app.combo_name.get(),
+               "loop": app.combo_loop.get(),
+               "editing": app._combo_editing,
+               "title": app.combo_win.title(),
+               "lab": app.lab_combo_editor_title.cget("text"),
+               "del_btn": bool(app.btn_combo_del_in.winfo_manager()),
+               "tip": app.lab_combo_tip.cget("text")}
+        return out
+
+    @step("combo_reset_to_new_defensive")
+    def _():
+        real = {}
+        for name in ("combo_name", "combo_win", "lab_combo_editor_title",
+                     "btn_combo_del_in", "lab_combo_tip"):
+            real[name] = getattr(app, name, None)
+        bad_row = {"frame": Broken(), "cb": None, "keys": [],
+                   "mv": tk.StringVar(), "sv": tk.StringVar()}
+        app._combo_rows.append(bad_row)
+        for name in ("combo_name", "combo_win", "lab_combo_editor_title",
+                     "btn_combo_del_in", "lab_combo_tip"):
+            setattr(app, name, Broken())
+        try:
+            app._combo_reset_to_new("兜底")    # 控件全坏了也不能抛
+            ok = True
+        finally:
+            for name, val in real.items():
+                setattr(app, name, val)
+            app._combo_rows = [r for r in app._combo_rows if r is not bad_row]
+            app._combo_add_row({"key": "5g", "minutes": 0, "seconds": 30})
+        return {"ok": ok}
+
+    @step("combo_entry_points_ignore_plain_scene")
+    def _():
+        W.G.preset_key = "4g"
+        app.edit_combo()                       # 当前选中的不是组合：什么都不做
+        app.del_combo()
+        return {"preset_key": W.G.preset_key}
+
+    @step("combo_delete_from_main")
+    def _():
+        c = W.upsert_combo("主界面待删", [{"key": "4g", "seconds": 10}])[0]
+        W.G.preset_key = W.COMBO_KEY_PREFIX + c["id"]
+        dialogs.answer = False
+        app.del_combo()
+        cancelled = W.find_combo(c["id"]) is not None
+        dialogs.answer = True
+        app.del_combo()
+        return {"cancelled": cancelled, "gone": W.find_combo(c["id"]) is None}
+
+    @step("combo_delete_missing")
+    def _():
+        n = len(W.get_combos())
+        ok = app.delete_combo_by_id("不存在的组合")
+        return {"ok": ok, "combos": len(W.get_combos()), "before": n}
+
+    @step("combo_delete_with_share_open")
+    def _():
+        c = W.upsert_combo("共享窗待删", [{"key": "4g", "seconds": 10}])[0]
+        app.open_share()
+        park(app.share_win)
+        ok = app.delete_combo_by_id(c["id"], ask=False)
+        out = {"ok": ok, "gone": W.find_combo(c["id"]) is None,
+               "share_open": app.share_win is not None}
+        app.close_share()
+        return out
+
+    @step("combo_editor_close")
+    def _():
+        app.open_combo_editor()
+        park(app.combo_win)
+        app.close_combo_editor()
+        return {"win": app.combo_win, "editing": app._combo_editing,
+                "rows": len(app._combo_rows)}
+
+    # ------------------------------------------------------------ 局域网 / 系统代理
+    @step("toggle_lan_on")
+    def _():
+        real_restart, real_host = W.restart_proxy, W.G.proxy_host
+
+        async def _restart(host):
+            return host
+
+        W.restart_proxy = _restart
+        W.G.proxy_host = "127.0.0.1"
+        dialogs.answer = True
+        try:
+            app.toggle_lan()                   # 确认后切到全网段
+            out = {"host_after": W.G.proxy_host}
+        finally:
+            W.restart_proxy, W.G.proxy_host = real_restart, real_host
+            dialogs.answer = True
+        return out
+
+    @step("toggle_lan_on_failed")
+    def _():
+        real_restart, real_host = W.restart_proxy, W.G.proxy_host
+
+        async def _restart(host):
+            return "127.0.0.1"                 # 实际没绑上
+
+        W.restart_proxy = _restart
+        W.G.proxy_host = "127.0.0.1"
+        dialogs.answer = True
+        try:
+            app.toggle_lan()                   # 回读不一致：不能报「已开启」
+            out = {"host_after": W.G.proxy_host}
+        finally:
+            W.restart_proxy, W.G.proxy_host = real_restart, real_host
+            dialogs.answer = True
+        return out
+
+    @step("toggle_lan_cancel")
+    def _():
+        real_host = W.G.proxy_host
+        W.G.proxy_host = "127.0.0.1"
+        dialogs.answer = False
+        try:
+            app.toggle_lan()                   # 用户点了取消：什么都不改
+            out = {"host_after": W.G.proxy_host}
+        finally:
+            W.G.proxy_host = real_host
+            dialogs.answer = True
+        return out
+
+    # ------------------------------------------------------------ 刷新兜底
+    @step("run_reports_error")
+    def _():
+        async def boom():
+            raise ValueError("引擎拒绝了这次操作")
+
+        out = app._run(boom())                 # 异常要变成弹窗，不能吞掉
+        return {"ret": out}
+
+    @step("refresh_closing_returns")
+    def _():
+        app._closing = True
+        before = app._after_id
+        app.refresh()                          # 正在关闭：不再排下一轮
+        out = {"same": app._after_id is before}
+        app._closing = False
+        return out
+
+    @step("refresh_tab_follows_user_scene")
+    def _():
+        item = W.get_user_presets()[0]
+        W.G.preset_key = "u:" + item["id"]
+        app._last_tab_key = None
+        app.switch_tab("combo")
+        app.refresh()                          # 选中的是自定义场景：自动翻回场景页
+        return {"tab": app.cur_tab, "key": W.G.preset_key}
+
+    @step("refresh_notes_follows_scene")
+    def _():
+        W.G.preset_key = "4g"
+        app.open_preset_notes()
+        park(app.notes_win)
+        W.G.preset_key = "wifi"
+        app.refresh()                          # 说明窗开着：正文里的「当前」要跟着换
+        out = {"notes_key": app._notes_key}
+        app.close_preset_notes()
+        return out
+
+    @step("refresh_inbox_broken")
+    def _():
+        real = W.G.inbox
+
+        class _BadInbox:
+            def __len__(self):
+                raise TypeError("收件箱读不出来")
+
+        W.G.inbox = _BadInbox()
+        try:
+            app.refresh()                      # 收件箱坏了：按钮文案不更新，界面照刷
+            ok = True
+        finally:
+            W.G.inbox = real
+        return {"ok": ok}
+
+    @step("refresh_scope_tip_broken")
+    def _():
+        real = app._scope_tip
+
+        def _boom():
+            raise RuntimeError("范围提示算不出来")
+
+        app._scope_tip = _boom
+        try:
+            app.refresh()
+            ok = True
+        finally:
+            app._scope_tip = real
+        return {"ok": ok}
+
+    @step("refresh_presets_broken")
+    def _():
+        real = W.get_user_presets
+
+        def _boom():
+            raise RuntimeError("场景存档读不出来")
+
+        W.get_user_presets = _boom
+        try:
+            app.refresh()
+            ok = True
+        finally:
+            W.get_user_presets = real
+        return {"ok": ok}
+
+    @step("refresh_combos_broken")
+    def _():
+        real = W.get_combos
+
+        def _boom():
+            raise RuntimeError("组合存档读不出来")
+
+        W.get_combos = _boom
+        try:
+            app.refresh()
+            ok = True
+        finally:
+            W.get_combos = real
+        return {"ok": ok}
+
+    @step("refresh_picks_up_new_scene")
+    def _():
+        before = len(app.mine_btns)
+        W.upsert_user_preset("外部新增", W.default_profile("外部新增"))
+        app.refresh()                          # 别处新增了场景：按钮要跟着长出来
+        return {"before": before, "after": len(app.mine_btns)}
+
+    # ------------------------------------------------------------ 启动路径（纯函数）
+    @step("pick_ports_all_free")
+    def _():
+        real = W.can_bind
+        W.can_bind = lambda port, host: True
+        try:
+            return {"ports": list(GUI.pick_ports(8888, 8899))}
+        finally:
+            W.can_bind = real
+
+    @step("pick_ports_ctrl_taken_by_us")
+    def _():
+        real_bind, real_run = W.can_bind, W.is_weaknet_running
+        W.can_bind = lambda port, host: port != 8899
+        W.is_weaknet_running = lambda port: True
+        try:
+            return {"ports": list(GUI.pick_ports(8888, 8899))}
+        finally:
+            W.can_bind, W.is_weaknet_running = real_bind, real_run
+
+    @step("pick_ports_both_shifted")
+    def _():
+        real_bind = W.can_bind
+        real_free = W.find_free_port
+        real_run = W.is_weaknet_running
+        W.can_bind = lambda port, host: False
+        W.find_free_port = lambda port, host: port + 100
+        W.is_weaknet_running = lambda port: False
+        try:
+            return {"ports": list(GUI.pick_ports(8888, 8899))}
+        finally:
+            W.can_bind = real_bind
+            W.find_free_port = real_free
+            W.is_weaknet_running = real_run
+
+    @step("announce_writes_ready_file")
+    def _():
+        path = str(tmp / "ready.json")
+        GUI._announce("READY", {"status": "ready", "pid": 1}, path)
+        data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+        GUI._announce("FAILED", {"status": "failed"}, None)   # 没给文件：只打 stdout
+        return {"file": data}
+
+    @step("headless_ready_reports")
+    def _():
+        real = W.is_weaknet_running
+        path = str(tmp / "ready2.json")
+        W.is_weaknet_running = lambda port: True
+        try:
+            ok = GUI._headless_ready(8888, 8899, path, timeout=1.0)
+        finally:
+            W.is_weaknet_running = real
+        data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+        return {"ok": ok, "status": data.get("status"),
+                "ctrl": data.get("ctrl_port")}
+
+    @step("headless_ready_times_out")
+    def _():
+        real = W.is_weaknet_running
+        path = str(tmp / "ready3.json")
+        W.is_weaknet_running = lambda port: False
+        try:
+            ok = GUI._headless_ready(8888, 8899, path, timeout=0.0)
+        finally:
+            W.is_weaknet_running = real
+        data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+        return {"ok": ok, "status": data.get("status"),
+                "reason": data.get("reason")}
+
+    @step("headless_ready_waits_for_engine")
+    def _():
+        """引擎比宿主慢半拍是常态：等一轮再报，不能一上来就判失败。"""
+        real = W.is_weaknet_running
+        calls = []
+
+        def _ready_after_one(port):
+            calls.append(port)
+            return len(calls) > 1
+
+        W.is_weaknet_running = _ready_after_one
+        path = str(tmp / "ready4.json")
+        try:
+            ok = GUI._headless_ready(8888, 8899, path, timeout=2.0)
+        finally:
+            W.is_weaknet_running = real
+        return {"ok": ok, "calls": len(calls)}
+
+    @step("main_reports_already_running")
+    def _():
+        """已经有实例在跑时，第二个进程要报 already 并退出，而不是再绑一次端口。"""
+        real_argv, real_pick = sys.argv, GUI.pick_ports
+        real_headless = GUI._HEADLESS
+        path = str(tmp / "already.json")
+        sys.argv = ["weaknet_gui.py", "--headless", "--ready-file", path]
+        GUI.pick_ports = lambda proxy, ctrl: (None, None)
+        try:
+            rc = GUI.main()
+        finally:
+            sys.argv, GUI.pick_ports = real_argv, real_pick
+            GUI._HEADLESS = real_headless
+        data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+        return {"rc": rc, "status": data.get("status"),
+                "ctrl": data.get("ctrl_port")}
+
+    # ------------------------------------------------------------ 各处兜底分支
+    # 剩下的这些只在「控件已经没了 / 存档被别处改了」时走到。它们不改变正常行为，
+    # 但少了它们，一次意外就会变成用户看得见的异常弹窗或者关不掉的窗口。
+    @step("announce_survives_io_failure")
+    def _():
+        import builtins
+        real_print = builtins.print
+
+        def _boom(*a, **k):
+            raise OSError("stdout 关了")
+
+        builtins.print = _boom
+        try:
+            GUI._announce("READY", {"a": 1}, None)   # --windowed 没有控制台
+            print_ok = True
+        finally:
+            builtins.print = real_print
+        # 写文件失败（目录不存在）也不能抛：文件通道是打包后唯一可靠的那条
+        GUI._announce("READY", {"a": 1}, str(tmp / "no_such_dir" / "x.json"))
+        return {"print_ok": print_ok, "file_ok": True}
+
+    @step("tone_none_keeps_color")
+    def _():
+        return {"none": app._tone(None), "accent": app._tone("accent")}
+
+    @step("build_stats_is_noop")
+    def _():
+        app._build_stats()                     # 实时状态已并入顶栏，这里只是保留入口
+        return {"ok": True}
+
+    @step("switch_tab_edges")
+    def _():
+        real_pages = app.tab_pages
+        app.tab_pages = None
+        try:
+            app.switch_tab("scene")            # 标签页还没建出来：直接返回
+            no_pages = True
+        finally:
+            app.tab_pages = real_pages
+        app.switch_tab("scene", manual=True)   # 用户自己点的：记住这一页
+        return {"no_pages": no_pages, "tab": app.cur_tab,
+                "last": app._last_tab_key}
+
+    @step("left_resize_errors")
+    def _():
+        canvas = app.left_canvas
+        real_cfg, real_item = canvas.configure, canvas.itemconfigure
+
+        def _boom(*a, **k):
+            raise tk.TclError("画布没了")
+
+        canvas.configure = _boom
+        try:
+            app._left_inner_resize()           # 内容尺寸变了但画布没了
+            inner_ok = True
+        finally:
+            canvas.configure = real_cfg
+        canvas.itemconfigure = _boom
+        try:
+            app._left_canvas_resize(type("E", (), {"width": 100})())
+            canvas_ok = True
+        finally:
+            canvas.itemconfigure = real_item
+        return {"inner": inner_ok, "canvas": canvas_ok}
+
+    @step("left_wheel_unmapped_error")
+    def _():
+        canvas = app.left_canvas
+        real = canvas.winfo_ismapped
+
+        def _boom():
+            raise tk.TclError("画布没了")
+
+        canvas.winfo_ismapped = _boom
+        try:
+            app._left_wheel(type("E", (), {"widget": app.mine_grid,
+                                           "delta": -120})())
+            ok = True
+        finally:
+            canvas.winfo_ismapped = real
+        return {"ok": ok}
+
+    @step("left_ensure_visible_edges")
+    def _():
+        canvas = app.left_canvas
+        # 内容装得下时不该动视图
+        root.geometry("880x1600%s" % OFFSCREEN)
+        pump(root, 3)
+        canvas.yview_moveto(0.0)
+        before = canvas.yview()[0]
+        app._left_ensure_visible(app.mine_grid)
+        pump(root, 1)
+        fits = canvas.yview()[0] == before
+        # 画布自己出错时不能把调用方带崩（点开折叠卡片就会走到这儿）
+        root.geometry("880x320%s" % OFFSCREEN)
+        pump(root, 3)
+        real = canvas.update_idletasks
+
+        def _boom():
+            raise tk.TclError("画布没了")
+
+        canvas.update_idletasks = _boom
+        try:
+            app._left_ensure_visible(app.mine_grid)
+            broken = True
+        finally:
+            canvas.update_idletasks = real
+        return {"fits": fits, "broken": broken}
+
+    @step("shortcut_window_geometry_error")
+    def _():
+        real = app.root.winfo_rootx
+
+        def _boom():
+            raise tk.TclError("主窗没了")
+
+        app.root.winfo_rootx = _boom
+        try:
+            app.show_shortcuts()               # 算不出居中位置也要把窗开出来
+            ok = isinstance(app.keys_win, tk.Toplevel)
+        finally:
+            app.root.winfo_rootx = real
+        park(app.keys_win)
+        app.close_shortcuts()
+        return {"ok": ok}
+
+    @step("fold_card_variants")
+    def _():
+        """默认展开的卡片 + on_toggle 抛异常：两者都不能让折叠条失灵。"""
+        def _boom():
+            raise RuntimeError("on_toggle 炸了")
+
+        inner = app._card_fold(app.col_left, "临时折叠卡片", collapsed=False,
+                               on_toggle=_boom)
+        card = app.root.nametowidget(inner.winfo_parent())
+        outer = app.root.nametowidget(card.winfo_parent())
+        out = {"expanded": bool(inner.winfo_manager())}
+        app._last_fold_toggle()                # on_toggle 抛异常也要能收起
+        out["collapsed"] = not inner.winfo_manager()
+        app._last_fold_toggle()                # 再展开：toggle 本身没被异常打断
+        out["reexpanded"] = bool(inner.winfo_manager())
+        outer.destroy()
+        return out
+
+    @step("focus_mine_name_edges")
+    def _():
+        real = app.mine_name_ent
+        del app.mine_name_ent
+        try:
+            app._focus_mine_name()             # 输入框还没建出来：直接返回
+            missing = True
+        finally:
+            app.mine_name_ent = real
+        real_ensure = app._left_ensure_visible
+
+        def _boom(*_a, **_k):
+            raise RuntimeError("滚不动")
+
+        app._left_ensure_visible = _boom
+        try:
+            app._focus_mine_name()             # 滚不动也不能抛
+            broken = True
+        finally:
+            app._left_ensure_visible = real_ensure
+        return {"missing": missing, "broken": broken}
+
+    @step("sync_combo_bar_without_bar")
+    def _():
+        real = app.combo_edit_bar
+        del app.combo_edit_bar
+        try:
+            app._sync_combo_bar()              # 按钮行还没建出来：直接返回
+            ok = True
+        finally:
+            app.combo_edit_bar = real
+        return {"ok": ok}
+
+    @step("sync_run_btn_without_button")
+    def _():
+        real = app.btn_run
+        del app.btn_run
+        try:
+            app._sync_run_btn()                # 按钮还没建出来：直接返回
+            ok = True
+        finally:
+            app.btn_run = real
+        return {"ok": ok}
+
+    @step("run_survives_dialog_failure")
+    def _():
+        real = GUI.messagebox.showerror
+
+        def _boom(*a, **k):
+            raise RuntimeError("弹窗都弹不出来")
+
+        GUI.messagebox.showerror = _boom
+        try:
+            async def boom():
+                raise ValueError("引擎拒绝了这次操作")
+
+            out = app._run(boom())             # 连弹窗都失败也不能再抛
+            ok = out is None
+        finally:
+            GUI.messagebox.showerror = real
+        return {"ok": ok}
+
+    @step("refresh_header_defensive")
+    def _():
+        real = W.sysproxy_owned
+
+        def _boom():
+            raise OSError("注册表读不出来")
+
+        W.sysproxy_owned = _boom
+        try:
+            app.refresh_header()               # 读不到接管状态就按「没接管」显示
+            ok = True
+        finally:
+            W.sysproxy_owned = real
+        return {"ok": ok, "text": app.btn_sys.cget("text")}
+
+    @step("refresh_notes_error")
+    def _():
+        app.open_preset_notes()
+        park(app.notes_win)
+        real = app._fill_preset_notes
+
+        def _boom():
+            raise RuntimeError("说明画不出来")
+
+        app._fill_preset_notes = _boom
+        app._notes_key = "别的场景"
+        try:
+            app.refresh()                      # 说明窗画不出来不能拖垮整轮刷新
+            ok = True
+        finally:
+            app._fill_preset_notes = real
+            app.close_preset_notes()
+        return {"ok": ok}
+
+    @step("combo_edit_from_main")
+    def _():
+        c = W.upsert_combo("主界面编辑", [{"key": "4g", "seconds": 10}])[0]
+        W.G.preset_key = W.COMBO_KEY_PREFIX + c["id"]
+        app.edit_combo()
+        out = {"opened": app.combo_win is not None,
+               "editing": app._combo_editing == c["id"],
+               "title": app.combo_win.title() if app.combo_win else None}
+        park(app.combo_win)
+        app.close_combo_editor()
+        W.delete_combo(c["id"])
+        app.reload_combo()
+        return out
+
+    @step("combo_editor_reopen_same_combo_keeps_form")
+    def _():
+        c = W.upsert_combo("重复打开", [{"key": "4g", "seconds": 10}])[0]
+        app.open_combo_editor(c["id"])
+        park(app.combo_win)
+        win = app.combo_win
+        app.combo_name.set("改了一半")
+        app.open_combo_editor(c["id"])         # 同一支：只提前台，不清表单
+        out = {"same": app.combo_win is win,
+               "name": app.combo_name.get()}
+        app.close_combo_editor()
+        W.delete_combo(c["id"])
+        app.reload_combo()
+        return out
+
+    @step("combo_editor_reset_failure_still_raises_window")
+    def _():
+        app.open_combo_editor()                # 新建模式
+        park(app.combo_win)
+        real = app._combo_reset_to_new
+
+        def _boom(*_a, **_k):
+            raise RuntimeError("清不干净")
+
+        app._combo_reset_to_new = _boom
+        try:
+            app.open_combo_editor()            # 清不干净也要把窗提到前台
+            ok = app.combo_win is not None
+        finally:
+            app._combo_reset_to_new = real
+        app.close_combo_editor()
+        return {"ok": ok}
+
+    @step("combo_editor_geometry_errors")
+    def _():
+        real_transient = tk.Toplevel.transient
+        real_update = app.root.update_idletasks
+
+        def _boom_t(*a, **k):
+            raise tk.TclError("挂不上父窗")
+
+        def _boom_u(*a, **k):
+            raise tk.TclError("主窗没了")
+
+        tk.Toplevel.transient = _boom_t
+        app.root.update_idletasks = _boom_u
+        try:
+            app.open_combo_editor()            # 挂不上父窗、算不出居中位置：照样要开
+            ok = isinstance(app.combo_win, tk.Toplevel)
+        finally:
+            tk.Toplevel.transient = real_transient
+            app.root.update_idletasks = real_update
+        park(app.combo_win)
+        app.close_combo_editor()
+        return {"ok": ok}
+
+    @step("combo_editor_with_nested_steps")
+    def _():
+        # 旧存档里可能带着嵌套组合的段（加载时会被清掉，这里直接塞进内存缓存模拟）
+        raw = {"id": "dirty01", "name": "带嵌套的组合", "loop": False,
+               "steps": [{"key": "4g", "minutes": 0, "seconds": 10},
+                         {"key": W.COMBO_KEY_PREFIX + "zzz",
+                          "minutes": 0, "seconds": 10}]}
+        combos = W.get_combos()
+        combos.append(raw)
+        try:
+            app.open_combo_editor("dirty01")
+            park(app.combo_win)
+            pump(root, 12)                     # after(80) 的提示要真的跑到
+            out = {"rows": len(app._combo_rows),
+                   "title": app.combo_win.title()}
+            app.close_combo_editor()
+        finally:
+            combos.remove(raw)
+            app.reload_combo()
+        return out
+
+    @step("combo_row_without_scenes")
+    def _():
+        app.open_combo_editor()
+        park(app.combo_win)
+        real = app._scene_options
+        app._scene_options = lambda: ([], [])
+        try:
+            app._combo_add_row()               # 一支场景都没有：给一行占位提示
+            row = app._combo_rows[-1]
+            texts = [w.cget("text") for w in row["frame"].winfo_children()
+                     if isinstance(w, tk.Label)]
+            out = {"cb": row["cb"], "texts": texts,
+                   "add_btn": app.btn_combo_add.cget("state")}
+        finally:
+            app._scene_options = real
+        app.close_combo_editor()
+        return out
+
+    @step("combo_del_row_edges")
+    def _():
+        app.open_combo_editor()
+        park(app.combo_win)
+        app._combo_add_row()
+        row = app._combo_rows[-1]
+        row["frame"].destroy()                 # 已经被别处销毁了
+        app._combo_del_row(row)                # 不能再抛
+        gone = row not in app._combo_rows
+        app._combo_del_row(row)                # 再删一次：已经不在列表里
+        out = {"gone": gone, "rows": len(app._combo_rows)}
+        app.close_combo_editor()
+        return out
+
+    @step("combo_delete_in_editor_without_target")
+    def _():
+        app.open_combo_editor()
+        park(app.combo_win)
+        app._combo_editing = None
+        app._combo_delete_in_editor()          # 新建模式：没有可删的
+        out = {"win": app.combo_win is not None}
+        app.close_combo_editor()
+        return out
+
+    @step("combo_editor_close_notes_error")
+    def _():
+        app.open_combo_editor()
+        park(app.combo_win)
+        real = app.close_combo_notes
+
+        def _boom():
+            raise RuntimeError("说明窗关不掉")
+
+        app.close_combo_notes = _boom
+        try:
+            app.close_combo_editor()           # 说明窗关不掉也要把编辑器关掉
+            ok = app.combo_win is None
+        finally:
+            app.close_combo_notes = real
+        return {"ok": ok}
+
+    @step("update_check_and_pump")
+    def _():
+        """查一次新版本 → 结果经队列回到主线程 → 落到版本号标签上。"""
+        real_check = GUI.UC.check
+        GUI.UC.check = lambda ver, **k: {"has_new": True, "latest": "9.9.9",
+                                     "page": "https://example.invalid/new"}
+        try:
+            app._update_done = False
+            _real_queue_update(app)            # 后台线程去查
+            for _ in range(100):               # 等结果进队列再 pump 到标签
+                app._update_pump()
+                if app._update_state:
+                    break
+                time.sleep(0.02)
+            out = {"state": app._update_state,
+                   "label": app.lab_version.cget("text"),
+                   "fg": str(app.lab_version.cget("fg"))}
+        finally:
+            GUI.UC.check = real_check
+        _real_queue_update(app)                # 已经查过：再调也不重查
+        out["done"] = app._update_done
+        return out
+
+    @step("version_click_opens_page")
+    def _():
+        real_open = GUI.webbrowser.open
+        opened = []
+
+        def _ok(url):
+            opened.append(url)
+            return True
+
+        try:
+            GUI.webbrowser.open = _ok
+            app._update_state = {"has_new": True,
+                                 "page": "https://example.invalid/new"}
+            app._on_version_click()            # 有新版本：跳那一页
+            app._update_state = {"has_new": False}
+            app._on_version_click()            # 没新版本：跳最新发布页
+            out = {"opened": list(opened)}
+            # 浏览器起不来时至少把链接摆出来，否则 EXE 下点了毫无反应
+            GUI.webbrowser.open = lambda url: False
+            app._on_version_click()
+        finally:
+            GUI.webbrowser.open = real_open
+            app._update_state = None
+        return out
+
+    root.geometry("880x860%s" % OFFSCREEN)
+    pump(root, 3)
     facts["window"] = [root.winfo_width(), root.winfo_height()]
 
     # ------------------------------------------------------------ 关窗
@@ -1297,6 +2648,66 @@ def main():
     close["events"] = [e["msg"] for e in list(W.G.events)[-6:]
                        if e.get("type") == "config"]
     facts["close"] = close
+
+    # 退出路径上的兜底：任何一个清理环节自己出错，都不能把「关窗」卡住。
+    # 真 App 只能关一次，而这几条分支只有在手机还原、注册表、定时器、事件循环
+    # 分别出问题时才走到 —— 用一个只带必要属性的假 self 走一遍最省事，也最确定。
+    defensive = {}
+    fake = type("FakeApp", (), {})()
+    fake._closing = False
+    ran = []
+    for _name in ("close_share", "close_preset_notes", "close_param_note",
+                  "close_combo_editor", "close_shortcuts"):
+        setattr(fake, _name, (lambda n: lambda: ran.append(n))(_name))
+    fake.usb_busy = True
+
+    def _pump_usb():
+        fake.usb_busy = False                  # 第一次就把在途操作落地
+        raise RuntimeError("adb 已经断了")       # 收尾那一次失败
+
+    fake._usb_pump = _pump_usb
+    fake.usb_on = True
+
+    def _restore(_reason):
+        raise RuntimeError("手机已经拔了")
+
+    fake._usb_restore_on_close = _restore
+    fake._after_id = "after#1"
+
+    class _Root:
+        def after_cancel(self, _aid):
+            raise tk.TclError("定时器已经没了")
+
+        def destroy(self):
+            defensive["destroyed"] = True
+
+    fake.root = _Root()
+
+    class _Loop:
+        def call_soon_threadsafe(self, _fn):
+            raise RuntimeError("事件循环已经停了")
+
+    fake.loop = _Loop()
+
+    real_owned2, real_flush = W.sysproxy_owned, W.flush_logs
+
+    def _owned_boom():
+        raise OSError("注册表读不出来")
+
+    def _flush_boom():
+        raise OSError("日志盘满了")
+
+    W.sysproxy_owned = _owned_boom
+    W.flush_logs = _flush_boom
+    try:
+        GUI.App.on_close(fake)
+        defensive["closing"] = fake._closing
+        defensive["phases"] = ran
+    except Exception as e:                     # noqa: BLE001
+        defensive["crashed"] = "%s: %s" % (type(e).__name__, e)
+    finally:
+        W.sysproxy_owned, W.flush_logs = real_owned2, real_flush
+    facts["close_defensive"] = defensive
 
     out_path.write_text(json.dumps(facts, ensure_ascii=False, indent=1),
                         encoding="utf-8")

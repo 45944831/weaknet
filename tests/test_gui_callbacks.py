@@ -122,6 +122,52 @@ def test_probe_ran_every_step(cb):
         "export_opens_after_save", "sysproxy_unsupported_platform",
         "sysproxy_on_then_off", "sysproxy_failure_explained", "lan_declined",
         "lan_back_to_local", "lan_switch_failed", "run_toggle", "stop_all",
+        # 快捷键守卫 / 左栏滚动 / 折叠卡片
+        "shortcut_runs_action", "shortcut_blocked_in_text", "shortcut_focus_error",
+        "shortcut_unknown_action", "shortcut_blocked_when_closing",
+        "dialog_open_blocks_shortcut", "shortcut_window_reentry",
+        "shortcut_window_rebuild", "shortcut_window_close_edges",
+        "left_hit", "left_wheel", "left_scrollbar_toggle",
+        "left_scrollbar_defensive", "left_ensure_visible", "fold_toggle",
+        "goto_new_scene",
+        # 自定义场景增删
+        "save_mine_rejects_empty_name", "save_mine_ok",
+        "sync_mine_del_without_button", "sync_mine_del_selected",
+        "del_mine_not_custom", "del_mine_missing", "del_mine_cancel",
+        "del_mine_ok", "apply_missing_user_scene", "apply_combo_with_dead_step",
+        # 组合编辑器边界
+        "combo_editor_reentry_new", "combo_editor_switch_to_edit",
+        "combo_editor_notes", "combo_save_rejects", "combo_save_bad_numbers",
+        "combo_save_placeholder_and_dirty", "combo_save_then_reset",
+        "combo_reset_to_new_defensive", "combo_entry_points_ignore_plain_scene",
+        "combo_delete_from_main", "combo_delete_missing",
+        "combo_delete_with_share_open", "combo_editor_close",
+        # 局域网 / 刷新兜底 / 启动路径
+        "toggle_lan_on", "toggle_lan_on_failed", "toggle_lan_cancel",
+        "run_reports_error", "refresh_closing_returns",
+        "refresh_tab_follows_user_scene", "refresh_notes_follows_scene",
+        "refresh_inbox_broken", "refresh_scope_tip_broken",
+        "refresh_presets_broken", "refresh_combos_broken",
+        "refresh_picks_up_new_scene", "pick_ports_all_free",
+        "pick_ports_ctrl_taken_by_us", "pick_ports_both_shifted",
+        "announce_writes_ready_file", "headless_ready_reports",
+        "headless_ready_times_out", "headless_ready_waits_for_engine",
+        "main_reports_already_running",
+        # 各处兜底分支
+        "announce_survives_io_failure", "tone_none_keeps_color",
+        "build_stats_is_noop", "switch_tab_edges", "left_resize_errors",
+        "left_wheel_unmapped_error", "left_ensure_visible_edges",
+        "shortcut_window_geometry_error", "fold_card_variants",
+        "focus_mine_name_edges", "sync_combo_bar_without_bar",
+        "sync_run_btn_without_button", "run_survives_dialog_failure",
+        "refresh_header_defensive", "refresh_notes_error",
+        "combo_edit_from_main", "combo_editor_reopen_same_combo_keeps_form",
+        "combo_editor_reset_failure_still_raises_window",
+        "combo_editor_geometry_errors", "combo_editor_with_nested_steps",
+        "combo_row_without_scenes", "combo_del_row_edges",
+        "combo_delete_in_editor_without_target",
+        "combo_editor_close_notes_error",
+        "update_check_and_pump", "version_click_opens_page",
     }
     assert set(cb["steps"]) == want, "探针步骤变了：%s" % (set(cb["steps"]) ^ want)
 
@@ -974,6 +1020,536 @@ def test_stop_all_is_the_same_as_turning_the_switch_off(cb):
     assert any("停止限速，恢复直连" in m for m in st["events"]), st["events"]
 
 
+# ---------------------------------------------------------------- 快捷键守卫
+# 这几条测的都是「不该发生的事有没有发生」：打字时按 Ctrl+R 会不会把限速打开、
+# 说明窗开着时主窗动作会不会被触发。坏掉不崩，只会在用户手里悄悄改状态。
+
+def test_shortcut_runs_the_action(cb):
+    st = _step(cb, "shortcut_runs_action")
+    assert st["before"] is False, "诊断区一开始就是展开的，这一步测不到切换"
+    assert st["mid"] is True, "按了 Ctrl+D 但诊断区没展开"
+    assert st["restored"] is False, "再按一次没收回"
+
+
+def test_shortcut_is_not_hijacked_while_typing(cb):
+    """焦点在输入框时 Ctrl+A/C/V 是输入本能，不能被全局快捷键抢走。"""
+    st = _step(cb, "shortcut_blocked_in_text")
+    assert st["focused_class"] == "Entry", st["focused_class"]
+    assert st["after"] is False, "焦点在输入框里，快捷键还是触发了"
+
+
+def test_shortcut_still_works_when_focus_cannot_be_read(cb):
+    """问不到焦点是常态（窗口没激活），不能因此把快捷键整个关掉。"""
+    st = _step(cb, "shortcut_focus_error")
+    assert st["before"] is False
+    assert st["after"] is True, "读焦点抛异常后动作没执行"
+
+
+def test_shortcut_ignores_unknown_action(cb):
+    assert _step(cb, "shortcut_unknown_action")["ok"] is True
+
+
+def test_shortcut_ignores_while_closing(cb):
+    """正在关窗时按快捷键不能再去碰控件，否则会往已销毁的窗口里写。"""
+    st = _step(cb, "shortcut_blocked_when_closing")
+    assert st["after"] is False
+
+
+def test_shortcut_gives_way_to_secondary_window(cb):
+    st = _step(cb, "dialog_open_blocks_shortcut")
+    assert st["base"] is False, "起手就有窗口开着：后面判不出守卫有没有生效"
+    assert st["with_keys"] is True, "快捷键说明窗开着却没被认出来"
+    assert st["blocked"] is False, "二级窗口开着，主窗动作还是被触发了"
+    assert st["broken"] is False, "窗口状态读不出来时应按「没开」处理"
+    assert st["after"] is False, "说明窗关了以后还认为有窗口开着"
+
+
+def test_shortcut_window_is_a_singleton(cb):
+    st = _step(cb, "shortcut_window_reentry")
+    assert st["same"] is True, "连按两次 F1 开了两个说明窗"
+    assert st["before"] == 1 and st["after"] == 1, (st["before"], st["after"])
+    assert st["title"] == "键盘快捷键", st["title"]
+
+
+def test_shortcut_window_rebuilds_when_reference_is_dead(cb):
+    """引用还在但窗口已经没了：应当重建，而不是把异常抛给用户。"""
+    st = _step(cb, "shortcut_window_rebuild")
+    assert st["before"] == 0
+    assert st["after"] == 1, "没重建出说明窗"
+    assert st["is_toplevel"] is True
+
+
+def test_shortcut_window_close_clears_reference(cb):
+    st = _step(cb, "shortcut_window_close_edges")
+    assert st["no_win"] is True, "没开过时关窗就崩了"
+    assert st["cleared"] is True, "窗口销毁后引用没清掉，下次 F1 会去提一个空窗"
+
+
+# ---------------------------------------------------------------- 左栏滚动
+# 左栏是自己画的滚动区。命中判断错了，滚右栏日志时左栏会跟着跑；按需显隐错了，
+# 小屏上滚动条会一直压着卡片，或者内容装不下却翻不动。
+
+def test_left_hit_matches_only_left_column(cb):
+    st = _step(cb, "left_hit")
+    assert st["inner"] is True and st["col"] is True
+    assert st["canvas"] is True and st["canvas_strict"] is False
+    assert st["none"] is False and st["broken"] is False
+    assert st["in_left"] is True
+    assert st["logbox"] is False, "右栏日志被判成左栏，滚轮会被抢"
+
+
+def test_left_wheel_scrolls_only_when_pointer_is_in_left_column(cb):
+    st = _step(cb, "left_wheel")
+    assert st["down"] > st["before"], "指针在左栏却没翻动"
+    assert st["after_other"] == st["down"], "滚右栏日志时左栏跟着跑了"
+    assert st["after_zero"] == st["down"], "delta 为 0 也翻了"
+    assert st["hidden"] == st["down"], "左栏没显示出来时还在翻"
+    assert st["broken_ok"] is True, "画布翻不动时抛出去了"
+    assert st["break_ret"] == "break", "数字框上的滚轮没被吃掉，会顺手改参数"
+
+
+def test_left_scrollbar_shows_only_when_needed(cb):
+    st = _step(cb, "left_scrollbar_toggle")
+    assert st["shown"] is True, "内容装不下却没出滚动条"
+    assert st["hidden"] is True, "内容装得下滚动条还留着"
+    assert st["still_hidden"] is True
+
+
+def test_left_scrollbar_survives_broken_widgets(cb):
+    st = _step(cb, "left_scrollbar_defensive")
+    assert st["broken_set"] is True, "滚动条坏了把回调带崩了"
+    assert st["blocked"] is True, "重入标记没挡住自己调自己"
+    assert st["broken_hide"] is True, "收不起滚动条时抛出去了"
+
+
+def test_left_ensure_visible_scrolls_the_widget_into_view(cb):
+    st = _step(cb, "left_ensure_visible")
+    assert st["total"] > st["view"], "窗口没压矮，这一步没测到滚动"
+    assert st["moved"] > st["before"], "点开贴底的卡片后没滚进视野"
+    assert st["again"] == st["moved"], "已经整块可见还在滚"
+    assert st["top"] == 0.0, "比可视区还高的内容没有对齐顶部"
+
+
+def test_fold_card_toggles_and_closes_param_note(cb):
+    st = _step(cb, "fold_toggle")
+    assert st["expanded"] is True, "点折叠条没展开"
+    assert st["collapsed"] is True, "再点一次没收起"
+    assert st["after_err"] is True, "关说明窗出错就展开不了了"
+    assert st["restored"] is True
+
+
+def test_goto_new_scene_expands_card_and_focuses_name(cb):
+    st = _step(cb, "goto_new_scene")
+    assert st["before"] is False, "起手就是展开的，测不到「点新建会自己展开」"
+    assert st["after"] is True, "点「新建场景」没把自定义参数展开"
+    assert st["focus_calls"] == 1, "没把光标送到名称输入框"
+
+
+# ---------------------------------------------------------------- 自定义场景增删
+
+def test_save_mine_rejects_blank_name(cb):
+    st = _step(cb, "save_mine_rejects_empty_name")
+    assert st["count"] == st["before"], "名字为空却存进去了"
+    assert [d[0] for d in st["dialogs"]] == ["info"], st["dialogs"]
+    assert "起个名字" in _texts(st)
+
+
+def test_save_mine_persists_scene_and_clears_input(cb):
+    st = _step(cb, "save_mine_ok")
+    assert "自动化场景" in st["names"], st["names"]
+    assert st["name_cleared"] is True, "存完输入框没清空，容易连点存成两支"
+    assert any("保存自定义场景" in m for m in st["events"]), st["events"]
+
+
+def test_sync_mine_del_without_button_returns(cb):
+    """按钮还没建出来时调用：直接返回，不能 AttributeError。"""
+    assert _step(cb, "sync_mine_del_without_button")["ok"] is True
+
+
+def test_sync_mine_del_shows_button_for_selected_scene(cb):
+    st = _step(cb, "sync_mine_del_selected")
+    assert "待删除场景" in st["btn"], st["btn"]
+    assert st["packed"] is True, "选中自定义场景后删除按钮没出现"
+    assert st["lab"], "提示行是空的"
+
+
+def test_del_mine_ignores_builtin_scene(cb):
+    st = _step(cb, "del_mine_not_custom")
+    assert st["dialogs"] == [], st["dialogs"]
+    assert st["events"] == [], st["events"]
+
+
+def test_del_mine_refreshes_when_scene_already_gone(cb):
+    st = _step(cb, "del_mine_missing")
+    assert st["dialogs"] == [], "场景已不存在还在问「确定删除吗」"
+
+
+def test_del_mine_cancel_keeps_scene(cb):
+    st = _step(cb, "del_mine_cancel")
+    assert [d[0] for d in st["dialogs"]] == ["askyesno"], st["dialogs"]
+    assert st["events"] == [], "点了取消却删了"
+    assert "不可撤销" in _texts(st)
+
+
+def test_del_mine_removes_scene_and_falls_back_to_direct(cb):
+    st = _step(cb, "del_mine_ok")
+    assert st["preset_key"] == "direct", "删掉的正是当前场景，却没切回直连"
+    assert st["profile"] == "直连（不限制）", st["profile"]
+    assert any("删除自定义场景" in m for m in st["events"]), st["events"]
+    assert any("删除后切回直连" in m for m in st["events"]), st["events"]
+
+
+def test_apply_missing_user_scene_warns_and_refreshes(cb):
+    st = _step(cb, "apply_missing_user_scene")
+    assert [d[0] for d in st["dialogs"]] == ["error"], st["dialogs"]
+    assert "已不存在" in _texts(st)
+
+
+def test_combo_with_dead_step_warns_but_still_plays(cb):
+    """部分段失效照播，但必须说清楚有几段会被跳过 —— 否则用户以为全程都测了。"""
+    st = _step(cb, "apply_combo_with_dead_step")
+    assert st["steps"] == 2 and st["playable"] == 1, st
+    assert any("播放时会跳过" in m for m in st["events"]), st["events"]
+
+
+# ---------------------------------------------------------------- 组合编辑器边界
+
+def test_combo_editor_reentry_resets_half_filled_form(cb):
+    st = _step(cb, "combo_editor_reentry_new")
+    assert st["same"] is True, "再点「＋ 新建组合」又建了一个窗口"
+    assert st["rows_before"] == 2 and st["rows_after"] == 1, st
+    assert st["name"] == "", "填了一半的名字没清掉"
+    assert st["title"] == "新建弱网组合", st["title"]
+
+
+def test_combo_editor_rebuilds_when_switching_combo(cb):
+    st = _step(cb, "combo_editor_switch_to_edit")
+    assert st["rebuilt"] is True, "换看另一支组合时没重建编辑器"
+    assert st["editing"] is True
+    assert st["title"] == "编辑弱网组合", st["title"]
+
+
+def test_combo_editor_notes_falls_back_without_parent(cb):
+    st = _step(cb, "combo_editor_notes")
+    assert st["notes_open"] is True, "编辑器里的「！」没打开说明窗"
+    assert st["closed"] is True
+    assert st["fallback"] is True, "带 parent 打不开时没退回无 parent"
+
+
+def test_save_combo_rejects_name_scene_and_empty(cb):
+    st = _step(cb, "combo_save_rejects")
+    assert st["no_name"] is True, "没名字却存进去了"
+    assert st["no_scene"] is True, "没选场景却存进去了"
+    assert st["no_steps"] is True, "一段都没排却存进去了"
+    body = _texts(st)
+    assert "起个名字" in body, body
+    assert "还没选场景" in body, body
+    assert "至少要排一段" in body, body
+
+
+def test_save_combo_treats_bad_numbers_as_zero(cb):
+    """填了非数字按 0 处理，但另一项还有时长就照存；两项都 0 才拦。"""
+    st = _step(cb, "combo_save_bad_numbers")
+    assert st["min_bad_saved"] == ["测试组合-分坏"], st["min_bad_saved"]
+    assert st["sec_bad_saved"] == ["测试组合-秒坏"], st["sec_bad_saved"]
+    assert st["zero_saved"] == [], "分秒都是 0 的组合被存下来了"
+
+
+def test_save_combo_skips_placeholder_and_rejects_dirty_steps(cb):
+    st = _step(cb, "combo_save_placeholder_and_dirty")
+    assert st["placeholder_saved"] == ["测试组合-占位"], "「暂无可用场景」的占位行没被跳过"
+    assert st["nested_saved"] == [], "嵌套组合被存进去了"
+    assert st["empty_saved"] == [], "一段都用不了却存了个空壳组合"
+
+
+def test_save_combo_switches_to_new_mode(cb):
+    st = _step(cb, "combo_save_then_reset")
+    assert st["name"] == "" and st["loop"] is False, st
+    assert st["editing"] is None, "存完还挂在「编辑」状态，下一支会覆盖上一支"
+    assert st["title"] == "新建弱网组合", st["title"]
+    assert st["lab"] == "新建弱网组合", "窗口标题改了，里面的大字没改"
+    assert st["del_btn"] is False, "新建模式下还留着「删除这支组合」"
+    assert "已保存" in st["tip"], st["tip"]
+
+
+def test_combo_reset_survives_dead_widgets(cb):
+    """控件都销毁了也得把编辑器清干净，不能把异常抛给用户。"""
+    assert _step(cb, "combo_reset_to_new_defensive")["ok"] is True
+
+
+def test_combo_entry_points_ignore_plain_scene(cb):
+    st = _step(cb, "combo_entry_points_ignore_plain_scene")
+    assert st["preset_key"] == "4g", "选中的是普通场景，编辑/删除组合不该动它"
+
+
+def test_combo_delete_from_main_asks_first(cb):
+    st = _step(cb, "combo_delete_from_main")
+    assert st["cancelled"] is True, "点了取消却删了"
+    assert st["gone"] is True, "点了确定却没删"
+
+
+def test_combo_delete_missing_only_reloads(cb):
+    st = _step(cb, "combo_delete_missing")
+    assert st["ok"] is False
+    assert st["combos"] == st["before"]
+
+
+def test_combo_delete_refreshes_share_window(cb):
+    """共享窗口也列着组合，删完不同步就会多一行点不动的。"""
+    st = _step(cb, "combo_delete_with_share_open")
+    assert st["ok"] is True and st["gone"] is True
+    assert st["share_open"] is True, "共享窗没开着，这一步没测到同步"
+
+
+def test_combo_editor_close_clears_state(cb):
+    st = _step(cb, "combo_editor_close")
+    assert st["win"] is None and st["editing"] is None and st["rows"] == 0
+
+
+# ---------------------------------------------------------------- 局域网 / 刷新 / 启动
+
+def test_lan_open_to_lan_after_confirm(cb):
+    st = _step(cb, "toggle_lan_on")
+    assert any("0.0.0.0" in m for m in st["events"]), st["events"]
+    assert [d[0] for d in st["dialogs"]] == ["askyesno", "info"], st["dialogs"]
+    assert "8888" in _texts(st), "没告诉用户设备端该填哪个端口"
+
+
+def test_lan_open_failure_does_not_claim_success(cb):
+    """回读地址没变成 0.0.0.0 就是没绑上，这时候提示「已开启」等于骗人。"""
+    st = _step(cb, "toggle_lan_on_failed")
+    assert st["events"] == [], "绑失败却写了成功日志：%s" % (st["events"],)
+    assert [d[0] for d in st["dialogs"]] == ["askyesno"], st["dialogs"]
+
+
+def test_lan_cancel_changes_nothing(cb):
+    st = _step(cb, "toggle_lan_cancel")
+    assert st["events"] == [] and st["host_after"] == "127.0.0.1"
+
+
+def test_run_reports_engine_error(cb):
+    """窗口版没有控制台，异常必须弹窗，否则用户只会觉得「点了没反应」。"""
+    st = _step(cb, "run_reports_error")
+    assert st["ret"] is None
+    assert [d[0] for d in st["dialogs"]] == ["error"], st["dialogs"]
+    assert "ValueError" in _texts(st), _texts(st)
+
+
+def test_refresh_returns_early_while_closing(cb):
+    st = _step(cb, "refresh_closing_returns")
+    assert st["same"] is True, "关窗过程中还在排下一轮刷新"
+
+
+def test_refresh_switches_tab_for_user_scene(cb):
+    st = _step(cb, "refresh_tab_follows_user_scene")
+    assert st["key"].startswith("u:"), st["key"]
+    assert st["tab"] == "scene", "选中的自定义场景在另一页，界面没翻过去"
+
+
+def test_refresh_keeps_notes_window_in_sync(cb):
+    st = _step(cb, "refresh_notes_follows_scene")
+    assert st["notes_key"] == "wifi", "说明窗里的「当前选中」没跟着换"
+
+
+def test_refresh_survives_broken_stores(cb):
+    """收件箱 / 范围提示 / 场景存档 / 组合存档任何一处读不出来，都不能拖垮整轮刷新。"""
+    for name in ("refresh_inbox_broken", "refresh_scope_tip_broken",
+                 "refresh_presets_broken", "refresh_combos_broken"):
+        assert _step(cb, name)["ok"] is True, name
+
+
+def test_refresh_picks_up_scene_added_elsewhere(cb):
+    st = _step(cb, "refresh_picks_up_new_scene")
+    assert st["after"] == st["before"] + 1, st
+
+
+def test_pick_ports_shifts_only_when_taken(cb):
+    assert _step(cb, "pick_ports_all_free")["ports"] == [8888, 8899]
+    assert _step(cb, "pick_ports_ctrl_taken_by_us")["ports"] == [None, None], \
+        "控制口被另一个 WeakNet 占着时不该再起一个实例"
+    assert _step(cb, "pick_ports_both_shifted")["ports"] == [8988, 8999]
+
+
+def test_announce_writes_ready_file(cb):
+    st = _step(cb, "announce_writes_ready_file")
+    assert st["file"]["status"] == "ready", st["file"]
+
+
+def test_headless_ready_reports_actual_ports(cb):
+    st = _step(cb, "headless_ready_reports")
+    assert st["ok"] is True and st["status"] == "ready", st
+    assert st["ctrl"] == 8899, "报告的控制口不是实际监听的那个"
+
+
+def test_headless_ready_reports_failure(cb):
+    st = _step(cb, "headless_ready_times_out")
+    assert st["ok"] is False and st["status"] == "failed", st
+    assert "未在" in st["reason"], st["reason"]
+
+
+def test_headless_ready_waits_before_giving_up(cb):
+    """引擎比宿主慢半拍是常态：第一轮没就绪就判失败，宿主会以为启动挂了。"""
+    st = _step(cb, "headless_ready_waits_for_engine")
+    assert st["ok"] is True, "等了一轮就放弃了"
+    assert st["calls"] == 2, st["calls"]
+
+
+def test_main_reports_already_running(cb):
+    """已经有实例在跑时，第二个进程要报 already 并退出，不能再去绑一次端口。"""
+    st = _step(cb, "main_reports_already_running")
+    assert st["status"] == "already", st
+    assert st["ctrl"] == 8899, "报的控制口不是被占用的那个"
+
+
+# ---------------------------------------------------------------- 各处兜底分支
+
+def test_announce_survives_io_failure(cb):
+    """--windowed 没有控制台，写文件又可能失败：两条通道都不能把启动带崩。"""
+    st = _step(cb, "announce_survives_io_failure")
+    assert st["print_ok"] is True and st["file_ok"] is True
+
+
+def test_tone_none_means_leave_the_colour_alone(cb):
+    st = _step(cb, "tone_none_keeps_color")
+    assert st["none"] is None, "tone 为 None 时不该下发颜色"
+    assert st["accent"], st["accent"]
+
+
+def test_switch_tab_edges(cb):
+    st = _step(cb, "switch_tab_edges")
+    assert st["no_pages"] is True, "标签页还没建出来时就崩了"
+    assert st["tab"] == "scene"
+    assert st["last"] == "wifi", "手动切页后没记住这一页，下一轮刷新会被拉回去"
+
+
+def test_left_resize_errors(cb):
+    st = _step(cb, "left_resize_errors")
+    assert st["inner"] is True and st["canvas"] is True
+
+
+def test_left_wheel_unmapped_error(cb):
+    assert _step(cb, "left_wheel_unmapped_error")["ok"] is True
+
+
+def test_left_ensure_visible_edges(cb):
+    st = _step(cb, "left_ensure_visible_edges")
+    assert st["fits"] is True, "内容装得下时还在动视图"
+    assert st["broken"] is True, "画布出错时把调用方带崩了"
+
+
+def test_shortcut_window_geometry_error(cb):
+    assert _step(cb, "shortcut_window_geometry_error")["ok"] is True
+
+
+def test_fold_card_can_start_expanded(cb):
+    """默认展开的卡片 + on_toggle 抛异常：折叠条都不能失灵。"""
+    st = _step(cb, "fold_card_variants")
+    assert st["expanded"] is True, "collapsed=False 的卡片建出来却是收起的"
+    assert st["collapsed"] is True, "on_toggle 抛异常后收不起来"
+    assert st["reexpanded"] is True, "收起后再展开失灵"
+
+
+def test_focus_mine_name_edges(cb):
+    st = _step(cb, "focus_mine_name_edges")
+    assert st["missing"] is True, "输入框还没建出来时就崩了"
+    assert st["broken"] is True, "滚不动时把异常抛出去了"
+
+
+def test_sync_combo_bar_without_bar(cb):
+    assert _step(cb, "sync_combo_bar_without_bar")["ok"] is True
+
+
+def test_sync_run_btn_without_button(cb):
+    assert _step(cb, "sync_run_btn_without_button")["ok"] is True
+
+
+def test_run_survives_dialog_failure(cb):
+    """连弹窗都弹不出来时，_run 也不能再抛一次 —— 那会让 Tk 回调栈跟着断。"""
+    assert _step(cb, "run_survives_dialog_failure")["ok"] is True
+
+
+def test_refresh_header_defensive(cb):
+    st = _step(cb, "refresh_header_defensive")
+    assert st["ok"] is True, "读不到接管状态就把顶栏刷崩了"
+    assert st["text"], st["text"]
+
+
+def test_refresh_notes_error(cb):
+    assert _step(cb, "refresh_notes_error")["ok"] is True
+
+
+def test_combo_edit_from_main_opens_that_combo(cb):
+    st = _step(cb, "combo_edit_from_main")
+    assert st["opened"] is True, "点「编辑」没打开编辑器"
+    assert st["editing"] is True
+    assert st["title"] == "编辑弱网组合", st["title"]
+
+
+def test_combo_editor_reopen_same_combo_keeps_form(cb):
+    """同一支组合再点一次「编辑」：只提前台，不能把已经改了一半的内容清掉。"""
+    st = _step(cb, "combo_editor_reopen_same_combo_keeps_form")
+    assert st["same"] is True, "又建了一个编辑器窗口"
+    assert st["name"] == "改了一半", "重开同一支把表单清空了"
+
+
+def test_combo_editor_reset_failure_still_raises_window(cb):
+    assert _step(cb, "combo_editor_reset_failure_still_raises_window")["ok"] is True
+
+
+def test_combo_editor_geometry_errors(cb):
+    assert _step(cb, "combo_editor_geometry_errors")["ok"] is True
+
+
+def test_combo_editor_drops_nested_steps_with_a_notice(cb):
+    """旧存档带着嵌套段：打开时要告诉用户去掉了第几段，而不是静默少一段。"""
+    st = _step(cb, "combo_editor_with_nested_steps")
+    assert st["rows"] == 1, st["rows"]
+    assert [d[0] for d in st["dialogs"]] == ["info"], st["dialogs"]
+    assert "不能嵌套" in _texts(st), _texts(st)
+
+
+def test_combo_row_without_scenes_shows_a_hint(cb):
+    st = _step(cb, "combo_row_without_scenes")
+    assert st["cb"] is None, "没有可选场景却建了个下拉框"
+    assert st["texts"] == ["（暂无可用场景）"], st["texts"]
+
+
+def test_combo_del_row_edges(cb):
+    st = _step(cb, "combo_del_row_edges")
+    assert st["gone"] is True, "行已经销毁，删的时候却抛了"
+    assert st["rows"] == 1, st["rows"]
+
+
+def test_combo_delete_in_editor_without_target(cb):
+    st = _step(cb, "combo_delete_in_editor_without_target")
+    assert st["win"] is True, "新建模式下点删除把编辑器关掉了"
+
+
+def test_combo_editor_close_notes_error(cb):
+    assert _step(cb, "combo_editor_close_notes_error")["ok"] is True
+
+
+def test_update_check_lands_on_the_version_label(cb):
+    """查一次 → 队列 → 主线程落到标签：断了任何一环，用户都永远看不到新版本提示。"""
+    st = _step(cb, "update_check_and_pump")
+    assert st["state"] and st["state"]["has_new"] is True, st["state"]
+    assert "9.9.9" in st["label"], "标签没换成新版本号：%r" % (st["label"],)
+    assert st["done"] is True
+    assert st["fg"], st["fg"]
+
+
+def test_version_click_opens_the_right_page(cb):
+    """有新版本跳那一版，没有就跳最新发布页；浏览器起不来要把链接摆出来。"""
+    st = _step(cb, "version_click_opens_page")
+    # 发布页写死字面量：仓库地址换了是「用户点了跳 404」的严重问题，
+    # 不该跟着常量一起变绿。
+    assert st["opened"] == [
+        "https://example.invalid/new",
+        "https://github.com/45944831/weaknet/releases/latest"], st["opened"]
+    assert [d[0] for d in st["dialogs"]] == ["info"], st["dialogs"]
+    assert "releases/latest" in _texts(st), _texts(st)
+
+
 # ---------------------------------------------------------------- 关窗
 # 关窗时漏掉任何一项清理（手机代理、系统代理），用户都要在关掉程序之后才发现。
 
@@ -990,3 +1566,17 @@ def test_close_restores_phone_and_releases_system_proxy(cb):
 def test_close_is_idempotent(cb):
     """关两次不能崩：WM_DELETE_WINDOW 与 atexit 可能各触发一次。"""
     assert cb["close"]["second_call_ok"] is True, cb["close"]
+
+
+def test_close_survives_every_cleanup_failing(cb):
+    """退出路径上的每一环都可能自己出错（adb 断了、注册表读不了、定时器没了）。
+
+    任何一环抛异常都不能把「关窗」这件事卡住 —— 卡住的表现是窗口关不掉，
+    用户只能去任务管理器杀进程，而那时候手机上的代理还挂着。
+    """
+    d = cb["close_defensive"]
+    assert "crashed" not in d, d.get("crashed")
+    assert d["closing"] is True, "没置 _closing"
+    assert d["destroyed"] is True, "窗口没销毁"
+    assert d["phases"] == ["close_share", "close_preset_notes", "close_param_note",
+                           "close_combo_editor", "close_shortcuts"], d["phases"]

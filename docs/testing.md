@@ -31,26 +31,30 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 `report_gen.py` 等），排除 `tests/` 与 `tools/`。不排除的话测试代码自己
 覆盖自己，总数会从 60% 虚高到 72%，看不出真正的盲区。
 
-2026-12-08 基线：生产模块 **84.7%**（含分支）。CI 的 `unit-tests` job 用
-`--cov-fail-under=82` 防倒退；补测把实测值推上去之后再抬门槛。
+2026-12-08 基线：生产模块 **90%**（含分支）。CI 的 `unit-tests` job 用
+`--cov-fail-under=88` 防倒退；补测把实测值推上去之后再抬门槛。
 
 盲区剩在**必须接真机、真进程或真调系统 API** 的地方：`usb_phone.py` 84%
 （adb 与手机代理，见下节）、`gui_usb.py` 88%、`gui_theme.py` 93%（DWM 改标题栏
-那条 `except` 与 `tk.TclError` 兜底跑不到）。核心引擎 `weaknet.py` 86%、
-`weaknet_gui.py` 69%（`main()` / `pick_ports` / 打包路径）、
-`report_gen.py` 98%、`gui_share.py` 88%。
+那条 `except` 与 `tk.TclError` 兜底跑不到）。核心引擎 `weaknet.py` 88%、
+`weaknet_gui.py` 95%、`report_gen.py` 98%、`gui_share.py` 88%。
 
 `weaknet.py` 从 80% 到 86% 补的是三块**用户能直接触发**的路径：
 明文 keep-alive 转发（`_send_down` / `_reconnect` / 每请求故障注入，
 `tests/test_integration_keepalive.py`）、代理入口守卫（431 / 403 / 502 /
 畸形报文，`tests/test_integration_proxy_guards.py`）、系统代理的异常分支
 （回读不一致回滚、还原失败保留记录，`tests/test_unit_sysproxy.py`）。
-剩下 14% 是 `main()`、UDP DNS 转发、局域网发现与共享收发的深分支。
+再往上到 88% 补的是共享的引擎侧（收件箱裁决、推送与接收、共享端口的 403 / 409
+门、局域网发现的字段消毒，`tests/test_integration_share_engine.py`）和隧道数据面
+（直通单列记账、半关闭、空闲回收，`tests/test_unit_pipe.py`）。
+剩下 12% 是 `main()`、UDP DNS 转发与共享收发的深分支。
 
-`weaknet_gui.py` 的 69% 不是「界面没法测」：建窗、点按钮、关窗都在
+`weaknet_gui.py` 的 95% 不是「界面没法测」：建窗、点按钮、关窗都在
 `tests/_gui_callbacks_probe.py` 里真跑过（自定义参数、导出报告、系统代理、
-局域网开关、限速总开关、退出还原），剩下的是**只有真进程启动才会走到的**
-`main()` / `_announce` / `_headless_ready`，以及若干防御性 `except`。
+局域网开关、限速总开关、退出还原、快捷键守卫、左栏滚轮、自定义场景与组合的
+增删边界、刷新兜底），剩下的是**只有真进程启动才会走到的** `main()` 里的
+Tk 分支与 `engine()` 线程体（真绑端口、真跑事件循环），以及几处只能靠
+「控件已销毁」才触发的 `except`。
 
 **子进程也要采集，否则「测了没记账」。** 默认口径只统计 pytest 本进程执行到的行，
 而 `main()`、GUI 建窗、adb 调用恰恰只在子进程里跑 —— 它们会一直显示 0 覆盖，
