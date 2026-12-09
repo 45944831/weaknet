@@ -538,8 +538,10 @@ def test_start_sharing_falls_back_to_free_port(tmp_store, monkeypatch):
     used = []
 
     async def fake(handler, host, port, **kw):
+        # 真绑 0.0.0.0 会在跑测试的机器上开一个局域网可达的端口（还会弹防火墙
+        # 授权框）。这里只验「用了 find_free_port 给的端口」，所以收到回环上。
         used.append(port)
-        return await real_start(handler, host, 0, **kw)
+        return await real_start(handler, "127.0.0.1", 0, **kw)
 
     monkeypatch.setattr(asyncio, "start_server", fake)
     monkeypatch.setattr(W, "discovery_loop", lambda: asyncio.sleep(0))
@@ -578,7 +580,7 @@ def test_start_sharing_survives_discovery_spawn_failure(tmp_store, monkeypatch):
     real_start = asyncio.start_server
 
     async def fake(handler, host, port, **kw):
-        return await real_start(handler, host, 0, **kw)
+        return await real_start(handler, "127.0.0.1", 0, **kw)
 
     monkeypatch.setattr(asyncio, "start_server", fake)
 
