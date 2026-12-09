@@ -7,5 +7,5 @@
   tests/_t_version.py 断言，不靠人眼核对。
 """
 
-VERSION = "1.1.25"
-BUILD = 135
+VERSION = "1.1.26"
+BUILD = 136

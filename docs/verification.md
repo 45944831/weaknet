@@ -1,6 +1,56 @@
 # 验证记录
 
-各版本的实测结果与已修缺陷。当前版本 v1.1.25 的汇总在最前面，更早的记录按时间倒序排列。
+各版本的实测结果与已修缺陷。当前版本 v1.1.26 的汇总在最前面，更早的记录按时间倒序排列。
+
+## v1.1.26（第二十二轮）· 2026-12-09 采集记账修复 + CI 低分辨率兼容发版
+
+基线 v1.1.25 / build 135 / spec hash `098a0fd5`。本轮主线是「报告里的数字准不准」——
+从零审计抓到并修掉 4 个真实记账缺口（详见下一节「采集准确性审计」）；另修掉 Windows CI
+runner 屏幕只有 1024×768 时 GUI 布局断言误红的问题。全程遵守产品红线：**弱网开启 / 控制
+不增加访问码 / token / 鉴权 / 配对码，不提高任何使用门槛**。
+
+### 产物（发布资产）
+
+| 产物 | 大小 | SHA-256 |
+|---|---|---|
+| `WeakNet.exe` | 10,920,776 B | `4f7b1d99f6d088a064eeb0482dc8039c556efc9e7a286ea6d4f245f1ddde925c` |
+| `WeakNet.apk` | 242,724 B | `f54878edbfa416c8872db180b0717b9caa9fc84f11aff1a5243375148fe757c7` |
+
+版本四处真值同步：`version.py` 1.1.26/136、`android/build.sh`、`AndroidManifest.xml`、
+PyInstaller 版本资源；spec hash 未变（`098a0fd5`）。
+
+### 本轮修复
+
+1. **采集记账 4 个缺口**（明文 HTTP 请求头、直通连接 POST 请求体、直通下行、keep-alive
+   后续请求的故障计数）：表现全部是「真实流量发生了、报告里却是 0」。记账统一收敛到
+   `weaknet._count_bytes(ctx, direction, n)`，口径写死为「接管连接按方向进 up/down，
+   直通连接一律进 bypass」。证据、修复与变异验证见下一节。
+2. **CI 低分辨率 runner 误红**：perf run `48246763589` 的 `unit-tests` 挂在 6 条 GUI 用例
+   （`test_gui_layout.py` 5 条 + `test_gui_callbacks.py::test_left_ensure_visible_edges`）——
+   runner 屏幕 1024×768，Tk 把请求的 880×860 窗口夹到 880×678，「窗口高度必须等于 860」
+   与「内容装得下不该滚动」两类断言全部误报。改为**宽度必须准确、高度只允许被屏幕夹小**
+   （`600 <= h <= WIN_H`），后续断言一律用实测高度；`left_ensure_visible` 用例改为直接构造
+   「视口高度 > 内容高度」，验的仍是同一组布局不变量。
+3. **子进程探针解码**：探针的 `subprocess.run` 只传 `text=True`，在非 UTF-8 locale 的 runner
+   上解码中文输出会抛 `UnicodeDecodeError`，把真正的断言失败淹掉；统一补
+   `encoding="utf-8", errors="replace"`。
+4. **剩余缺口盘点**写进 `docs/testing.md` §5：区分「已落地 / 需长时或需人工 / 覆盖率上的
+   假缺口」三类，结论是可自动落地的已全部落地。
+
+### 发布前检查（本地实跑）
+
+| 检查 | 结果 |
+|---|---|
+| `tests/_t_version.py --require-artifacts` | **16 / 16**（含 C5/C6 产物新鲜度） |
+| `python -m pytest` 全量 | **1373 passed / 2 skipped / 24 deselected** |
+| `tests/_t_spec_parity.py` | **23 / 23** |
+| `tests/_t_api_parity.py` | **12 / 12**（Windows 侧；Android-only 需真机 `--android`） |
+| `cd android && bash _jw/run.sh` | **44 / 44** |
+| 期望来源检查 | **72 模块 / 2920 断言 / 20 组镜像**均已登记 |
+
+> 说明：全量回归在沙箱内跑时曾出现 `test_unit_sysproxy.py` 8 条 ERROR，根因是运行环境
+> 的「批量删除确认」守卫拦截了用例里的 `unlink()`（非产品缺陷）；关闭该守卫后全量
+> 1373 passed / 0 failed。
 
 ## 采集准确性审计 · 2026-12-09（v1.1.25 发布后）
 

@@ -2,9 +2,9 @@
 
 把设备流量接管到本地通道，按场景施加**带宽限速、延迟抖动、丢包卡顿、随机断连、黑洞超时、DNS 故障、周期断网**等网络损伤，用来验证 App 在真实弱网下的表现。
 
-**v1.1.25** · Windows（EXE） · Android 7.0+ · [下载最新版](https://github.com/45944831/weaknet/releases/latest)
+**v1.1.26** · Windows（EXE） · Android 7.0+ · [下载最新版](https://github.com/45944831/weaknet/releases/latest)
 
-> **v1.1.25**：测试体系与验证链全量补强版。覆盖率 61% → 92%，验证延伸到产物、报告数字、变异与真实客户端；修复 10 项真实缺陷，重点是 **GUI 端口碰撞**（EXE 双击没反应，上一版只修了 CLI）。规格 hash 不变（`098a0fd5`），弱网开启/控制**未增加任何访问码或鉴权**。
+> **v1.1.26**：采集记账修复 + CI 兼容版。从零审计「报告里的数字准不准」，让已知长度的字节真穿过引擎与计数器逐项对拍，抓到并修掉 **4 个真实记账缺口**（明文 HTTP 请求头、直通连接 POST 请求体、直通下行、keep-alive 后续请求的故障计数——表现都是「真实流量发生了、报告里却是 0」），记账统一收敛到 `weaknet._count_bytes`。另修掉 Windows CI runner 屏幕只有 1024×768 时 GUI 布局断言误红的问题。规格 hash 不变（`098a0fd5`），弱网开启/控制**未增加任何访问码或鉴权**。
 >
 > 历次版本的变更说明与实测数据见 [Releases](https://github.com/45944831/weaknet/releases) 与[验证记录](docs/verification.md)。
 
@@ -32,10 +32,10 @@
 
 | 文件 | 平台 | 大小 | SHA-256（前 16 位，发布资产） |
 |---|---|---|---|
-| [`WeakNet.exe`](https://github.com/45944831/weaknet/releases/download/v1.1.25/WeakNet.exe) | Windows GUI，免装 Python，无 DOS 黑框 | 10.41 MB | `e26d3d3a311f0e01` |
-| [`WeakNet.apk`](https://github.com/45944831/weaknet/releases/download/v1.1.25/WeakNet.apk) | Android 7.0+ | 237 KB | `c77c6d4dcfd13110` |
+| [`WeakNet.exe`](https://github.com/45944831/weaknet/releases/download/v1.1.26/WeakNet.exe) | Windows GUI，免装 Python，无 DOS 黑框 | 10.41 MB | `4f7b1d99f6d088a0` |
+| [`WeakNet.apk`](https://github.com/45944831/weaknet/releases/download/v1.1.26/WeakNet.apk) | Android 7.0+ | 237 KB | `f54878edbfa416c8` |
 
-> 上表是 **Releases v1.1.25 发布资产**的指纹，由 `tests/_t_release.py --strict` 从 Release API
+> 上表是 **Releases v1.1.26 发布资产**的指纹，由 `tests/_t_release.py --strict` 从 Release API
 > 取回字节数与 SHA-256 逐项比对。本机重打的产物与发布资产不是同一份文件，指纹必然不同
 > （每次重打都会变，见 [验证记录](docs/verification.md)）。校验下载完整性时只与 Release 页
 > 公布的值比对，不要拿本机重打值套发布资产。
@@ -46,16 +46,16 @@
 <summary>完整 SHA-256</summary>
 
 ```text
-e26d3d3a311f0e0195e2dff39407142567f5679fa2e230c0c2c31b6e66be3c2a  WeakNet.exe
-c77c6d4dcfd13110bf533e6fe9d89093caf1235bda5e3159748a89f47d3099b0  WeakNet.apk
+4f7b1d99f6d088a064eeb0482dc8039c556efc9e7a286ea6d4f245f1ddde925c  WeakNet.exe
+f54878edbfa416c8872db180b0717b9caa9fc84f11aff1a5243375148fe757c7  WeakNet.apk
 ```
 
-以上两项是 Releases v1.1.25 **发布资产**的完整指纹，与本机重打产物（见验证记录）不同。
+以上两项是 Releases v1.1.26 **发布资产**的完整指纹，与本机重打产物（见验证记录）不同。
 
 </details>
 
 > GitHub 下载慢时可在链接前加 `https://ghfast.top/` 走镜像，例如
-> `https://ghfast.top/https://github.com/45944831/weaknet/releases/download/v1.1.25/WeakNet.exe`。
+> `https://ghfast.top/https://github.com/45944831/weaknet/releases/download/v1.1.26/WeakNet.exe`。
 
 ## 快速开始
 
@@ -206,9 +206,9 @@ weaknet/
 （iperf3 外部真值）、adb 写全局代理与部分 ROM 的拒绝路径。这些没有可注入替身，CI 绿灯
 不能替代真机回归，也不代表限速精度已达标。
 
-v1.1.25 实测：覆盖率 **92.11%**、pytest 全量 **1366 通过 / 2 跳过**、真机 **18 通过**、
-产物级 **3/3**、真实客户端 curl **5/5** + Edge **6/6**、定点变异 **5/5 KILLED**、
-版本一致性 **16/16**、期望来源 **71 模块 / 2897 断言**。各历史版本的实测数字、产物指纹与
+v1.1.26 实测：pytest 全量 **1373 通过 / 2 跳过**、Java 纯 JDK **44/44**、跨端规格 **23/23**、
+API 契约 **12/12**、版本一致性 **16/16**（含产物新鲜度）、期望来源 **72 模块 / 2920 断言**、
+定点变异得分 **88.3%**（本轮新增 4 个变异体全部 KILLED）。各历史版本的实测数字、产物指纹与
 已修缺陷清单见[验证记录](docs/verification.md)。
 
 已知限制：
@@ -236,7 +236,7 @@ v1.1.25 实测：覆盖率 **92.11%**、pytest 全量 **1366 通过 / 2 跳过**
 - [使用说明](docs/guide.md)：Windows / Android / USB 全功能操作、17 支场景与 17 项参数说明
 - [构建与测试](docs/build.md)：两端构建、版本号约束、pytest 回归
 - [精度声明](docs/precision.md)：模拟层次、各参数真实语义、已知偏差与校准方法
-- [验证记录](docs/verification.md)：v1.1.0 – v1.1.25 实测与已修缺陷
+- [验证记录](docs/verification.md)：v1.1.0 – v1.1.26 实测与已修缺陷
 - [测试入口](docs/testing.md)：四层测试怎么跑、真机脚本选哪个、历史脚本约定
 - [操作序列矩阵](docs/op-matrix.md)：12 个有副作用操作的共享资源与两两组合结论
 - [资源所有权四问](docs/ownership.md)：系统代理 / ADB 映射 / TUN 路由 / 监听端口的所有权判定
