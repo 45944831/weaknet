@@ -14,7 +14,11 @@ TclError 当成「没有可用显示」跳过 —— 于是它那 7 个用例会
 
 用法
 ----
-    python tests/_gui_layout_probe.py <输出.json>
+    python tests/_gui_layout_probe.py <输出.json> [tk_scaling]
+
+第二个参数可选：给 `tk scaling` 设值（1.0 / 1.25 / 1.5 / 2.0 等），用来验
+高 DPI / 系统字体放大后布局是否还成立。不传就沿用系统默认，保持老行为。
+必须在 Tk 建根窗口之后、App 建控件之前设 —— 控件尺寸按当时的字体度量算。
 
 输出结构（所有坐标都是相对窗口客户区左上角）
 --------------------------------------------
@@ -133,6 +137,7 @@ def main():
         print("用法: python tests/_gui_layout_probe.py <out.json>")
         return 2
     out_path = pathlib.Path(sys.argv[1])
+    scaling = sys.argv[2] if len(sys.argv) > 2 else None
 
     import weaknet as W
     import weaknet_gui as GUI
@@ -155,6 +160,8 @@ def main():
     threading.Thread(target=loop.run_forever, daemon=True).start()
 
     root = tk.Tk()
+    if scaling is not None:
+        root.tk.call("tk", "scaling", scaling)
     root.geometry("%dx%d%s" % (WIN_W, WIN_H, OFFSCREEN))
     app = GUI.App(root, loop, 18999)
     pump(root)

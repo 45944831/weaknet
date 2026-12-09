@@ -86,30 +86,52 @@ def _name(w):
     return "%s(%r)" % (w["cls"], t) if t else w["cls"]
 
 
-@pytest.fixture(scope="module")
-def layout():
-    """跑一次探针，拿到收起态与展开态的几何快照。"""
-    out = ROOT / "_tmp" / "gui_layout_snapshot.json"
+def _run_probe(out_name, scaling=None, tag="gui_layout"):
+    """跑一次布局探针，拿到收起态与展开态的几何快照。"""
+    out = ROOT / "_tmp" / out_name
     out.parent.mkdir(exist_ok=True)
     if out.exists():
         out.unlink()
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    subcov = support.subcov_target("gui_layout")
+    subcov = support.subcov_target(tag)
     if subcov:
         env[support.SUBCOV_ENV] = subcov
     else:
         env.pop(support.SUBCOV_ENV, None)
-    p = subprocess.run([sys.executable, str(PROBE), str(out)],
-                       cwd=str(ROOT), env=env, capture_output=True, text=True,
-                       timeout=120)
+    argv = [sys.executable, str(PROBE), str(out)]
+    if scaling is not None:
+        argv.append(str(scaling))
+    p = subprocess.run(argv, cwd=str(ROOT), env=env, capture_output=True,
+                       text=True, timeout=120)
     if p.returncode != 0 or not out.exists():
-        pytest.fail("布局探针没跑起来（rc=%s）\nstdout:\n%s\nstderr:\n%s"
-                    % (p.returncode, p.stdout[-1500:], p.stderr[-1500:]))
+        pytest.fail("布局探针没跑起来（scaling=%s, rc=%s）\nstdout:\n%s\nstderr:\n%s"
+                    % (scaling, p.returncode, p.stdout[-1500:], p.stderr[-1500:]))
     data = json.loads(out.read_text(encoding="utf-8"))
     data["_stdout"] = p.stdout
     return data
+
+
+@pytest.fixture(scope="module")
+def layout():
+    return _run_probe("gui_layout_snapshot.json")
+
+
+@pytest.fixture(scope="module")
+def layout_factory():
+    """按缩放档位缓存探针结果：同一档只建一次窗口，四档不会重复跑。"""
+    cache = {}
+
+    def get(scaling=None):
+        key = str(scaling) if scaling is not None else "default"
+        if key not in cache:
+            cache[key] = _run_probe("gui_layout_snapshot_%s.json" % key.replace(".", "_"),
+                                    scaling=(None if scaling is None else str(scaling)),
+                                    tag="gui_layout_%s" % key.replace(".", "_"))
+        return cache[key]
+
+    return get
 
 
 def test_key_regions_are_inside_window_and_ordered(layout):
@@ -270,3 +292,27 @@ def test_snapshot_is_written_for_human_review(layout):
         pytest.fail("截图失败：%s" % layout["shot_error"])
     png = ROOT / "_tmp" / "gui_layout_shot.png"
     assert png.exists() and png.stat().st_size > 8000, "截图太小，可能是全白"
+
+
+# ---------------------------------------------------------------- 多档缩放
+
+@pytest.mark.parametrize("scaling", ["1.0", "1.25", "1.5", "2.0"])
+def test_layout_survives_font_scaling(layout_factory, scaling):
+    """系统字体放大（高 DPI / 用户调大字号）后，布局仍要满足同一组不变量。
+
+    不是另写一套宽松断言：直接复用上面那些逐条检查，保证「放大之后」和
+    「默认字号」用的是同一把尺子。控件按像素布局、文字按字体度量，缩放
+    一变最容易出的事就是按钮被撑破、标签压住邻居 —— 上面六条正好都覆盖。
+
+    窗口尺寸固定 880x860（和默认档一样）：这正是要验的场景 —— 用户没有
+    更大的显示器，只是把字体调大了，界面不能因此散架。
+    """
+    data = layout_factory(scaling)
+
+    test_key_regions_are_inside_window_and_ordered(data)
+    test_no_sibling_widgets_overlap(data)
+    test_visible_widgets_stay_inside_window(data)
+    test_children_stay_within_parent(data)
+    test_buttons_have_text_and_usable_size(data)
+    test_preset_buttons_fit_in_left_column(data)
+    test_expanding_diag_keeps_layout_sane(data)

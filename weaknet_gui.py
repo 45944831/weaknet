@@ -758,6 +758,17 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
         for key, (name, cat, _extra) in W.PRESETS.items():
             cats.setdefault(cat, []).append((key, name))
 
+        # 每行列数按**字体实测**决定，不写死 4：左栏可用宽度约 520px，
+        # 系统字体放大（tk scaling 2.0）后同样的文字宽近一倍，第 4 列会
+        # 顶出卡片 36px —— 多出来的部分鼠标点不到。默认字号下仍是 4 列。
+        try:
+            _font = tkfont.Font(font=FONT)
+            _widest = max(_font.measure(SHORT.get(k, n))
+                          for items in cats.values() for k, n in items)
+            cols = max(2, min(4, 520 // (_widest + 23)))
+        except Exception:
+            cols = 4            # 字体度量拿不到就沿用老布局，不能因此起不来
+
         row = 0
         for cat in ("常规网络", "弱网环境", "极端环境"):
             items = cats.get(cat)
@@ -771,9 +782,15 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
             for i, (key, name) in enumerate(items):
                 b = tk.Button(grid, text=SHORT.get(key, name), font=FONT, bg=BTN2,
                               fg=TEXT, relief="flat", padx=9, pady=3, cursor="hand2",
+                              # 按像素折行，不跟字体缩放走：系统把字号放大
+                              # （tk scaling 2.0）后，长档位名会把按钮撑出左栏，
+                              # 多出来的部分点不到。100px 在默认字号下不会触发
+                              # 折行，放大后会折成两行 —— 宁可高一点也别溢出。
+                              wraplength=100,
                               command=lambda k=key: self.apply_preset(k))
-                # 4 列：左栏比整窗窄，按 5 列排会顶到卡片外
-                b.grid(row=i // 4, column=i % 4, padx=(0, 5), pady=2, sticky="w")
+                # 列数见上面的字体实测；写死 5 列一定会顶到卡片外
+                b.grid(row=i // cols, column=i % cols,
+                       padx=(0, 5), pady=2, sticky="w")
                 self.preset_btns[key] = b
             row += 1
 
@@ -1037,6 +1054,9 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
             key = "u:" + it["id"]
             b = tk.Button(self.mine_grid, text=it["name"], font=FONT, bg=BTN2,
                           fg=TEXT, relief="flat", padx=9, pady=3, cursor="hand2",
+                          # 和内置预设同一条 100px 折行线：名字最长 10 字，
+                          # 字体放大后不折行会顶出左栏（见 _build_presets 注释）
+                          wraplength=100,
                           command=lambda k=key: self.apply_preset(k))
             b.grid(row=i // 4, column=i % 4, padx=(0, 5), pady=2, sticky="w")
             self.mine_btns[key] = b
@@ -1163,7 +1183,8 @@ class App(NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
             # 名字统一左对齐、不掺彩色 emoji：和 Android 组合列表保持同一观感
             b = tk.Button(self.combo_grid, text=c["name"], font=FONT, bg=BTN2,
                           fg=TEXT, relief="flat", padx=9, pady=3, anchor="w",
-                          cursor="hand2", command=lambda k=key: self.apply_preset(k))
+                          cursor="hand2", wraplength=100,
+                          command=lambda k=key: self.apply_preset(k))
             # 单击 = 选中（已开限速就立即按序播），双击 = 打开查看/编辑（里面有删除按钮）
             b.bind("<Double-Button-1>", lambda _e, cid=c["id"]: self.open_combo_editor(cid))
             b.grid(row=i // 4, column=i % 4, padx=(0, 5), pady=2, sticky="w")

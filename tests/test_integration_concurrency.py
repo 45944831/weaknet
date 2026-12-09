@@ -12,13 +12,14 @@
 这些都是静默劣化，单连接用例永远测不出来。
 """
 import asyncio
+import os
 import socket
 import threading
 import time
 
 import pytest
 
-from support import HttpReader, connect_via_proxy
+from support import HttpReader, connect_via_proxy, wait_until
 
 import weaknet as W
 
@@ -166,3 +167,73 @@ def test_profile_swap_never_exposes_empty_dict(engine):
         th.join(5)
 
     assert not bad, "读到了半更新的 profile：%r" % (bad[0] if bad else None)
+
+
+# ---------------------------------------------------------------- 短连接风暴
+
+N_SHORT = 1000
+
+
+def _handle_count():
+    """本进程当前句柄数（仅 Windows；其它平台返回 None 跳过断言）。
+
+    句柄 / fd 泄漏是「跑一天才崩」最典型的形态：前几百条一切正常，之后
+    开始随机超时，重启一次又好了 —— 靠单条连接用例永远抓不到。
+    """
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    n = wintypes.DWORD()
+    if not k32.GetProcessHandleCount(k32.GetCurrentProcess(), ctypes.byref(n)):
+        return None
+    return int(n.value)
+
+
+def test_thousand_short_connections_recycle_resources(engine, http_origin):
+    """1000 条「建连 - 请求 - 关闭」的短连接：全成功、账目归零、句柄不涨。
+
+    这是最接近真实工作负载的形状：手机上的 App 基本是一个请求一条连接，
+    测一轮就是几百上千条。要验的不是「能转发」（第一条就验过了），而是
+    「第一千条和第 1 条一样快、一样干净」。
+
+    单条成本里有一块**固有**开销：每条新连接都要反查「这条连接属于哪个
+    进程」（GetExtendedTcpTable 全表扫描 + 一次重试等待），本机实测约
+    24 ms。所以这里的耗时判据是**自校准**的 —— 拿预热那 20 条的均值当基线，
+    涨到 2 倍以上才算问题。写死绝对阈值的话，换台机器就要么误报要么漏报；
+    而「反查被改回同步」这种回归（本机 94 ms/条）会稳定超过 2 倍。
+    """
+    t_warm = time.monotonic()
+    for _ in range(20):                 # 预热：把线程池 / 日志 sink 这些一次性资源建好
+        st, body = _get_small(engine, http_origin)
+        assert st == 200 and body == b"weaknet-origin-small"
+    warm = (time.monotonic() - t_warm) / 20
+
+    base = _handle_count()
+    t0 = time.monotonic()
+    for i in range(N_SHORT):
+        st, body = _get_small(engine, http_origin)
+        assert st == 200, "第 %d 条短连接失败：%s" % (i, st)
+        assert body == b"weaknet-origin-small", "第 %d 条正文不对" % i
+    elapsed = time.monotonic() - t0
+
+    # 账目必须归零：G.active 里留一条，就是泄漏一个 writer + 一个上游连接
+    assert wait_until(lambda: W.G.conns_active == 0 and not W.G.active, timeout=15), \
+        "跑完仍有 %d 条在册（conns_active=%d）" % (len(W.G.active), W.G.conns_active)
+
+    after = _handle_count()
+    if base is not None:
+        # 容差给到 80：Windows 的 proactor 会缓存少量 IOCP 句柄，不涨才是正常
+        assert after - base <= 80, (
+            "句柄从 %d 涨到 %d（%d 条短连接，耗时 %.1fs）"
+            % (base, after, N_SHORT, elapsed))
+
+    avg = elapsed / N_SHORT
+    assert avg < warm * 2 + 0.02, (
+        "单条成本从预热时的 %.1f ms 涨到 %.1f ms（%d 条之后），疑似慢性劣化"
+        % (warm * 1000, avg * 1000, N_SHORT))
+
+    # 风暴之后代理还得能用（不是「跑完就废」）
+    st, body = _get_small(engine, http_origin)
+    assert st == 200 and body == b"weaknet-origin-small"

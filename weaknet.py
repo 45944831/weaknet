@@ -255,14 +255,28 @@ def can_bind(port, host="127.0.0.1"):
             pass
 
 
-def find_free_port(start, host="127.0.0.1", limit=200):
-    """从 start 开始找到第一个可监听的端口"""
+def find_free_port(start, host="127.0.0.1", limit=200, exclude=()):
+    """从 start 开始找到第一个可监听的端口。
+
+    `exclude` 是「本次启动已经要用的端口」。端口顺延有可能正好落到另一个
+    服务的端口上：控制口 8899 被别的软件占着、顺延到 8900，而代理恰好被
+    配置成 8900 —— 两个都绑同一个端口时，后绑的那个 EADDRINUSE 直接崩，
+    用户看到的是「双击没反应」。这条判据必须在选端口时就带上，绑完再发现
+    已经来不及了。
+    """
+    skip = {int(x) for x in exclude}
     p = int(start)
+    fallback = None
     for _ in range(limit):
-        if can_bind(p, host):
-            return p
+        if p not in skip:
+            if fallback is None:
+                fallback = p
+            if can_bind(p, host):
+                return p
         p += 1
-    return int(start)
+    # 一个都绑不上：返回「第一个没被排除的候选」而不是 start，至少不会
+    # 跟自己抢端口，失败原因也能落到真正的 bind 上（有异常可看）。
+    return fallback if fallback is not None else int(start)
 
 
 def is_weaknet_running(port):
@@ -3945,6 +3959,20 @@ async def handle_proxy(reader, writer):
             u = urllib.parse.urlsplit(target)
             host = u.hostname or ""
             port = u.port or (443 if u.scheme == "https" else 80)
+            if not host:
+                # `http://:` 这类没有主机的绝对 URI：urlsplit().hostname 是空串。
+                # 交给 open_connection("") 会先拿空名字去解析，本机实测卡 4 秒
+                # 才回 502 —— 一条畸形请求就能把客户端挂住 4 秒。
+                # CONNECT 分支早就有同样的空主机守卫（上面 `if not host: return`），
+                # 普通绝对地址这一路漏了，这里补齐并给出明确的 400。
+                try:
+                    writer.write(b"HTTP/1.1 400 Bad Request\r\n"
+                                 b"Content-Length: 0\r\nConnection: close\r\n\r\n")
+                    await writer.drain()
+                except Exception:
+                    pass
+                log_event("reject", "绝对地址缺少主机：" + _redact_url(target)[:80])
+                return
             label = f"{host}:{port}"
             ctx.label = label
             if _proxy_target_blocked(host, port):
@@ -4201,10 +4229,16 @@ async def _combo_runner(combo):
 
 
 async def _sleep_step(dur, cid):
-    """睡满一段，但每 0.5s 醒一次看组合还在不在：删掉后不该傻等到这段跑完"""
-    end = time.time() + max(0, dur)
+    """睡满一段，但每 0.5s 醒一次看组合还在不在：删掉后不该傻等到这段跑完
+
+    计时用**单调钟**：这段的时长是「跑多久」，不是「日历上的哪一刻」。用墙上
+    时间的话，系统校时把时钟回拨 10 分钟，一个 1 分钟的段会跑 11 分钟；快进
+    则直接跳过整段。界面上的倒计时仍用 combo_deadline（墙上时间），偏差只影响
+    显示，不影响实际播放。
+    """
+    end = time.monotonic() + max(0, dur)
     while True:
-        rest = end - time.time()
+        rest = end - time.monotonic()
         if rest <= 0:
             return
         await asyncio.sleep(min(0.5, rest))
@@ -4668,6 +4702,8 @@ class _DiscoverProtocol(asyncio.DatagramProtocol):
             "ver": ver,
             "pin": normalize_pin(msg.get("pin")),
             "at": time.time(),
+            # TTL 判定用单调钟（见 _reap_peers）：墙上时间会被校时改掉
+            "seen": time.monotonic(),
         }
 
     def error_received(self, exc):
@@ -4760,10 +4796,26 @@ async def discovery_loop():
                 log_event("share", "已向局域网广播本机名称：" + G.user_name)
         except Exception as e:
             log_event("share", "广播失败：" + str(e)[:60])
-        now = time.time()
-        for pid in [k for k, v in list(G.peers.items()) if now - v["at"] > PEER_TTL]:
-            G.peers.pop(pid, None)
+        _reap_peers()
         await asyncio.sleep(3)
+
+
+def _reap_peers():
+    """剔除已下线的 peer。
+
+    用**单调钟**判超时，不用 `at`（墙上时间）：系统校时 / 手动改表把时钟
+    回拨之后，`now - at` 会变成负数，已下线的设备就永远留在「局域网里的
+    设备」列表里，点它推送只会连到一个已经关掉的端口。`at` 仍保留墙上时间，
+    供界面显示「x 秒前发现」。
+
+    没有 `seen` 的条目（老代码留下的、或手工塞进去的）当作「刚发现」：
+    宁可多留一条等它下次广播，也不要把一台正在线的设备误删掉 —— 删错了
+    用户点不到它，多留一条最多是列表里多一行。
+    """
+    mono = time.monotonic()
+    for pid in [k for k, v in list(G.peers.items())
+                if mono - v.get("seen", mono) > PEER_TTL]:
+        G.peers.pop(pid, None)
 
 
 def _find_preset_by_name(name):
@@ -5252,7 +5304,9 @@ def _share_peer_rows():
              "platform": p["platform"], "share": p["share"],
              "ver": p.get("ver") or 1,
              "pin_ok": bool(normalize_pin(p.get("pin"))),
-             "ago": int(now - p["at"])}
+             # 时钟回拨时 now - at 会变成负数：界面上显示「-600 秒前发现」
+             # 比显示 0 更容易让人以为程序坏了
+             "ago": max(0, int(now - p["at"]))}
             for p in sorted(G.peers.values(), key=lambda x: x["name"].lower())]
 
 
@@ -6085,11 +6139,14 @@ async def main():
                 except Exception:
                     pass
             return
-        ctrl_port = find_free_port(ctrl_port, "127.0.0.1")
+        # 顺延要避开代理口：控制口先绑、代理口后绑，两者撞上时后绑的那个
+        # EADDRINUSE 崩掉，表现是「双击没反应」，日志里却只写了「自动改用」。
+        ctrl_port = find_free_port(ctrl_port, "127.0.0.1",
+                                   exclude=(G.proxy_port,))
         log(f"[WeakNet] 控制台端口 {args.ctrl_port} 被其它程序占用，自动改用 {ctrl_port}")
 
     if not can_bind(G.proxy_port, G.proxy_host):
-        newp = find_free_port(G.proxy_port, G.proxy_host)
+        newp = find_free_port(G.proxy_port, G.proxy_host, exclude=(ctrl_port,))
         log(f"[WeakNet] 代理端口 {G.proxy_port} 被占用，自动改用 {newp}")
         G.proxy_port = newp
 

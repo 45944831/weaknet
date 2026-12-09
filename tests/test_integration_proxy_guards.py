@@ -279,3 +279,23 @@ def test_proc_lookup_error_is_swallowed(engine, monkeypatch):
     finally:
         s.close()
     assert _status_of(raw) == 502, "反查失败不该让连接直接断：%r" % (raw[:120],)
+
+
+def test_absolute_uri_without_host_is_rejected_immediately(engine):
+    """`http://:` 没有主机：当场回 400，不能拿空名字去 DNS 里耗 4 秒。
+
+    fuzz（test_fuzz_inputs.py）抓到的真实慢路径：urlsplit 给空 hostname，
+    open_connection("") 先解析空名字，本机实测 4.1s 后才回 502。
+    CONNECT 分支早就有空主机守卫，普通绝对地址这一路缺了。
+    """
+    s = _open(engine)
+    try:
+        t0 = time.monotonic()
+        s.sendall(b"GET http://: HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        s.settimeout(8)
+        raw = _read_all(s)
+        dt = time.monotonic() - t0
+    finally:
+        s.close()
+    assert _status_of(raw) == 400, raw[:160]
+    assert dt < 2.0, "畸形目标耗了 %.1fs，客户端会被白挂住" % dt

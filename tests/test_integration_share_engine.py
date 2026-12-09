@@ -408,7 +408,12 @@ def test_discovery_loop_survives_bind_failure(tmp_store, monkeypatch):
     sent = []
     monkeypatch.setattr(W, "_broadcast_presence", lambda: sent.append(1))
     W.G.discover_listen = True
-    W.G.peers["dead"] = {"id": "dead", "at": 0, "ip": "1.1.1.1", "name": "旧"}
+    # 过期判定看的是 `seen`（单调钟）。`at` 只是给界面显示「x 秒前发现」用的
+    # 墙上时间，单改它剔不掉条目 —— 校时回拨过一次之后，用墙上时间判超时的
+    # 老写法会把已下线的设备永远留在列表里。
+    W.G.peers["dead"] = {"id": "dead", "ip": "1.1.1.1", "name": "旧",
+                         "at": time.time(),
+                         "seen": time.monotonic() - W.PEER_TTL - 5}
 
     async def go():
         t = asyncio.ensure_future(W.discovery_loop())

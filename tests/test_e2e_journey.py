@@ -33,11 +33,8 @@
 一行没改。
 """
 import os
-import socket
-import subprocess
 import sys
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -49,8 +46,8 @@ for _p in (str(ROOT), str(HERE)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import support  # noqa: E402
-from support import CtrlClient, wait_until  # noqa: E402
+from e2e_proc import Proc, can_connect, fetch_via_proxy  # noqa: E402
+from support import wait_until  # noqa: E402
 
 pytestmark = pytest.mark.integration
 
@@ -60,53 +57,6 @@ pytestmark = pytest.mark.integration
 PAYLOAD = 256 * 1024
 THROTTLE_KBPS = 1024
 EXPECT_SEC = PAYLOAD * 8 / 1024.0 / THROTTLE_KBPS      # 2.0
-
-LAUNCH = '''\
-import asyncio
-import os
-import pathlib
-import sys
-import threading
-import time
-
-root, tmp = sys.argv[1], pathlib.Path(sys.argv[2])
-sys.path.insert(0, root)
-sys.path.insert(0, os.path.join(root, "tests"))
-
-from support import subcov_begin, subcov_end
-
-# 父进程在测覆盖率时，把本进程也接进同一条数据流（实现见 support.subcov_*）。
-# 必须在 import weaknet 之前启动，否则模块级代码不会被记到。
-_cov = subcov_begin(root)
-if _cov is not None:
-    # Proc.stop() 走 terminate()，Windows 上是 TerminateProcess，不给 atexit
-    # 也不给 finally 任何机会。所以定时落盘：最多丢最后 1 秒，而这些行下一秒
-    # 还会再执行一遍，对覆盖率统计没有影响。
-    def _keep_saving():
-        while True:
-            time.sleep(1.0)
-            try:
-                _cov.save()
-            except Exception:
-                pass
-
-    threading.Thread(target=_keep_saving, daemon=True).start()
-
-import weaknet as W
-
-W._PRESET_FILES = [tmp / "weaknet_presets.json"]
-W._settings_file = lambda: tmp / "weaknet_settings.json"
-W.LOG_FILE = tmp / "weaknet.log"
-W._LOG_SINK = None
-
-# 剩下的参数原样交给 main() 的 argparse
-sys.argv = [sys.argv[0]] + sys.argv[3:]
-try:
-    asyncio.run(W.main())
-finally:
-    subcov_end(_cov)
-'''
-
 
 # ---------------------------------------------------------------- 本地 origin
 
@@ -139,140 +89,7 @@ def origin():
         srv.server_close()
 
 
-# ---------------------------------------------------------------- 工具
-
-def _free_port():
-    s = socket.socket()
-    try:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-    finally:
-        s.close()
-
-
-def _can_connect(port, timeout=0.3):
-    try:
-        s = socket.create_connection(("127.0.0.1", port), timeout=timeout)
-    except OSError:
-        return False
-    s.close()
-    return True
-
-
-def fetch_via_proxy(proxy_port, origin_port, timeout=30.0):
-    """经代理取一次 origin 的响应，返回 (字节数, 耗时秒)。
-
-    发的是 absolute-URI（`GET http://host:port/path`），也就是浏览器配了
-    显式代理时发出的形态。响应按 Content-Length 读完，读不满算失败。
-    """
-    req = ("GET http://127.0.0.1:%d/blob HTTP/1.1\r\n"
-           "Host: 127.0.0.1:%d\r\n"
-           "Accept: */*\r\n"
-           "Connection: close\r\n\r\n" % (origin_port, origin_port)).encode("ascii")
-    t0 = time.monotonic()
-    s = socket.create_connection(("127.0.0.1", proxy_port), timeout=timeout)
-    try:
-        s.sendall(req)
-        buf = b""
-        while b"\r\n\r\n" not in buf:
-            d = s.recv(65536)
-            if not d:
-                raise AssertionError("代理在响应头之前就关了连接：%r" % buf[:200])
-            buf += d
-        head, _, rest = buf.partition(b"\r\n\r\n")
-        assert head.startswith(b"HTTP/1.1 200"), head[:200]
-        length = None
-        for line in head.split(b"\r\n")[1:]:
-            k, _, v = line.partition(b":")
-            if k.strip().lower() == b"content-length":
-                length = int(v.strip())
-        assert length is not None, "响应没有 Content-Length：%r" % head[:200]
-        body = bytearray(rest)
-        while len(body) < length:
-            d = s.recv(65536)
-            if not d:
-                break
-            body += d
-    finally:
-        s.close()
-    return len(body), max(time.monotonic() - t0, 1e-6)
-
-
-def _subcov_target(tag):
-    """父进程正在测覆盖率时，给子进程分配一个数据文件；否则返回 None。
-
-    `WN_E2E_NO_SUBCOV=1` 可关闭，用于排查「子进程覆盖率拖慢限速」这类问题。
-    """
-    return support.subcov_target(tag, disable_env="WN_E2E_NO_SUBCOV")
-
-
-class Proc:
-    """跑着的 WeakNet 进程 + 它的控制口客户端。"""
-
-    def __init__(self, tmp_path):
-        self.tmp = tmp_path
-        self.proxy_port = _free_port()
-        self.ctrl_port = _free_port()
-        self.out_path = tmp_path / "stdout.txt"
-        launch = tmp_path / "launch.py"
-        launch.write_text(LAUNCH, encoding="utf-8")
-        self._out = open(self.out_path, "wb")
-        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH",)}
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        env["PYTHONIOENCODING"] = "utf-8"
-        subcov = _subcov_target("e2e.%d_%d" % (os.getpid(), self.proxy_port))
-        if subcov:
-            env[support.SUBCOV_ENV] = subcov
-        else:
-            env.pop(support.SUBCOV_ENV, None)
-        self.proc = subprocess.Popen(
-            [sys.executable, str(launch), str(ROOT), str(tmp_path),
-             "--proxy-port", str(self.proxy_port),
-             "--ctrl-port", str(self.ctrl_port)],
-            cwd=str(tmp_path), stdout=self._out, stderr=subprocess.STDOUT,
-            env=env)
-        self.api = CtrlClient("127.0.0.1", self.ctrl_port, timeout=10.0)
-
-    def status(self):
-        return self.api.get("/api/status").body
-
-    def wait_ready(self, timeout=30.0):
-        def ok():
-            if self.proc.poll() is not None:
-                return False
-            try:
-                r = self.api.get("/api/status", timeout=1.5)
-            except Exception:
-                return False
-            return r.status == 200 and isinstance(r.body, dict) and "profile" in r.body
-
-        if not wait_until(ok, timeout=timeout, interval=0.1):
-            raise AssertionError(
-                "控制口 %.0fs 内没就绪（进程 rc=%s）\n--- stdout ---\n%s"
-                % (timeout, self.proc.poll(), self.stdout()))
-        return self.status()
-
-    def stdout(self):
-        try:
-            self._out.flush()
-            return self.out_path.read_text(encoding="utf-8", errors="replace")[-2000:]
-        except Exception:
-            return "(读不到)"
-
-    def stop(self, timeout=20.0):
-        if self.proc.poll() is None:
-            self.proc.terminate()
-        try:
-            rc = self.proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-            rc = self.proc.wait(timeout=timeout)
-        try:
-            self._out.close()
-        except Exception:
-            pass
-        return rc
-
+# ---------------------------------------------------------------- 进程夹具
 
 @pytest.fixture
 def wn(tmp_path):
@@ -332,9 +149,9 @@ def test_cli_journey_start_proxy_throttle_stop(wn, origin):
 
     # 6) 结束进程：端口必须真的释放（否则用户下次启动会撞端口）
     rc = wn.stop()
-    assert wait_until(lambda: not _can_connect(wn.ctrl_port), timeout=10.0), \
+    assert wait_until(lambda: not can_connect(wn.ctrl_port), timeout=10.0), \
         "控制口 %d 在进程退出后仍然可连" % wn.ctrl_port
-    assert wait_until(lambda: not _can_connect(wn.proxy_port), timeout=10.0), \
+    assert wait_until(lambda: not can_connect(wn.proxy_port), timeout=10.0), \
         "代理口 %d 在进程退出后仍然可连" % wn.proxy_port
     # Windows 没有可捕获的 SIGTERM（terminate 就是 TerminateProcess），
     # 退出码没有语义；POSIX 上则应正常退出。

@@ -19,8 +19,11 @@
 
 用法
 ----
-    py -3 tests/perf/soak.py --minutes 30              # 正式浸泡
-    py -3 tests/perf/soak.py --minutes 1 --interval 5  # 短跑自检（验证脚本本身）
+    py -3 tests/perf/soak.py --preset 24h     # 全天浸泡（1440 分钟）
+    py -3 tests/perf/soak.py --preset short   # 1 分钟自检（验证脚本本身）
+    py -3 tests/perf/soak.py --minutes 30     # 自定义时长
+
+`--preset` 会同时设定时长 / 采样间隔 / 每轮请求数；要单独调这些值就别用 preset。
 
 退出码：0 正常；1 判定泄漏；2 环境不支持或启动失败。
 
@@ -36,6 +39,7 @@ import ctypes
 import ctypes.wintypes as wt
 import csv
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -46,6 +50,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT_DIR = ROOT / "_tmp"
+# 复用端到端用例那份启动脚本：它会把存档 / 设置 / 日志指到 _tmp，
+# 免得一次浸泡把开发者自己的 weaknet_settings.json 与预设改掉。
+TESTS = ROOT / "tests"
+if str(TESTS) not in sys.path:
+    sys.path.insert(0, str(TESTS))
+from e2e_proc import LAUNCH  # noqa: E402
 
 # 判定阈值（斜率，每分钟）
 RSS_MB_PER_MIN = 1.5
@@ -197,6 +207,8 @@ def slope(xs, ys):
 
 def main():
     ap = argparse.ArgumentParser(description="WeakNet Windows 浸泡测试")
+    ap.add_argument("--preset", choices=("short", "24h"),
+                    help="预设档位：short=1 分钟自检，24h=全天浸泡")
     ap.add_argument("--minutes", type=float, default=30,
                     help="浸泡时长（分钟），默认 30")
     ap.add_argument("--interval", type=float, default=15,
@@ -204,6 +216,13 @@ def main():
     ap.add_argument("--requests", type=int, default=20,
                     help="每轮流量请求数，默认 20")
     args = ap.parse_args()
+
+    # 24h 用 60s 采样：1440 个点足够做回归，又不会生成几万行 CSV。
+    # short 用 5s 采样：1 分钟拿到 12 个点，够短跑自检判定脚本是否活着。
+    if args.preset == "24h":
+        args.minutes, args.interval, args.requests = 1440.0, 60.0, 20
+    elif args.preset == "short":
+        args.minutes, args.interval, args.requests = 1.0, 5.0, 5
 
     if sys.platform != "win32":
         print("浸泡脚本只支持 Windows（依赖 psapi / Toolhelp32）")
@@ -219,11 +238,17 @@ def main():
     origin_port = origin.server_address[1]
 
     log_path = OUT_DIR / ("soak_child_%d.log" % int(time.time()))
+    launch_path = OUT_DIR / "soak_launch.py"
+    launch_path.write_text(LAUNCH, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH",)}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     child = subprocess.Popen(
-        [sys.executable, str(ROOT / "weaknet.py"),
+        [sys.executable, str(launch_path), str(ROOT), str(OUT_DIR),
          "--proxy-port", str(proxy_port), "--ctrl-port", str(ctrl_port),
          "--host", "127.0.0.1"],
-        cwd=str(ROOT), stdout=open(log_path, "wb"), stderr=subprocess.STDOUT,
+        cwd=str(OUT_DIR), stdout=open(log_path, "wb"),
+        stderr=subprocess.STDOUT, env=env,
     )
     print("被测进程 pid=%d  proxy=%d  ctrl=%d  origin=%d"
           % (child.pid, proxy_port, ctrl_port, origin_port))

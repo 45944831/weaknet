@@ -66,6 +66,29 @@ def test_find_free_port_gives_up_without_infinite_loop(monkeypatch):
     assert time.monotonic() - t0 < 2
 
 
+def test_find_free_port_never_returns_excluded_port():
+    """顺延不能落到「本次启动已经要用的那个端口」上。
+
+    控制口 8899 被别的软件占着、顺延到 8900，而代理恰好被配置成 8900：
+    两个服务绑同一个端口，后绑的那个 EADDRINUSE 直接崩 —— 用户看到的是
+    「双击没反应」，日志里却只写着「已自动改用 8900」。
+    """
+    s, busy = _occupy()
+    try:
+        got = W.find_free_port(busy, "127.0.0.1", limit=50, exclude=(busy + 1,))
+        assert got not in (busy, busy + 1), got
+        assert W.can_bind(got, "127.0.0.1") is True
+    finally:
+        s.close()
+
+
+def test_find_free_port_keeps_off_excluded_even_when_all_busy(monkeypatch):
+    """一个都绑不上时也不能返回被排除的端口，否则等于自己跟自己抢。"""
+    monkeypatch.setattr(W, "can_bind", lambda *a, **k: False)
+    got = W.find_free_port(50000, "127.0.0.1", limit=3, exclude=(50000,))
+    assert got == 50001
+
+
 # ---------------------------------------------------------------- 持久化失败
 
 

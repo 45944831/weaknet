@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "p_upgrade01",
+      "name": "升级前保存的场景",
+      "profile": {
+        "name": "升级前保存的场景",
+        "latency_down_ms": 300,
+        "latency_up_ms": 120,
+        "jitter_ms": 40,
+        "down_kbps": 800,
+        "up_kbps": 300,
+        "loss_pct": 2.5
+      }
+    }
+  ],
+  "combos": [
+    {
+      "id": "c_upgrade01",
+      "name": "升级前组合",
+      "steps": [
+        {"key": "4g", "minutes": 1}
+      ]
+    },
+    {
+      "name": "没有 id 的老组合",
+      "steps": [
+        {"key": "direct", "seconds": 5}
+      ]
+    }
+  ]
+}

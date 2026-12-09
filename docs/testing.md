@@ -31,8 +31,8 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 `report_gen.py` 等），排除 `tests/` 与 `tools/`。不排除的话测试代码自己
 覆盖自己，总数会从 60% 虚高到 72%，看不出真正的盲区。
 
-2026-12-09 基线：生产模块 **92.3%**（含分支）。CI 的 `unit-tests` job 用
-`--cov-fail-under=90` 防倒退；补测把实测值推上去之后再抬门槛。
+2026-12-09 基线：生产模块 **92.45%**（含分支，1345 passed / 2 skipped / 24 deselected）。
+CI 的 `unit-tests` job 用 `--cov-fail-under=90` 防倒退；补测把实测值推上去之后再抬门槛。
 
 盲区剩在**必须接真机、真进程或真调系统 API** 的地方：`usb_phone.py` 84%
 （adb 与手机代理，见下节）、`gui_usb.py` 88%、`gui_notes.py` 84%、
@@ -55,15 +55,24 @@ CL 声明 100 只给 10 字节、chunk 长度不是十六进制、缺 chunk 尾 
 （`tests/test_unit_ctrl_entry.py`）、换绑监听的失败回滚（`test_unit_engine.py`）、
 接管锁的退化（`test_unit_sysproxy.py`）、共享服务与局域网发现的启动失败
 （`test_integration_share_engine.py`、`test_unit_share.py`）。
+再往上补的是**长时间和多实例**下才会暴露的那一半：真进程双开时的让路 /
+顺延（`test_integration_multi_instance.py`，顺延撞到代理口会 EADDRINUSE 直接崩，
+就是这条用例抓出来的）、1000 条短连接后的句柄与连接账（`test_integration_concurrency.py`）、
+日志盘满时数据面照常转发（`test_integration_proxy.py`）、固定种子的输入 fuzz
+（`test_fuzz_inputs.py`，三条底线：不崩 / 不挂 / 事后还能用）、系统时钟跳变
+（`test_unit_clock_robustness.py`，段时长与 peer 超时必须走单调钟）、升级后的
+首次启动读老存档与老组合（`test_compat_upgrade.py`）。
 剩下 8% 是 `main()`、模块导入期的非 Windows 分支，以及各处「控件已销毁 /
 句柄已失效」才触发的防御性 `except`。
 
-`weaknet_gui.py` 的 95% 不是「界面没法测」：建窗、点按钮、关窗都在
+`weaknet_gui.py` 的 94% 不是「界面没法测」：建窗、点按钮、关窗都在
 `tests/_gui_callbacks_probe.py` 里真跑过（自定义参数、导出报告、系统代理、
 局域网开关、限速总开关、退出还原、快捷键守卫、左栏滚轮、自定义场景与组合的
-增删边界、刷新兜底），剩下的是**只有真进程启动才会走到的** `main()` 里的
-Tk 分支与 `engine()` 线程体（真绑端口、真跑事件循环），以及几处只能靠
-「控件已销毁」才触发的 `except`。
+增删边界、刷新兜底），另外在 `tk scaling` 1.0 / 1.25 / 1.5 / 2.0 四档下用同一把
+尺子复测布局（`test_gui_layout.py`；2.0 档曾让两个预设按钮顶出左栏 36px，现在
+按钮按像素折行、列数按字体实测决定）。剩下的是**只有真进程启动才会走到的**
+`main()` 里的 Tk 分支与 `engine()` 线程体（真绑端口、真跑事件循环），以及几处
+只能靠「控件已销毁」才触发的 `except`。
 
 **子进程也要采集，否则「测了没记账」。** 默认口径只统计 pytest 本进程执行到的行，
 而 `main()`、GUI 建窗、adb 调用恰恰只在子进程里跑 —— 它们会一直显示 0 覆盖，
@@ -298,7 +307,9 @@ android/sdk/cmdline-tools/latest/bin/lint.bat \
 | 测试期望来源（防「改实现 → 改期望 → 绿」） | `tests/_t_expect.py` |
 | 变异测试（测试能不能抓住改坏的实现） | `tests/_t_mutation.py`（抽样 99 个变异体，约 4 分钟） |
 | 崩溃一致性（写注册表途中被 kill） | `tests/_probe_crash.py`（20 个场景，约 20 秒） |
-| Windows 浸泡（RSS / 句柄 / 线程斜率） | `tests/perf/soak.py --minutes 30`（短跑自检用 `--minutes 1`） |
+| Windows 浸泡（RSS / 句柄 / 线程斜率） | `tests/perf/soak.py --preset 24h`（1440 分钟，60s 采样）；短跑自检 `--preset short`（1 分钟，5s 采样） |
+| 浸泡短跑基线（pytest 入口，perf 档） | `py -3 -m pytest -m perf tests/perf/test_soak_baseline.py`（写 `_tmp/soak_short_baseline.json`） |
+| 休眠/唤醒后的恢复（半自动，需人合盖） | `py -3 tests/_t_suspend_resume.py`（`--real` 走真休眠） |
 
 pytest 侧的真机用例分两组，都靠 `ANDROID_SERIAL` 门控（没设就整片跳过）：
 

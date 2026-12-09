@@ -53,6 +53,10 @@ TAGS = {
 # 文件 → 该文件期望值的依据。新增测试文件必须在这里登记。
 SOURCES = {
     "test_compat_archive.py": ["现状契约", "spec/spec.json"],
+    # 老格式 fixture 是真实历史存档；「升级后条目不能凭空消失」是产品决策，
+    # 新字段的完备性由 spec.json 的参数表锚定
+    "test_compat_upgrade.py": ["tests/fixtures/profiles/v1_1_20_combos.json",
+                               "产品决策", "spec/spec.json"],
     "test_device_api.py": ["平台真值", "docs/verification.md"],
     "test_device_premise.py": ["平台真值", "产品决策"],
     # adb / Android settings 的行为属平台真值；「接管失败也不许留残骸」是产品约束
@@ -91,6 +95,15 @@ SOURCES = {
     # 收件箱裁决规则、同名冲突处理、收件箱上限都是产品决策；
     # 旧版（ver<2）必须拒收、PIN 校验与退避按共享协议的版本约定
     "test_integration_share_engine.py": ["产品决策", "协议真值"],
+    # 双开的三条处理方式（让路 / 顺延 / 别把对方搞坏）是产品决策；
+    # 「控制口顺延不能落到代理口上」这条是实测踩出来的（EADDRINUSE 直接崩）
+    "test_integration_multi_instance.py": ["产品决策", "实测真值"],
+    # fuzz 只钉三条底线（不崩 / 不挂 / 事后还能用），都是产品约束；
+    # 「畸形请求回 4xx 而不是 5xx」是 HTTP 语义
+    "test_fuzz_inputs.py": ["产品决策", "协议真值"],
+    # 「段时长 / TTL 要用单调钟」来自 time 模块的语义（monotonic 不受校时影响）；
+    # 「界面上显示的还是墙上时间」是产品决策
+    "test_unit_clock_robustness.py": ["平台真值", "产品决策"],
     "test_integration_share.py": ["spec/spec.json", "RFC 9112 §6.3"],
     "test_perf.py": ["实测真值", "tests/perf/_perf_baseline.json"],
     "test_prop_invariants.py": ["spec/spec.json", "RFC 3986 §3.2.2", "数学真值"],

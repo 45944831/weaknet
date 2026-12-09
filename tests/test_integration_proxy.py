@@ -244,3 +244,58 @@ def test_browser_get_write_blocked_only_blocks_cross_site():
         "GET", "/api/status", {"sec-fetch-site": "cross-site"}) is False
     assert W._browser_get_write_blocked(
         "POST", "/api/stop", {"sec-fetch-site": "cross-site"}) is False
+
+
+# ---------------------------------------------------------------- 日志系统坏掉
+#
+# 弱网工具是「串在用户流量中间」的：日志只是旁路。旁路写不下去时正确行为是
+# 静默降级，绝不能把在途请求一起带崩 —— 用户会以为是网络坏了，而不是日志坏了。
+# 这两种坏法都要覆盖：
+#   * sink 自己抛（盘满、句柄失效）；
+#   * 真实的 _LogSink 指向一个写不进去的路径（路径被建成同名目录）。
+
+
+def test_broken_log_sink_does_not_break_forwarding(engine, http_origin):
+    """日志 sink 每次写都抛异常：请求照常转发，事件仍进内存。"""
+    import weaknet as W
+
+    class _Full:
+        def write(self, _msg):
+            raise OSError(28, "No space left on device")
+
+        def flush(self):
+            raise OSError(28, "No space left on device")
+
+    old = W._LOG_SINK
+    W._LOG_SINK = _Full()
+    try:
+        status, _h, body, _el = fetch(engine, http_origin, "/small")
+        assert status == 200 and body == b"weaknet-origin-small"
+        # 界面上的事件流是内存 deque，不能因为落盘失败跟着一起丢
+        n0 = len(W.G.events)
+        W.log_event("proxy", "日志坏掉时这条事件仍要进内存")
+        assert len(W.G.events) == n0 + 1
+        assert W.G.events[-1]["msg"] == "日志坏掉时这条事件仍要进内存"
+    finally:
+        W._LOG_SINK = old
+
+
+def test_log_sink_on_unwritable_path_keeps_serving(engine, http_origin, tmp_path):
+    """真实 _LogSink 落到一个同名目录上：攒满一批时落盘失败，转发不受影响。"""
+    import weaknet as W
+
+    bad = tmp_path / "weaknet.log"
+    bad.mkdir()                      # 打开必然 IsADirectoryError
+    old = W._LOG_SINK
+    W._LOG_SINK = W._LogSink(bad)
+    try:
+        # 攒够一批，逼 _flush_locked 真的去开文件（失败被吞，但要确认不影响转发）
+        for i in range(W._LogSink.BATCH):
+            W.log("盘满演练 %d" % i)
+        status, _h, body, _el = fetch(engine, http_origin, "/small")
+        assert status == 200 and body == b"weaknet-origin-small"
+        # 再跑一次：日志系统坏着，代理不能越跑越慢或者干脆不回
+        status, _h, body, _el = fetch(engine, http_origin, "/cl?n=4")
+        assert status == 200 and len(body) == 4 * 1024
+    finally:
+        W._LOG_SINK = old

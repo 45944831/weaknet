@@ -21,7 +21,8 @@ adb reverse + 写 `settings put global http_proxy` + 拔线守护）。两者失
     **无论成败，手机都不能被留在半配置状态。**
 
 即：失败必须说明卡在哪一阶段、为什么；这一次建的端口映射必须撤掉；
-`http_proxy` 必须与接管前逐字段一致。这条不变量在任何 ROM 上都成立，也正好是
+`http_proxy` 必须与接管前语义一致（`''` / `null` / `:0` 都算「没有代理」，
+见 `_proxy_equivalent`）。这条不变量在任何 ROM 上都成立，也正好是
 「接管失败后手机上不了网」这类事故的防线。
 
 安全网：`tools/device_proxy_reset.py` 可以先快照再一键还原，
@@ -45,6 +46,23 @@ def _free_port():
         return s.getsockname()[1]
     finally:
         s.close()
+
+
+def _proxy_equivalent(a, b):
+    """两份代理快照是否**语义**相同。
+
+    不能逐字节比：`settings get global http_proxy` 在「没有这个字段」时返回
+    `null`，而某些 ROM / 早先的操作会留下空串或 `:0` —— 三者都是「没有代理」，
+    产品自己也用 `up.cleared()` 把它们归成一类（见 CLEARED_PROXY）。同一次
+    测试跑下来，前一条用例留下空串、还原后回到真正的 `null`，逐字节比就会
+    误报「代理没还原」（真机 2026-12-09 踩过）。
+
+    真正要抓的残骸是「具体代理地址没还原」：那种值不在 cleared 集合里，
+    `up.cleared()` 判不出来，照样会红。
+    """
+    return all(a.get(k, "") == b.get(k, "") or
+               (up.cleared(a.get(k, "")) and up.cleared(b.get(k, "")))
+               for k in up.PROXY_KEYS)
 
 
 @pytest.fixture(scope="module")
@@ -99,7 +117,8 @@ def test_connect_never_leaves_half_configured_state(dev):
     finally:
         up.disconnect(adb, serial, port)
     after = up.read_proxy(adb, serial)
-    assert after == before, "代理设置没被还原：%r → %r" % (before, after)
+    assert _proxy_equivalent(after, before), \
+        "代理设置没被还原：%r → %r" % (before, after)
 
 
 def test_disconnect_without_takeover_is_a_noop(dev):
@@ -108,7 +127,8 @@ def test_disconnect_without_takeover_is_a_noop(dev):
     before = up.read_proxy(adb, serial)
     res = up.disconnect(adb, serial, _free_port())
     assert res.get("state") in ("restored", "pending"), res
-    assert up.read_proxy(adb, serial) == before, "断开操作改动了代理设置"
+    assert _proxy_equivalent(up.read_proxy(adb, serial), before), \
+        "断开操作改动了代理设置"
 
 
 def test_watch_daemon_can_be_started_and_stopped(dev):
