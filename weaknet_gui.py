@@ -2152,9 +2152,15 @@ def pick_ports(proxy_port, ctrl_port):
     if not W.can_bind(ctrl_port, "127.0.0.1"):
         if W.is_weaknet_running(ctrl_port):
             return None, None
-        ctrl_port = W.find_free_port(ctrl_port, "127.0.0.1")
+        # 顺延要避开代理口：控制口先绑、代理口后绑，两者撞上时后绑的那个
+        # EADDRINUSE 崩掉，表现是「双击没反应」。CLI 的 main() 也做了同样的
+        # 双向排除，两条启动路径必须一致，否则修好了源码跑的 CLI、产品 EXE
+        # （走 GUI 这条）却仍然带伤。
+        ctrl_port = W.find_free_port(ctrl_port, "127.0.0.1",
+                                     exclude=(proxy_port,))
     if not W.can_bind(proxy_port, "127.0.0.1"):
-        proxy_port = W.find_free_port(proxy_port, "127.0.0.1")
+        proxy_port = W.find_free_port(proxy_port, "127.0.0.1",
+                                      exclude=(ctrl_port,))
     return proxy_port, ctrl_port
 
 

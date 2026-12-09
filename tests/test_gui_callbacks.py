@@ -150,6 +150,7 @@ def test_probe_ran_every_step(cb):
         "refresh_presets_broken", "refresh_combos_broken",
         "refresh_picks_up_new_scene", "pick_ports_all_free",
         "pick_ports_ctrl_taken_by_us", "pick_ports_both_shifted",
+        "pick_ports_excludes_other_port",
         "announce_writes_ready_file", "headless_ready_reports",
         "headless_ready_times_out", "headless_ready_waits_for_engine",
         "main_reports_already_running",
@@ -1368,6 +1369,18 @@ def test_pick_ports_shifts_only_when_taken(cb):
     assert _step(cb, "pick_ports_ctrl_taken_by_us")["ports"] == [None, None], \
         "控制口被另一个 WeakNet 占着时不该再起一个实例"
     assert _step(cb, "pick_ports_both_shifted")["ports"] == [8988, 8999]
+
+
+def test_pick_ports_excludes_other_port(cb):
+    # 产物回归：EXE 走 GUI 的 pick_ports，控制口顺延必须排除代理口，
+    # 否则两者绑同一端口 → EADDRINUSE（用户看到「双击没反应」）。
+    st = _step(cb, "pick_ports_excludes_other_port")
+    assert st["ports"] == [8988, 8999], st
+    seen = st["seen"]
+    assert len(seen) == 2, st
+    # 控制口(8899)顺延时排除了代理口(8888)；代理口(8888)顺延时排除了控制口
+    assert seen[0][0] == 8899 and 8888 in seen[0][1], st
+    assert seen[1][0] == 8888 and 8999 in seen[1][1], st
 
 
 def test_announce_writes_ready_file(cb):

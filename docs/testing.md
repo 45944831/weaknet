@@ -31,7 +31,9 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 `report_gen.py` 等），排除 `tests/` 与 `tools/`。不排除的话测试代码自己
 覆盖自己，总数会从 60% 虚高到 72%，看不出真正的盲区。
 
-2026-12-09 基线：生产模块 **92.45%**（含分支，1345 passed / 2 skipped / 24 deselected）。
+2026-12-09 基线：生产模块 **92.11%**（含分支，1366 passed / 2 skipped / 24 deselected）。
+占比略降是因为这一轮新增的 `weaknet_gui.py` 覆盖分母随 GUI 修复增加；核心模块
+`weaknet.py` 93.13%、`weaknet_gui.py` 94.49%、`report_gen.py` 98.13%（均较上轮持平或上升）。
 CI 的 `unit-tests` job 用 `--cov-fail-under=90` 防倒退；补测把实测值推上去之后再抬门槛。
 
 盲区剩在**必须接真机、真进程或真调系统 API** 的地方：`usb_phone.py` 84%
@@ -153,6 +155,39 @@ WN_E2E_SYSPROXY=1 py -3 -m pytest tests/test_e2e_journey.py -q
 
 CI 的 `unit-tests` job 里开着（runner 是一次性的）。用例自己会在 `finally`
 里按接管前的快照无条件还原，不依赖被测代码的回滚。
+
+### 验证链补强（产物 / 报告 / 交叉状态）
+
+覆盖率过了 90% 之后，剩下的缺口不在「有没有测」，而在「测出来的东西对不对」。
+这一组把验证链上几个断点接上：
+
+- **报告数字端到端对拍**（`test_report_e2e_numbers.py`）：真发三条已知长度的
+  请求穿过进程内引擎，用 GUI 导出报告的同款入口 `W.status_payload()` 取快照，
+  再核对报告正文的「本次连接数 / 本次下行字节 / 测试会话」逐行等于快照里的
+  实测值 —— 而不是照抄实现常量。另有一条验「测完点停止，报告仍写最后一次
+  真正生效的场景」。
+- **交叉损坏态**（`test_integration_cross_state.py`）：存档半截 JSON + 系统代理
+  记账版本不认 + 接管锁挂死 PID 同时存在时，首启残留清理不崩、指向死端口的
+  代理开关被关掉、死 PID 的锁被清掉。另有「组合播到第 2 段时系统校时跳变」
+  的自动化对拍（休眠脚本只模拟连接全死，校时这一半原来只能靠真人）。
+- **真实 ctypes 反查**（`test_unit_proc_lookup_ctypes.py`）：不 mock 系统 API，
+  用当前进程自己的 PID 和监听端口作已知真值，真跑 `GetExtendedTcpTable` /
+  `Process32FirstW` / `OpenProcess`，把网络字节序、64 位 HANDLE、查名失败降级
+  这些历史根因钉住（非 Windows 整体跳过）。
+- **跨平台 locale**（`test_unit_locale_robustness.py`）：AST 钉住「所有文本文件
+  都显式 `encoding=`」，再在受控子进程里把默认编码换成 cp1252，验证含中文的
+  存档仍按 UTF-8 读出。多显示器负坐标 / 非管理员权限需要真实桌面，见下节手动项。
+
+**产物级**验证不进默认 pytest（依赖打包产物）：`tests/_t_exe_behavior.py` 把
+EXE 复制到临时目录后以 `--headless --ready-file` 跑真进程，断言空主机 URI 400、
+控制口顺延撞代理口不再 EADDRINUSE、双开第二个让路。这一层抓到过一个真实
+缺陷：CLI 的 `find_free_port` 加了 `exclude`，但 EXE 走的 `weaknet_gui.py`
+`pick_ports()` 没加，源码测试全绿而产物仍有端口碰撞；现在两条路径双向对齐，
+并由 `_t_mutation.py` 的定点变异体（还原这三处修复 + GUI 顺延）验证会对应用例变红。
+
+`tests/_t_real_client.py` 用系统 `curl.exe` 而非裸 socket 穿代理：常规 GET /
+Range / 分块响应 / POST 请求体 / 限速对照都验字节完整，`--browser` 额外跑
+Edge headless 取页面（补裸 socket 测不到的真实客户端行为）。
 
 ### 界面布局
 
@@ -310,6 +345,8 @@ android/sdk/cmdline-tools/latest/bin/lint.bat \
 | Windows 浸泡（RSS / 句柄 / 线程斜率） | `tests/perf/soak.py --preset 24h`（1440 分钟，60s 采样）；短跑自检 `--preset short`（1 分钟，5s 采样） |
 | 浸泡短跑基线（pytest 入口，perf 档） | `py -3 -m pytest -m perf tests/perf/test_soak_baseline.py`（写 `_tmp/soak_short_baseline.json`） |
 | 休眠/唤醒后的恢复（半自动，需人合盖） | `py -3 tests/_t_suspend_resume.py`（`--real` 走真休眠） |
+| 产物级行为回归（EXE 内嵌修复，需先打包） | `py -3 tests/_t_exe_behavior.py`（复制 EXE 到临时目录，验空主机 400 / 端口顺延不撞代理口 / 双开让路） |
+| 真实客户端穿代理（curl + Edge，需系统 curl.exe） | `py -3 tests/_t_real_client.py`（`--browser` 额外跑 Edge headless） |
 
 pytest 侧的真机用例分两组，都靠 `ANDROID_SERIAL` 门控（没设就整片跳过）：
 

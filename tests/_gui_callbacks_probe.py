@@ -2096,7 +2096,7 @@ def main():
         real_free = W.find_free_port
         real_run = W.is_weaknet_running
         W.can_bind = lambda port, host: False
-        W.find_free_port = lambda port, host: port + 100
+        W.find_free_port = lambda port, host, exclude=(): port + 100
         W.is_weaknet_running = lambda port: False
         try:
             return {"ports": list(GUI.pick_ports(8888, 8899))}
@@ -2104,6 +2104,31 @@ def main():
             W.can_bind = real_bind
             W.find_free_port = real_free
             W.is_weaknet_running = real_run
+
+    @step("pick_ports_excludes_other_port")
+    def _():
+        # 控制口顺延撞到代理口曾导致 EADDRINUSE：GUI 路径当时没把代理口
+        # 传给 find_free_port 的 exclude，产物（EXE 走 GUI）就一直带伤。
+        # 这里把 exclude 实参原样回传，断言两个方向的顺延都排除了对方。
+        real_bind = W.can_bind
+        real_free = W.find_free_port
+        real_run = W.is_weaknet_running
+        seen = []
+
+        def _free(port, host, exclude=()):
+            seen.append((port, list(exclude)))
+            return port + 100
+
+        W.can_bind = lambda port, host: False
+        W.find_free_port = _free
+        W.is_weaknet_running = lambda port: False
+        try:
+            ports = list(GUI.pick_ports(8888, 8899))
+        finally:
+            W.can_bind = real_bind
+            W.find_free_port = real_free
+            W.is_weaknet_running = real_run
+        return {"ports": ports, "seen": seen}
 
     @step("announce_writes_ready_file")
     def _():

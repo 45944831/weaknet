@@ -79,6 +79,9 @@ SOURCES = {
     "test_integration_concurrency.py": ["实测真值", "产品决策"],
     # 组合播放的顺序 / 循环 / 停止语义是产品决策；每段的场景 key 来自规格
     "test_integration_combo.py": ["产品决策", "规格真值"],
+    # 交叉损坏态：残留还原的产品约束 + 半截存档 fixture；组合×唤醒的段时长
+    # 口径由单调钟语义决定（见 test_unit_clock_robustness 的平台真值）
+    "test_integration_cross_state.py": ["产品决策", "平台真值"],
     "test_integration_ctrl.py": ["spec/spec.json", "产品决策"],
     # 控制接口的入参校验、状态码、拒绝理由由产品决定；预设与参数名来自规格
     "test_integration_ctrl_config.py": ["spec/spec.json", "产品决策"],
@@ -108,6 +111,9 @@ SOURCES = {
     "test_perf.py": ["实测真值", "tests/perf/_perf_baseline.json"],
     "test_prop_invariants.py": ["spec/spec.json", "RFC 3986 §3.2.2", "数学真值"],
     "test_report_gen.py": ["产品决策", "文案快照"],
+    # 端到端对拍：期望来自 origin 实发字节数与客户端实收字节数（实测真值）；
+    # 报告与快照的逐项一致属管线回显（同一份真实快照的两处呈现）。
+    "test_report_e2e_numbers.py": ["实测真值", "管线回显"],
     "test_report_render_log.py": ["实测真值", "文案快照", "产品决策"],
     "test_security_manifest.py": ["android/AndroidManifest.xml", "RFC 3986 §3.2.2", "产品决策"],
     "test_unit_combo_guard.py": ["产品决策"],
@@ -138,11 +144,18 @@ SOURCES = {
     # 说明文案的「作用段 + 提醒条目」结构、组合段归一化规则都是产品决策；
     # 坏存档不能让整个列表消失是容错约束（现状契约）
     "test_unit_parsing_edges.py": ["产品决策", "现状契约"],
+    # 真实 ctypes 反查以当前进程自己的 PID / 监听端口为已知真值（平台真值：
+    # Win32 GetExtendedTcpTable / Process32FirstW 的语义）；「查名失败要安静
+    # 降级」是产品决策（不能让一次反查失败打断接管）
+    "test_unit_proc_lookup_ctypes.py": ["平台真值", "产品决策"],
     # 共享段落的映射规则（嵌套组合拒收、内置 key 直通、按名字复用本地 id）
     # 都是共享协议约定，跨端要一致
     "test_unit_shared_steps.py": ["协议真值", "产品决策"],
     # 慢回调探针的开关与阈值来自 asyncio 的 debug 语义；端口探测的两段式
     # （先走系统代理、失败后直连）是产品决策
+    # 非 UTF-8 locale 下不崩的根因是「所有文本文件都显式 encoding」（产品决策），
+    # 含中文的存档按 UTF-8 落盘是现状契约
+    "test_unit_locale_robustness.py": ["产品决策", "现状契约"],
     "test_unit_runtime_probe.py": ["平台真值", "产品决策"],
     "test_unit_tunnel_hard_stop.py": ["产品决策"],
     # 坏上游的收尾口径来自 RFC 9112 §6.3（没有长度边界就只能靠关闭定界）；

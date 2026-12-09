@@ -75,6 +75,47 @@ TARGETS = [
 FRAMING_UNIT = ["tests/test_unit_http_framing_rules.py"]
 FRAMING_INTEG = ["tests/test_integration_http_framing.py"]
 
+# ---------------------------------------------------------------- 定点变异
+#
+# 通用 token 变异（上面的 candidates）能扫运算符/比较符，但对本项目几处
+# 「整段守卫」修复无能为力：删掉一整个 `exclude=(...)` 实参、把单调钟换回
+# 墙上钟、把快速 400 守卫反转 —— 这些都不是单 token 能表达的。定点变异用
+# 精确字符串替换把**刚修的 bug 还原回去**，跑对应用例，必须变红。
+#
+# 每项：(名字, 文件, 旧串, 新串, 测试文件)。替换前 assert 旧串存在，避免
+# `str.replace` 静默失败导致「跑了变异体其实还是原实现」。
+TARGETED = [
+    ("exclude-端口顺延",
+     "weaknet.py",
+     "ctrl_port = find_free_port(ctrl_port, \"127.0.0.1\",\n"
+     "                                   exclude=(G.proxy_port,))",
+     "ctrl_port = find_free_port(ctrl_port, \"127.0.0.1\")",
+     ["tests/test_integration_multi_instance.py"]),
+    ("exclude-GUI顺延",
+     "weaknet_gui.py",
+     "ctrl_port = W.find_free_port(ctrl_port, \"127.0.0.1\",\n"
+     "                                     exclude=(proxy_port,))",
+     "ctrl_port = W.find_free_port(ctrl_port, \"127.0.0.1\")",
+     ["tests/test_gui_callbacks.py"]),
+    ("单调钟-reap_peers",
+     "weaknet.py",
+     "mono = time.monotonic()",
+     "mono = time.time()",
+     ["tests/test_unit_clock_robustness.py"]),
+    ("单调钟-sleep_step",
+     "weaknet.py",
+     "end = time.monotonic() + max(0, dur)",
+     "end = time.time() + max(0, dur)",
+     ["tests/test_unit_clock_robustness.py"]),
+    ("空主机400守卫",
+     "weaknet.py",
+     "            if not host:\n"
+     "                # `http://:` 这类没有主机的绝对 URI：urlsplit().hostname 是空串。",
+     "            if host:\n"
+     "                # `http://:` 这类没有主机的绝对 URI：urlsplit().hostname 是空串。",
+     ["tests/test_integration_proxy_guards.py"]),
+]
+
 
 def tests_for(qualname):
     """每个函数跑能观察到它的最小用例集。
@@ -188,15 +229,35 @@ def build_mutants(src, caps):
 
 def make_tree():
     d = Path(tempfile.mkdtemp(prefix="wn_mut_"))
-    shutil.copy2(SRC, d / "weaknet.py")
-    shutil.copy2(ROOT / "version.py", d / "version.py")
-    shutil.copy2(ROOT / "text_layout.py", d / "text_layout.py")
+    # 复制全部根模块：定点变异要改 weaknet_gui.py，而它 import 了一串
+    # gui_* / report_gen 兄弟模块。只挑几个文件会在变异轮里 ImportError，
+    # 那是「无效变异」而不是「测试没抓到」，会把得分算歪。
+    for p in ROOT.glob("*.py"):
+        shutil.copy2(p, d / p.name)
     shutil.copy2(ROOT / "pytest.ini", d / "pytest.ini")
     shutil.copytree(ROOT / "tests", d / "tests",
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     if (ROOT / "spec").is_dir():
         shutil.copytree(ROOT / "spec", d / "spec")
     return d
+
+
+def build_targeted():
+    """把 TARGETED 变成与通用变异体同结构的列表。"""
+    out = []
+    for name, rel, old, new, tests in TARGETED:
+        src = (ROOT / rel).read_text(encoding="utf-8")
+        assert old in src, "定点变异目标串不存在：%s / %s" % (name, rel)
+        src2 = src.replace(old, new, 1)
+        try:
+            compile(src2, rel, "exec")
+        except SyntaxError as e:
+            raise AssertionError("定点变异产生语法错误：%s / %s" % (name, e))
+        out.append({"func": name, "file": rel, "line": 0, "col": 0,
+                    "old": old.splitlines()[0].strip()[:40],
+                    "new": new.splitlines()[0].strip()[:40],
+                    "src": src2, "src_orig": src, "tests": tests})
+    return out
 
 
 def clean_cache(d):
@@ -246,6 +307,8 @@ def main():
     src = SRC.read_text(encoding="utf-8")
     caps = [(q, args.cap or c) for q, c in TARGETS]
     mutants = build_mutants(src, caps)
+    # 定点变异默认一起跑；--cap 只影响通用变异的抽样密度，不影响定点。
+    mutants += build_targeted()
     if args.only:
         mutants = [m for m in mutants if args.only in m["func"]]
     if not mutants:
@@ -254,8 +317,8 @@ def main():
 
     if args.list:
         for i, m in enumerate(mutants, 1):
-            print("%3d. %-26s :%-5d %r -> %r" %
-                  (i, m["func"], m["line"], m["old"], m["new"]))
+            print("%3d. %-26s %-16s %r -> %r" %
+                  (i, m["func"], m.get("file", "weaknet.py"), m["old"], m["new"]))
         print("共 %d 个" % len(mutants))
         return 0
 
@@ -274,7 +337,14 @@ def main():
         results = []
         t0 = time.time()
         for i, m in enumerate(mutants, 1):
-            (d / "weaknet.py").write_text(m["src"], encoding="utf-8")
+            # 通用变异改 weaknet.py；定点变异可能改 weaknet_gui.py。先把本轮
+            # 会碰的文件全部还原成原始副本，再写当前变异体 —— 否则上一个
+            # 定点变异对 weaknet_gui.py 的改动会残留到后面的通用变异轮里。
+            for rel0 in {x.get("file", "weaknet.py") for x in mutants}:
+                orig = ROOT / rel0
+                (d / rel0).write_bytes(orig.read_bytes())
+            rel = m.get("file", "weaknet.py")
+            (d / rel).write_text(m["src"], encoding="utf-8")
             clean_cache(d)
             st, detail, secs = run_tests(d, m["tests"], args.timeout)
             m2 = {k: m[k] for k in ("func", "line", "old", "new")}
@@ -303,7 +373,10 @@ def main():
             k[0] += 1
         else:
             k[1] += 1
-    for fn in [q for q, _ in TARGETS if q in per]:
+    names = [q for q, _ in TARGETS] + [t[0] for t in TARGETED]
+    for fn in names:
+        if fn not in per:
+            continue
         k, s = per[fn]
         print("  %-26s 杀死 %2d / 幸存 %2d  %5.1f%%" %
               (fn, k, s, 100.0 * k / (k + s)))
