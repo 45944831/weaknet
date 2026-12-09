@@ -1007,3 +1007,99 @@ def test_pid_exe_name_survives_close_exception(monkeypatch):
     """CloseHandle 抛异常不影响已拿到的结果。"""
     monkeypatch.setattr(W, "_kernel32", FakeK32(raise_close=True))
     assert W._pid_exe_name(1234) == "app.exe"
+
+
+# ------------------------------------------------- 9. 残留还原的失败面
+# 这一段全是「读不到 / 打不开 / 关不掉」：每条都必须**保住记账**。
+# 记录一删，下次启动就再也认不出那份残留，用户只能手动去注册表里翻。
+
+def _winreg_with(reg, **over):
+    ns = reg.namespace()
+    for k, v in over.items():
+        setattr(ns, k, v)
+    return ns
+
+
+def test_stale_returns_false_when_registry_unreadable(env, monkeypatch):
+    """读不出当前代理（权限被策略锁）：什么都没做，也就没东西可还原。"""
+    monkeypatch.setattr(W, "_reg_current", lambda: None)
+    assert W.release_stale_sysproxy(8888) is False
+
+
+def test_stale_reports_open_key_failure(env, monkeypatch):
+    reg, state, _lock = env
+    assert W.set_sysproxy(True) is True
+    W.G.sysproxy_prev = None
+    W.G.sysproxy_written = None
+    W.G.sysproxy_on = False
+    logs = []
+    monkeypatch.setattr(W, "log", lambda msg, *a, **k: logs.append(msg))
+
+    real_open = reg.namespace().OpenKey
+    calls = []
+
+    def flaky(*a, **k):
+        # 第一次是 _reg_current 的只读打开（必须成功，否则走不到还原）；
+        # 第二次才是还原时的读写打开 —— 那一步才是要模拟失败的地方
+        calls.append(1)
+        if len(calls) > 1:
+            raise PermissionError("策略锁定")
+        return real_open(*a, **k)
+
+    monkeypatch.setitem(sys.modules, "winreg", _winreg_with(reg, OpenKey=flaky))
+    assert W.release_stale_sysproxy(8888) is False
+    assert state.exists(), "打不开注册表就删记录，下次启动再也救不回来"
+    assert any("残留还原" in m for m in logs), logs
+
+
+def test_stale_survives_close_key_failure(env, monkeypatch):
+    """CloseKey 失败只是句柄晚回收，还原本身已经成功，不能报失败。"""
+    reg, _state, _lock = env
+    assert W.set_sysproxy(True) is True
+    W.G.sysproxy_prev = None
+    W.G.sysproxy_written = None
+    W.G.sysproxy_on = False
+
+    def boom(_k):
+        raise OSError("句柄已失效")
+
+    monkeypatch.setitem(sys.modules, "winreg", _winreg_with(reg, CloseKey=boom))
+    assert W.release_stale_sysproxy(8888) is True
+    assert reg.values == CORP
+
+
+def test_legacy_residue_skipped_when_port_listening(env, monkeypatch):
+    """无记账的老残留、代理指向我们、端口还有人听：可能是活实例，不动。"""
+    reg, _state, _lock = env
+    reg.values = {"ProxyEnable": (1, 4), "ProxyServer": ("127.0.0.1:8888", 1)}
+    monkeypatch.setattr(W, "can_bind", lambda p, h: False)
+    assert W.release_stale_sysproxy(8888) is False
+    assert reg.values["ProxyEnable"] == (1, 4)
+
+
+# ------------------------------------------------- 10. 接管锁的退化
+
+def test_lock_with_garbage_content_is_taken_over(env):
+    """锁文件内容被写坏（断电/手工编辑）：当作没有持有者，继续接管。"""
+    _reg, _state, lock = env
+    lock.write_text("not-a-pid", encoding="utf-8")
+    assert W._sysproxy_lock_acquire() is True
+    assert lock.read_text(encoding="utf-8") == str(__import__("os").getpid())
+
+
+def test_lock_creates_missing_parent_directory(env, monkeypatch, tmp_path):
+    """记账目录被清理工具删掉：要自己建回来，不能直接放弃接管。"""
+    nested = tmp_path / "gone" / "deeper"
+    monkeypatch.setattr(W, "_sysproxy_sidecar", lambda name: nested / name)
+    assert W._sysproxy_lock_acquire() is True
+    assert (nested / W.SYSPROXY_LOCK_NAME).exists()
+
+
+def test_lock_write_failure_degrades_to_lockless(env, monkeypatch):
+    """锁写不了（目录只读 / 被占用）：退化到无锁接管，主功能不能瘫。"""
+    _reg, _state, lock = env
+    lock.mkdir()                       # 同名目录 → write_text 必然失败
+    logs = []
+    monkeypatch.setattr(W, "log", lambda msg, *a, **k: logs.append(msg))
+    assert W._sysproxy_lock_acquire() is True
+    assert any("锁不可用" in m for m in logs), logs

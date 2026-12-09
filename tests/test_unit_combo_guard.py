@@ -107,3 +107,64 @@ def test_combos_using_scene_lists_affected(engine, monkeypatch):
     hits = W.combos_using_scene(pid)
     assert len(hits) == 1
     assert hits[0]["id"] == "c1" and hits[0]["steps"] == [2]
+
+
+def test_limit_on_with_all_dead_combo_falls_back(engine, monkeypatch):
+    """选中的组合里场景全被删了，再点「开启」：退回上一支场景，不开空播放器。
+
+    典型操作序列：选组合 → 点停止 → 去删掉组合里的自定义场景 → 回来点开启。
+    这条路径不能把 preset_key 留成一支播不了的组合，否则界面显示「已开启」，
+    实际参数还停在上一次的场景上。
+    """
+    combo = _combo()
+    monkeypatch.setattr(W, "find_combo",
+                        lambda cid: combo if str(cid) == combo["id"] else None)
+
+    async def _run():
+        W.G.preset_key = W.COMBO_KEY_PREFIX + combo["id"]
+        W.G.limit_on = False
+        W.G.last_profile = W.default_profile()
+        return await W.set_limit(True)
+
+    on = asyncio.run_coroutine_threadsafe(_run(), engine.loop).result(timeout=5)
+    assert on is False, "兜底回到直连档时开关必须按实际参数落，不能显示已开启"
+    assert W.G.preset_key == "custom"
+    assert any("都已不可用" in e["msg"] for e in W.G.events), list(W.G.events)
+
+
+def test_runner_stops_when_combo_deleted_midway(engine, monkeypatch):
+    """播放途中组合被删：立刻停手，不能再替它改参数。"""
+    combo = {"id": "gone", "name": "中途被删", "loop": True,
+             "steps": [{"key": "direct", "minutes": 0, "seconds": 0}]}
+    monkeypatch.setattr(W, "find_combo", lambda cid: None)
+    logs = []
+    monkeypatch.setattr(W, "log", lambda m, *a, **k: logs.append(m))
+
+    async def _run():
+        W.G.combo_task = asyncio.current_task()
+        await W._combo_runner(combo)
+
+    asyncio.run_coroutine_threadsafe(_run(), engine.loop).result(timeout=5)
+    assert any("已被删除" in m for m in logs), logs
+    assert W.G.combo_task is None
+
+
+def test_runner_logs_unexpected_failure(engine, monkeypatch):
+    """切场景时冒出意外异常：记一条并收尾，不能让播放器悬着。"""
+    combo = {"id": "boom", "name": "会炸", "loop": True,
+             "steps": [{"key": "direct", "minutes": 1, "seconds": 0}]}
+
+    async def _boom(*_a, **_k):
+        raise RuntimeError("切场景炸了")
+
+    monkeypatch.setattr(W, "set_profile", _boom)
+    logs = []
+    monkeypatch.setattr(W, "log", lambda m, *a, **k: logs.append(m))
+
+    async def _run():
+        W.G.combo_task = asyncio.current_task()
+        await W._combo_runner(combo)
+
+    asyncio.run_coroutine_threadsafe(_run(), engine.loop).result(timeout=5)
+    assert any("组合播放异常" in m for m in logs), logs
+    assert W.G.combo_id is None

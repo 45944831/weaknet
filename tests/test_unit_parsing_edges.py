@@ -173,3 +173,28 @@ def test_list_procs_includes_common_apps():
     names = W.list_procs()
     assert "chrome.exe" in names
     assert names == sorted(names), "列表要排序，否则每次刷新顺序都在变"
+
+
+# ---------------------------------------------------------------- 脏存档兜底
+# 手改 / 旧版本 / 半截写入的存档都可能带着非数字字段。这些函数在引擎热路径上，
+# 抛一次就是「点开启没反应」，所以一律降级成 0 而不是崩。
+
+def test_step_seconds_treats_garbage_as_zero():
+    assert W.step_seconds({"minutes": "abc", "seconds": 30}) == 30
+    assert W.step_seconds({"minutes": 1, "seconds": "x"}) == 60
+    assert W.step_seconds({}) == 0
+
+
+def test_loss_rate_ignores_garbage():
+    # 方向项坏了：退回总丢包率，而不是把整条连接判成 0 丢包
+    assert W.loss_rate({"loss_up_pct": "abc", "loss_pct": 5}, "up") == 5
+    # 总丢包率坏了：按 0 处理（宁可少丢，不能抛）
+    assert W.loss_rate({"loss_up_pct": 0, "loss_pct": "abc"}, "up") == 0
+
+
+def test_share_steps_skips_nameless_and_unresolvable():
+    out = W.share_steps({"steps": [{"minutes": 1},
+                                   {"key": "u:dead", "minutes": 1}]})
+    assert [s["key"] for s in out] == ["u:dead"], out
+    assert out[0]["scene"] == "u:dead", "解析不出场景名时要退回 key，不能空着"
+    assert out[0]["profile"] is None, "自定义段解析不到就必须显式给 None"

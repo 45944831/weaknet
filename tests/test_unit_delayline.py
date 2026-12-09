@@ -491,3 +491,59 @@ def test_reorder_two_in_a_row_keeps_both_blocks():
         return sorted(w.chunks)
 
     assert run_async(go()) == [b"A", b"B", b"C"]
+
+
+class _StuckWriter(_Writer):
+    """drain 永远不返回：把消费者按在 _flush 里，便于观测超时/取消分支。"""
+
+    async def drain(self):
+        await asyncio.sleep(30)
+
+
+def test_aclose_without_timeout_estimates_from_backlog():
+    """不传 timeout 时按积压量估算：慢档位下不能固定 30s 就收工。"""
+    async def go():
+        w = _Writer()
+        dl = W.DelayLine(w, "estimate").start()
+        # gen 必须用当前代数，否则 nap 会以为「刚切过场景」立刻放行，
+        # 块根本不在队列里，aclose 走的是「消费者已结束」的早退分支
+        await dl.submit(b"x" * 4096, 0.05, W.G.gen)
+        await dl.aclose()                 # timeout=None
+        return w.data()
+
+    assert run_async(go()) == b"x" * 4096
+
+
+def test_aclose_timeout_marks_dead_and_reaps():
+    """排空窗口用完还没投递完：判死并收尸，不能把调用方永久挂住。"""
+    async def go():
+        dl = W.DelayLine(_StuckWriter(), "slow").start()
+        t = dl.task
+        # delay 必须 > 0：零延迟且队列空闲时 submit 会直接同步写出，
+        # 卡在 drain 里的就是测试自己，而不是投递协程
+        await dl.submit(b"late", 0.01, W.G.gen)
+        await dl.aclose(timeout=0.05)
+        return dl.dead, t.done()
+
+    dead, done = run_async(go())
+    assert dead is True, "超时后必须置 dead，否则后续 submit 还会往死队列里塞"
+    assert done is True, "超时后投递协程必须已结束"
+
+
+def test_aclose_propagates_cancellation():
+    """调用方自己被取消（用户点停止）：收尸后要把取消原样抛出去。
+
+    吞掉 CancelledError 会让 asyncio 认为这个任务正常结束，外层再也不会
+    收到取消信号 —— 表现为「点了停止，连接还在慢慢排空」。
+    """
+    async def go():
+        dl = W.DelayLine(_StuckWriter(), "cancel").start()
+        await dl.submit(b"x", 0.01, W.G.gen)
+        closer = asyncio.create_task(dl.aclose(timeout=5))
+        await asyncio.sleep(0.05)         # 让 aclose 走到「等消费者」
+        closer.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await closer
+        return dl.dead
+
+    assert run_async(go()) is True

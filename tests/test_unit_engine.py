@@ -525,3 +525,179 @@ def test_ctrl_host_ok_rejects_any_origin():
     assert W.ctrl_host_ok({"host": "127.0.0.1:8899", "origin": "null"}) is False
     assert W.ctrl_host_ok({"host": "127.0.0.1:8899",
                            "origin": "http://127.0.0.1:8899"}) is False
+
+
+def test_set_profile_survives_bucket_sync_error():
+    """令牌桶坏掉只是限速不准，不能把「切场景」整个搞失败。"""
+    async def go():
+        bak = dict(W.G.profile)
+        up_bak = W.G.bucket_up
+
+        class _BadBucket:
+            def sync(self, kbps):
+                raise RuntimeError("桶坏了")
+
+        W.G.bucket_up = _BadBucket()
+        try:
+            await W.set_profile(W.default_profile("切桶"), "cut")
+            return W.G.preset_key, W.G.profile["name"]
+        finally:
+            W.G.bucket_up = up_bak
+            W.G.profile.clear()
+            W.G.profile.update(bak)
+
+    assert run_async(go()) == ("cut", "切桶")
+
+
+def test_set_profile_survives_wake_set_error():
+    """唤醒事件坏掉：切换本身仍要生效（挂起的连接靠代数兜底）。"""
+    async def go():
+        bak = dict(W.G.profile)
+        wake_bak = W.G.wake
+
+        class _BadWake:
+            def set(self):
+                raise RuntimeError("事件坏了")
+
+        W.G.wake = _BadWake()
+        try:
+            await W.set_profile(W.default_profile("切醒"), "wake")
+            return W.G.preset_key
+        finally:
+            W.G.wake = wake_bak
+            W.G.profile.clear()
+            W.G.profile.update(bak)
+
+    assert run_async(go()) == "wake"
+
+
+def test_set_profile_swallows_flap_task_error():
+    """上一支 flap 任务自己崩了：切换场景不能被它带崩。"""
+    async def go():
+        bak = dict(W.G.profile)
+        task_bak = W.G.flap_task
+
+        async def _boom():
+            raise RuntimeError("flap 崩了")
+
+        W.G.flap_task = asyncio.create_task(_boom())
+        try:
+            await W.set_profile(W.default_profile("切flap"), "flap")
+            return W.G.preset_key, W.G.flap_task
+        finally:
+            if W.G.flap_task is not None:
+                W.G.flap_task.cancel()
+            W.G.flap_task = task_bak
+            W.G.profile.clear()
+            W.G.profile.update(bak)
+
+    key, task = run_async(go())
+    assert key == "flap"
+    assert task is None, "崩掉的 flap 任务必须被清掉，否则下次切换还会 await 它"
+
+
+# ---------------------------------------------------------------- 换绑监听
+# restart_proxy 的承诺是「切地址失败也不能把旧监听弄丢」。下面按失败位置逐条钉。
+
+class _FakeServer:
+    def __init__(self, name, close_raises=False):
+        self.name = name
+        self.close_raises = close_raises
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+        if self.close_raises:
+            raise OSError("关不掉")
+
+    async def wait_closed(self):
+        pass
+
+
+def _patch_bind(monkeypatch, plan):
+    """plan: {host: "ok" | "fail" | _FakeServer 或它们的列表}，按调用顺序消耗。
+
+    同一个 host 可能要绑两次（先失败、关旧监听后重试），所以允许给列表。
+    """
+    import asyncio as _aio
+    seq = {h: (list(v) if isinstance(v, list) else [v]) for h, v in plan.items()}
+    calls = []
+
+    async def fake(handler, host, port, **kw):
+        calls.append(host)
+        acts = seq.get(host) or ["ok"]
+        act = acts.pop(0) if len(acts) > 1 else acts[0]
+        if act == "fail":
+            raise OSError("bind 失败")
+        return act if isinstance(act, _FakeServer) else _FakeServer(host)
+
+    monkeypatch.setattr(_aio, "start_server", fake)
+    return calls
+
+
+def test_restart_proxy_raises_when_no_old_listener(monkeypatch):
+    """首次启动就绑不上：没有旧监听可恢复，必须把错误抛给调用方。"""
+    bak = (W.G.proxy_server, W.G.proxy_host)
+    _patch_bind(monkeypatch, {"127.0.0.1": "fail"})
+    try:
+        W.G.proxy_server = None
+        with pytest.raises(OSError):
+            run_async(W.restart_proxy("127.0.0.1"))
+    finally:
+        W.G.proxy_server, W.G.proxy_host = bak
+
+
+def test_restart_proxy_tolerates_close_error_and_rebinds(monkeypatch):
+    """Windows 上同端口换绑要先关旧监听；关的时候报错不该挡住换绑。"""
+    bak = (W.G.proxy_server, W.G.proxy_host)
+    calls = _patch_bind(monkeypatch, {"0.0.0.0": ["fail", "ok"]})
+    old = _FakeServer("old", close_raises=True)
+    try:
+        W.G.proxy_server = old
+        got = run_async(W.restart_proxy("0.0.0.0"))
+    finally:
+        W.G.proxy_server, W.G.proxy_host = bak
+    assert got == "0.0.0.0"
+    assert calls == ["0.0.0.0", "0.0.0.0"], calls
+
+
+def test_restart_proxy_reports_unrecoverable_bind(monkeypatch):
+    """新地址绑不上、旧地址也绑不回来：置空并抛错，界面据此提示。"""
+    bak = (W.G.proxy_server, W.G.proxy_host)
+    _patch_bind(monkeypatch, {"0.0.0.0": "fail", "127.0.0.1": "fail"})
+    try:
+        W.G.proxy_server = _FakeServer("old")
+        with pytest.raises(OSError):
+            run_async(W.restart_proxy("0.0.0.0"))
+        assert W.G.proxy_server is None
+    finally:
+        W.G.proxy_server, W.G.proxy_host = bak
+
+
+def test_restart_proxy_restores_old_address_on_failure(monkeypatch):
+    """新地址绑不上但旧地址还能绑：恢复旧监听，返回旧地址而不是目标地址。"""
+    bak = (W.G.proxy_server, W.G.proxy_host)
+    _patch_bind(monkeypatch, {"0.0.0.0": "fail"})
+    try:
+        W.G.proxy_server = _FakeServer("old")
+        W.G.proxy_host = "127.0.0.1"
+        with pytest.raises(OSError):
+            run_async(W.restart_proxy("0.0.0.0"))
+        assert W.G.proxy_host == "127.0.0.1"
+        assert W.G.proxy_server is not None
+    finally:
+        W.G.proxy_server, W.G.proxy_host = bak
+
+
+def test_restart_proxy_logs_lan_open(monkeypatch):
+    """绑到非回环地址要留一条事件：用户要能确认「同网段可直连」。"""
+    bak = (W.G.proxy_server, W.G.proxy_host)
+    before = len(W.G.events)
+    _patch_bind(monkeypatch, {})
+    try:
+        W.G.proxy_server = _FakeServer("old", close_raises=True)
+        run_async(W.restart_proxy("192.0.2.10"))
+    finally:
+        W.G.proxy_server, W.G.proxy_host = bak
+    msgs = [e["msg"] for e in list(W.G.events)[before:]]
+    assert any("局域网代理已开启" in m for m in msgs), msgs
