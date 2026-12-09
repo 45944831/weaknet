@@ -79,6 +79,10 @@ SOURCES = {
     "test_integration_concurrency.py": ["实测真值", "产品决策"],
     # 组合播放的顺序 / 循环 / 停止语义是产品决策；每段的场景 key 来自规格
     "test_integration_combo.py": ["产品决策", "规格真值"],
+    # 采集准确性：期望全部来自实测真值 —— 客户端实际发出的字节、源站实际
+    # 回显的字节、fault_cum 的实际增量。记账口径（直通只进 bypass、明文
+    # 请求头按改写后长度记）属产品决策，见 weaknet._count_bytes 的 docstring。
+    "test_integration_collection_accuracy.py": ["实测真值", "产品决策"],
     # 交叉损坏态：残留还原的产品约束 + 半截存档 fixture；组合×唤醒的段时长
     # 口径由单调钟语义决定（见 test_unit_clock_robustness 的平台真值）
     "test_integration_cross_state.py": ["产品决策", "平台真值"],

@@ -2809,6 +2809,36 @@ class DelayLine:
 # 双向管道：延迟 + 抖动 + 限速 + 丢包卡顿 + 随机断连
 # --------------------------------------------------------------------------
 
+def _count_bytes(ctx, direction, n):
+    """把 n 字节记进对应计数器——**所有**转发路径都必须走这里。
+
+    三个口径不能各自为政：
+      * 接管连接（ctx.fixed=False）：上行记 bytes_up、下行记 bytes_down；
+      * 直通连接（ctx.fixed=True）：一律记 bytes_bypass，绝不混进上下行
+        （否则「仅接管 A」时 B 的流量会被算成本次弱网的样本）。
+
+    审计（2026-12-09）实测发现四处绕过这个口径的记账缺口，全部表现为
+    「真实流量发生了、报告里却是 0」：
+      1. 明文 HTTP 的请求头（http_keepalive_relay 里直接 s_writer.write(hdr)）
+         从来没记过 —— 走 CONNECT 隧道时字节数正常，走明文 HTTP 就整体偏小；
+      2. _forward_req_body 的直通分支 `if not ctx.fixed` 之外什么都不记，
+         直通 POST 的请求体既不进 up 也不进 bypass；
+      3. _send_down 的直通分支记完 dl.submit 就 return，响应体一字节不记；
+      4. keep-alive 后续请求的故障注入（reject/timeout/dns）没走 log_event，
+         fault_cum 不增 —— 事件时间线里看得见 502，报告的故障次数却是 0。
+
+    统一到一个函数之后，新增转发路径只要调它就不会再漏记。
+    """
+    if not n:
+        return
+    if ctx.fixed:                          # 直通流量不计入弱网统计
+        G.bytes_bypass += n
+    elif direction == "up":
+        G.bytes_up += n
+    else:
+        G.bytes_down += n
+
+
 async def pipe(reader, writer, prof, direction, ctx):
     """注意：每块数据都重新读取 G.profile，保证「停止模拟 / 切换场景」对已在途的连接立即生效"""
     # 代数不能在连接建立时捕获一次就不变：那样切场景后新数据块仍带旧 gen，
@@ -2835,12 +2865,7 @@ async def pipe(reader, writer, prof, direction, ctx):
                 return
             n = len(data)
             ctx.touch()                     # 有数据流动：刷新空闲计时
-            if ctx.fixed:                          # 直通流量不计入弱网统计
-                G.bytes_bypass += n
-            elif direction == "up":
-                G.bytes_up += n
-            else:
-                G.bytes_down += n
+            _count_bytes(ctx, direction, n)
             # 直通连接用固定 profile，其余实时跟随 G.profile（切场景后立即生效）。
             # 必须用 ctx 而非全局：pipe 是并发的，多条连接同时跑，全局会互相串味。
             prof = ctx.prof if ctx.fixed else G.profile
@@ -3278,12 +3303,14 @@ async def _forward_req_body(c_reader, s_writer, headers, ctx):
     async def _emit(block):
         if not block:
             return
+        # 直通连接也要记账（进 bypass）：否则「仅接管 A」时 B 的 POST 请求体
+        # 既不算上下行、也不算直通，报告里的直通流量一栏永远是 0。
         if not ctx.fixed:
             bucket = G.bucket_up
             if bucket is not None:
                 bucket.sync(G.profile.get("up_kbps", 0))
                 await bucket.consume(len(block))
-            G.bytes_up += len(block)
+        _count_bytes(ctx, "up", len(block))
         s_writer.write(block)
         await s_writer.drain()
 
@@ -3382,6 +3409,9 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
     async def _send_down(block):
         """一块响应数据：丢包停顿 + 断连 + 下行带宽 + 下行延迟（与 pipe() 同规则）"""
         if ctx.fixed:
+            # 直通连接同样要记 bypass：漏掉这一行，未接管程序的下行流量在
+            # 报告里就是 0（实测：直通 GET 2000 B，bytes_bypass 停在 0）。
+            _count_bytes(ctx, "down", len(block))
             await dl.submit(block, 0, G.gen)
             # 持续下行也是「有进展」：不刷新的话，一个长下载在空闲回收看来
             # 和挂死连接没区别，60s 后被误杀（请求已发完、正文还在传）。
@@ -3402,7 +3432,7 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
         if bucket is not None:
             bucket.sync(p.get("down_kbps", 0))
             await bucket.consume(len(block))
-        G.bytes_down += len(block)
+        _count_bytes(ctx, "down", len(block))
         rp = p.get("reorder_pct", 0) or 0
         await dl.submit(block, _latency_delay(p, "down"), G.gen,
                         reorder=bool(rp) and random.random() * 100 < rp)
@@ -3449,20 +3479,29 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
                         return
                     cur_target = new_target
                 # 后续请求也要吃每请求的故障注入（拒连/黑洞/DNS）
+                # 三处都必须 log_event：故障计数（fault_cum）只在 log_event 里累加，
+                # 漏记的后果是「事件时间线里看得见 502、报告的故障次数却是 0」
+                # （实测：keep-alive 第 2 个请求被拒，reject 增量为 0）。
+                # 首请求走 handle_proxy 那一份判定，两条路径的文案保持一致。
                 p2 = ctx.prof if ctx.fixed else G.profile
                 if not ctx.fixed:
                     if p2["reject_pct"] and random.random() * 100 < p2["reject_pct"]:
                         c_writer.write(UPSTREAM_502)
                         await c_writer.drain()
+                        log_event("reject", "模拟拒连（完全断网）：" + _redact_url(target)[:80])
                         return
                     if p2["timeout_pct"] and random.random() * 100 < p2["timeout_pct"]:
+                        log_event("timeout", "模拟黑洞（无响应）：" + _redact_url(target)[:80])
                         if not await nap(600, G.gen):
                             return
+                        p2 = G.profile
+                        log_event("config", "黑洞解除，恢复处理：" + target[:40])
                     if (p2["dns_fail_pct"] and not _is_ip_literal(_target_host(target))
                             and random.random() * 100 < p2["dns_fail_pct"]):
                         c_writer.write(b"HTTP/1.1 502 DNS resolution failed (simulated)"
                                        b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                         await c_writer.drain()
+                        log_event("dns", "模拟 DNS 故障：" + _redact_url(target)[:80])
                         return
 
             # ---------- 请求定界校验（RFC 9112 §6.3） ----------
@@ -3516,6 +3555,12 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
                 try:
                     s_writer.write(hdr)
                     await s_writer.drain()
+                    # 请求头也是真实穿过代理的上行字节，必须记账：漏掉这一行，
+                    # 走 CONNECT 隧道时字节数正常、走明文 HTTP 时 bytes_up 就
+                    # 整体偏小（实测 101 B 请求头的 GET，bytes_up 停在 0）。
+                    # 记在 write/drain 成功之后：写失败的重试不该算成流量；
+                    # 真正重连重发时字节确实又走了一遍，记两次是对的。
+                    _count_bytes(ctx, "up", len(hdr))
                     if expect_continue and not continue_sent:
                         # 由代理承担「应答 100-continue」的责任（RFC 9110 §10.1.1：
                         # 收到 100-continue MUST 回 100 或最终状态）。旧实现把它

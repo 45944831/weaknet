@@ -114,6 +114,33 @@ TARGETED = [
      "            if host:\n"
      "                # `http://:` 这类没有主机的绝对 URI：urlsplit().hostname 是空串。",
      ["tests/test_integration_proxy_guards.py"]),
+    # ---- 2026-12-09 采集准确性审计的 4 个记账缺口 ----
+    # 通用 token 变异表达不了「整行记账被删掉」，必须定点还原。
+    ("采集-请求头不记账",
+     "weaknet.py",
+     "                    _count_bytes(ctx, \"up\", len(hdr))",
+     "                    pass",
+     ["tests/test_integration_collection_accuracy.py"]),
+    ("采集-直通下行不记账",
+     "weaknet.py",
+     "            _count_bytes(ctx, \"down\", len(block))\n"
+     "            await dl.submit(block, 0, G.gen)",
+     "            await dl.submit(block, 0, G.gen)",
+     ["tests/test_integration_collection_accuracy.py"]),
+    ("采集-直通请求体不记账",
+     "weaknet.py",
+     "        _count_bytes(ctx, \"up\", len(block))\n"
+     "        s_writer.write(block)",
+     "        s_writer.write(block)",
+     ["tests/test_integration_collection_accuracy.py"]),
+    ("采集-keepalive故障不计数",
+     "weaknet.py",
+     "                        log_event(\"reject\", \"模拟拒连（完全断网）：\" + _redact_url(target)[:80])\n"
+     "                        return\n"
+     "                    if p2[\"timeout_pct\"]",
+     "                        return\n"
+     "                    if p2[\"timeout_pct\"]",
+     ["tests/test_integration_collection_accuracy.py"]),
 ]
 
 

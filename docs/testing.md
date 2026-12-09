@@ -34,6 +34,10 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 2026-12-09 基线：生产模块 **92.11%**（含分支，1366 passed / 2 skipped / 24 deselected）。
 占比略降是因为这一轮新增的 `weaknet_gui.py` 覆盖分母随 GUI 修复增加；核心模块
 `weaknet.py` 93.13%、`weaknet_gui.py` 94.49%、`report_gen.py` 98.13%（均较上轮持平或上升）。
+
+采集审计后（1372 passed）：核心三模块 `weaknet.py` 93%、`weaknet_gui.py` 95%、
+`report_gen.py` 98%，与上一轮持平 —— 本轮是**记账正确性**修复而非覆盖率补齐，
+新增的 7 条用例守的是「数字对不对」而不是「代码跑没跑到」。
 CI 的 `unit-tests` job 用 `--cov-fail-under=90` 防倒退；补测把实测值推上去之后再抬门槛。
 
 盲区剩在**必须接真机、真进程或真调系统 API** 的地方：`usb_phone.py` 84%
@@ -177,6 +181,12 @@ CI 的 `unit-tests` job 里开着（runner 是一次性的）。用例自己会�
 - **跨平台 locale**（`test_unit_locale_robustness.py`）：AST 钉住「所有文本文件
   都显式 `encoding=`」，再在受控子进程里把默认编码换成 cp1252，验证含中文的
   存档仍按 UTF-8 读出。多显示器负坐标 / 非管理员权限需要真实桌面，见下节手动项。
+- **采集准确性**（`test_integration_collection_accuracy.py`）：让已知长度的字节真
+  穿过引擎，与 `G.bytes_*` / `G.conns_total` / `G.fault_cum` **精确**对拍，覆盖
+  明文 HTTP 请求头、直通连接的请求体与下行、keep-alive 后续请求的故障注入。
+  这一层抓到 4 个「流量真发生了、报告里却是 0」的记账缺口（详见
+  `docs/verification.md` 的采集审计一节）；断言一律精确到字节而非 `>=`，
+  否则「请求体漏记」会被请求头的字节蒙混过去 —— 变异测试实测抓到过这个假绿。
 
 **产物级**验证不进默认 pytest（依赖打包产物）：`tests/_t_exe_behavior.py` 把
 EXE 复制到临时目录后以 `--headless --ready-file` 跑真进程，断言空主机 URI 400、
