@@ -64,7 +64,8 @@ def run_child(d, mode, kill_at=0, fail_at=0, fail_delete="", timeout=60,
     })
     try:
         return subprocess.run([sys.executable, str(CHILD)], env=env,
-                              capture_output=True, text=True, timeout=timeout)
+                              capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired as e:
         return subprocess.CompletedProcess([], -9, e.stdout or "",
                                            "timeout after %ss" % timeout)

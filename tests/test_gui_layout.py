@@ -104,7 +104,7 @@ def _run_probe(out_name, scaling=None, tag="gui_layout"):
     if scaling is not None:
         argv.append(str(scaling))
     p = subprocess.run(argv, cwd=str(ROOT), env=env, capture_output=True,
-                       text=True, timeout=120)
+                       text=True, encoding="utf-8", errors="replace", timeout=120)
     if p.returncode != 0 or not out.exists():
         pytest.fail("布局探针没跑起来（scaling=%s, rc=%s）\nstdout:\n%s\nstderr:\n%s"
                     % (scaling, p.returncode, p.stdout[-1500:], p.stderr[-1500:]))
@@ -136,8 +136,12 @@ def layout_factory():
 
 def test_key_regions_are_inside_window_and_ordered(layout):
     """主操作 → 范围声明 → 主体（左栏在右栏左边），且都在窗口里。"""
-    assert layout["window"] == [WIN_W, WIN_H], layout["window"]
+    # Windows runner 的屏幕常只有 1024x768，Tk 会把请求的 880x860 夹到约
+    # 880x678。宽度必须准确；高度只允许被屏幕夹小，不能大到超过设计尺寸。
+    # 后续断言一律用实测高度，低分辨率下验的仍是同一组布局不变量。
     w, h = layout["window"]
+    assert w == WIN_W, layout["window"]
+    assert 600 <= h <= WIN_H, layout["window"]
     ws = layout["states"]["collapsed"]["widgets"]
     by_role = {x["role"]: x for x in ws if x["role"]}
 
@@ -304,8 +308,9 @@ def test_layout_survives_font_scaling(layout_factory, scaling):
     「默认字号」用的是同一把尺子。控件按像素布局、文字按字体度量，缩放
     一变最容易出的事就是按钮被撑破、标签压住邻居 —— 上面六条正好都覆盖。
 
-    窗口尺寸固定 880x860（和默认档一样）：这正是要验的场景 —— 用户没有
-    更大的显示器，只是把字体调大了，界面不能因此散架。
+    窗口请求 880x860（和默认档一样）；低分辨率 runner 上 Tk 可能把高度夹小，
+    断言按实测高度复用同一组不变量。这正是要验的场景 —— 用户没有更大的
+    显示器，只是把字体调大了，界面不能因此散架。
     """
     data = layout_factory(scaling)
 

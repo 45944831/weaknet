@@ -51,7 +51,7 @@ def th():
         env.pop(support.SUBCOV_ENV, None)
     p = subprocess.run([sys.executable, str(PROBE), str(out)],
                        cwd=str(ROOT), env=env, capture_output=True, text=True,
-                       timeout=120)
+                       encoding="utf-8", errors="replace", timeout=120)
     if p.returncode != 0 or not out.exists():
         pytest.fail("主题探针没跑起来（rc=%s）\nstdout:\n%s\nstderr:\n%s"
                     % (p.returncode, p.stdout[-1500:], p.stderr[-1500:]))

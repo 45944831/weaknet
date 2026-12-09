@@ -2284,14 +2284,19 @@ def main():
     @step("left_ensure_visible_edges")
     def _():
         canvas = app.left_canvas
-        # 内容装得下时不该动视图
-        root.geometry("880x1600%s" % OFFSCREEN)
-        pump(root, 3)
-        canvas.yview_moveto(0.0)
-        before = canvas.yview()[0]
-        app._left_ensure_visible(app.mine_grid)
-        pump(root, 1)
-        fits = canvas.yview()[0] == before
+        # 内容装得下时不该动视图。低分辨率 runner 会把主窗高度夹到约 678px，
+        # 靠 geometry("880x1600") 制造「装得下」在 CI 上不成立；直接让视口
+        # 高度大于内容高度，测的仍是「total <= view_h 就早退」这一段逻辑。
+        real_h = canvas.winfo_height
+        try:
+            canvas.winfo_height = lambda: app.col_left.winfo_height() + 100
+            canvas.yview_moveto(0.0)
+            before = canvas.yview()[0]
+            app._left_ensure_visible(app.mine_grid)
+            pump(root, 1)
+            fits = canvas.yview()[0] == before
+        finally:
+            canvas.winfo_height = real_h
         # 画布自己出错时不能把调用方带崩（点开折叠卡片就会走到这儿）
         root.geometry("880x320%s" % OFFSCREEN)
         pump(root, 3)

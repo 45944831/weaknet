@@ -44,7 +44,7 @@ def build_snapshot():
     env.pop("WN_GUI_SHOT", None)          # 负对照不需要截图
     p = subprocess.run([sys.executable, str(HERE / "_gui_layout_probe.py"), str(out)],
                        cwd=str(ROOT), env=env, capture_output=True, text=True,
-                       timeout=120)
+                       encoding="utf-8", errors="replace", timeout=120)
     if p.returncode != 0 or not out.exists():
         print("探针没跑起来（rc=%s）\nstdout:\n%s\nstderr:\n%s"
               % (p.returncode, p.stdout[-1200:], p.stderr[-1200:]))
