@@ -19,6 +19,25 @@ import sys
 import urllib.request
 
 CTRL = "http://127.0.0.1:18899"
+
+# 前置同 _t_apk_api.py：进程被 ColorOS 冻结时 8899 仍在 LISTEN 但不响应，
+# 表现为静默超时；先唤醒并把 App 拉到前台再开始断言。
+ADB = r"C:/Program Files (x86)/Android/android-sdk/platform-tools/adb.exe"
+
+
+def _ensure_alive():
+    import subprocess
+    import time
+    for cmd in ("input keyevent KEYCODE_WAKEUP",
+                "am start -n com.weaknet.app/.MainActivity"):
+        subprocess.run([ADB, "shell", cmd], capture_output=True, timeout=20)
+    subprocess.run([ADB, "forward", "tcp:18899", "tcp:8899"],
+                   capture_output=True, timeout=20)
+    time.sleep(2.0)
+
+
+_ensure_alive()
+
 R = []
 
 

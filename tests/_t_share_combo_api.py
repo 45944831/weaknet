@@ -26,7 +26,9 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
-import weaknet as W  # noqa: E402
+import weaknet as W
+import wn_share as SH  # noqa: E402
+import wn_preset as P  # noqa: E402
 
 OK = []
 BAD = []
@@ -41,7 +43,7 @@ def check(name, cond, extra=""):
 def use_store(tag):
     """切到一份全新的空存储（模拟换了一台机器）"""
     p = pathlib.Path(tempfile.mkdtemp()) / ("weaknet_%s.json" % tag)
-    W._preset_files = lambda: [p]
+    P._preset_files = lambda: [p]
     W.G.user_presets = None
     W.G.combos = None
     W.G.inbox = {}
@@ -71,7 +73,7 @@ async def main():
         captured.update(payload)
         return {"ok": True, "name": "小李", "accepted": ["地铁通勤"], "pending": []}
 
-    W._post_share = fake_post
+    SH._post_share = fake_post
     peer = {"ip": "127.0.0.1", "port": 8900, "name": "小李"}
     res = await W.push_to_peer(peer, [], [combo_id])
     check("只推组合也推送成功", res.get("ok") is True, res.get("error"))
@@ -237,7 +239,7 @@ async def main():
         return {"ok": True, "name": "小李", "accepted": [],
                 "pending": [], "dropped": [{"name": "坏组合", "reason": "本机没有这一档"}]}
 
-    W._post_share = fake_post3
+    SH._post_share = fake_post3
     res_e = await W.push_to_peer(peer, [], [cid2])
     check("推送方收到 dropped 回执", bool(res_e.get("dropped")), res_e)
     check("推送方能看到是哪支组合",

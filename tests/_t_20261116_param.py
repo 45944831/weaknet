@@ -27,284 +27,35 @@
 限速精度用**稳态中位数**，阈值 ±8%（与 docs/precision.md 一致）；同时把
 avg 口径的偏差一并打印，用来证明「口径选择会改变结论」。
 本脚本只测量、不改产品代码。
+
+基础设施（api / 探针 / 统计 / 落盘）已外提到 ，本文件只留
+七个相位的测量逻辑与入口。全部名字仍在本模块命名空间可见， 的老用法不受影响。
 """
-import argparse
-import hashlib
 import json
 import os
-import re
-import statistics
-import subprocess
 import sys
-import time
+
+# 这些标准库原本就在本模块顶部 import，外部若写过 `P.time` 之类的用法要保持可用
+# （历史脚本里确实存在这类间接依赖），所以一并回导，保证符号集前后完全一致。
+import argparse      # noqa: F401
+import hashlib       # noqa: F401
+import re            # noqa: F401
+import statistics    # noqa: F401
+import subprocess    # noqa: F401
+import time          # noqa: F401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-import _t_apk_tun_real as T          # noqa: E402
-import _t_20261113_ab as A           # noqa: E402
-import device_premise                # noqa: E402
-
-try:
-    from perf import baseline as B
-except Exception:                    # pragma: no cover
-    B = None
-
-PKG = "com.weaknet.app"
-MB = 1024 * 1024
-OUTDIR = os.path.abspath(os.path.join(HERE, "..", "_tmp"))
-
-# 设备侧采样探针：100 ms 一次 stat，输出时间线。
-# 不用 wc -c（会把整个文件读一遍），stat -c %s 只取 inode 大小。
-PROBE = r"""#!/system/bin/sh
-# 用法: wn_param.sh <host> <port> <nbytes> <tag>
-# 输出: TL <ms> <bytes> 若干行；末尾 BYTES <total> <start> <end> <first>
-H=$1; P=$2; N=${3:-1048576}; TAG=${4:-0}
-O=/data/local/tmp/wn_param_${TAG}.bin
-rm -f $O
-now() { read U _ < /proc/uptime; echo "$U" | awk -F. '{printf "%d", $1*1000 + substr($2 "00", 1, 3)}'; }
-size() { S=$(stat -c %s $O 2>/dev/null); echo ${S:-0}; }
-S=$(now)
-SL="sleep 300.$$"
-{ printf 'GET @PATH@ HTTP/1.0\r\nHost: @HOST@\r\nUser-Agent: curl/8.0\r\nRange: bytes=0-%s\r\n\r\n' "$((N-1))"; $SL; } \
-  | timeout 300 nc $H $P > $O 2>/dev/null &
-BG=$!
-i=0; TF=0; last=-1
-while [ $i -lt 6000 ]; do
-  sleep 0.1
-  SZ=$(size)
-  if [ "$SZ" != "$last" ]; then echo "TL $(now) $SZ"; last=$SZ; fi
-  if [ "$SZ" -gt 0 ] && [ "$TF" = 0 ]; then TF=$(now); fi
-  if [ "$SZ" -ge "$N" ]; then break; fi
-  if [ "$SZ" = 0 ] && [ $i -ge 120 ]; then break; fi
-  kill -0 $BG 2>/dev/null || break
-  i=$((i+1))
-done
-E=$(now)
-kill $BG 2>/dev/null
-pkill -f "$SL" 2>/dev/null
-echo "BYTES $last $S $E $TF"
-""".replace("@PATH@", T.URL_PATH).replace("@HOST@", T.HOST)
-
-PHONE_SH = "/data/local/tmp/wn_param.sh"
-OUT = {}
-
-
-# ---------------------------------------------------------------- 基础设施
-def api(path, data=None, tries=4):
-    """带重试的控制接口。ColorOS 冻结后台 App 时会「积极拒绝」，此时拉前台。"""
-    for i in range(tries):
-        r = T.api(path, data)
-        if "error" not in r:
-            return r
-        if i == 0:
-            subprocess.run([T.ADB, "shell", "am start -n %s/.MainActivity" % PKG],
-                           capture_output=True, timeout=20)
-            subprocess.run([T.ADB, "forward", "tcp:18899", "tcp:8899"],
-                           capture_output=True, timeout=20)
-        time.sleep(1.0 + i)
-    return r
-
-
-def ensure_vpn(on, mtu=None):
-    for _ in range(6):
-        st = api("/api/status")
-        if "error" in st:
-            time.sleep(1.0)
-            continue
-        want = bool(on)
-        if bool(st.get("vpn_active")) == want:
-            if not want or st.get("mtu_ready"):
-                return True
-        body = {"enable": want}
-        if on and mtu:
-            body["mtu"] = mtu
-        api("/api/vpn", body)
-        time.sleep(1.2)
-    return False
-
-
-def wait_ready(timeout=25.0):
-    t0 = time.time()
-    while time.time() - t0 < timeout:
-        st = api("/api/status")
-        if st.get("vpn_active") and st.get("mtu_ready"):
-            return True, int((time.time() - t0) * 1000)
-        time.sleep(0.25)
-    return False, int((time.time() - t0) * 1000)
-
-
-def prof(st):
-    p = st.get("profile") or {}
-    keys = ("down_kbps", "up_kbps", "latency_up_ms", "latency_down_ms",
-            "jitter_ms", "loss_pct", "stall_ms", "disconnect_pct",
-            "timeout_pct", "dns_fail_pct")
-    return {k: p.get(k) for k in keys if k in p}
-
-
-def set_profile(**kw):
-    api("/api/profile", kw)
-    st = api("/api/status")
-    if not st.get("limit_on") and any(v for v in kw.values()):
-        api("/api/run", {"enable": True})
-        st = api("/api/status")
-    return st
-
-
-def push_probe():
-    p = subprocess.run([T.ADB, "shell", "cat > %s" % PHONE_SH],
-                       input=PROBE.encode(), capture_output=True, timeout=30)
-    T.sh("chmod 755 %s" % PHONE_SH, t=15)
-    return p.returncode == 0
-
-
-def cpu_ticks():
-    txt = T.sh("cat /proc/%s/stat 2>/dev/null" % A.pid()) or ""
-    if not txt:
-        return None
-    p = txt.rsplit(")", 1)[-1].split()
-    try:
-        return int(p[11]) + int(p[12])
-    except Exception:
-        return None
-
-
-def vm(key):
-    txt = T.sh("grep -E '%s' /proc/%s/status 2>/dev/null" % (key, A.pid())) or ""
-    m = re.search(r"(\d+)", txt)
-    return int(m.group(1)) if m else None
-
-
-def measure(nbytes, tag="p"):
-    """一次定长下载，返回总量 + 时间线 + 派生指标。"""
-    t0 = time.time()
-    raw = T.sh("%s %s %s %d %s" % (PHONE_SH, T.HOST, T.PORT, nbytes, tag), t=320)
-    wall_ms = int((time.time() - t0) * 1000)
-    tl, total, start, end, first = [], 0, 0, 0, 0
-    for ln in (raw or "").splitlines():
-        p = ln.split()
-        if not p:
-            continue
-        if p[0] == "TL" and len(p) >= 3:
-            try:
-                tl.append((int(p[1]), int(p[2])))
-            except ValueError:
-                pass
-        elif p[0] == "BYTES" and len(p) >= 3:
-            total = int(p[1])
-            start = int(p[2])
-            end = int(p[3])
-            first = int(p[4]) if len(p) > 4 else 0
-    dur = max(1, end - start)
-    avg = total * 8 / 1024.0 / (dur / 1000.0) if total else 0.0
-    # 稳态：丢掉开头 max(1.5 s, 25%)，避开令牌桶突发与 TCP 慢启动
-    warm = max(1500, int(dur * 0.25))
-    base = None
-    for t, sz in tl:
-        if t - start >= warm:
-            base = (t, sz)
-            break
-    if base and end > base[0] + 500:
-        steady = (total - base[1]) * 8 / 1024.0 / ((end - base[0]) / 1000.0)
-        steady_ms = end - base[0]
-        steady_pts = sum(1 for t, _ in tl if t >= base[0])
-    else:
-        steady, steady_ms, steady_pts = None, 0, 0
-    # 起始 200 ms 的瞬时速率（突发额度证据）
-    burst = None
-    for t, sz in tl:
-        if t - start >= 200:
-            burst = sz * 8 / 1024.0 / ((t - start) / 1000.0)
-            break
-    # 每两个采样点之间的瞬时速率，用来看抖动/卡顿
-    inst = []
-    for (t0_, s0), (t1_, s1) in zip(tl, tl[1:]):
-        if t1_ > t0_ and s1 >= s0:
-            inst.append(s1 - s0)
-    return {
-        "bytes": total, "dur_ms": dur, "wall_ms": wall_ms,
-        "avg_kbps": round(avg, 1),
-        "steady_kbps": round(steady, 1) if steady is not None else None,
-        "steady_ms": steady_ms, "steady_points": steady_pts,
-        "burst_200ms_kbps": round(burst, 1) if burst else None,
-        "first_byte_ms": (first - start) if (first and start) else None,
-        "timeline": [[t - start, sz] for t, sz in tl][:400],
-        "inst_samples": len(inst),
-        "raw_exit": (raw or "").strip().splitlines()[-1:] or [],
-    }
-
-
-def pull_sha(tag):
-    """把设备上的样本拉回 PC，剥掉响应头后算 sha256。tag 是字符串，
-    不能复用 T.pull_body（它的 %d 只接受数字）。"""
-    remote = "/data/local/tmp/wn_param_%s.bin" % tag
-    local = os.path.join(OUTDIR, "_pull_%s.bin" % tag)
-    os.makedirs(OUTDIR, exist_ok=True)
-    subprocess.run([T.ADB, "pull", remote, local], capture_output=True, timeout=180)
-    if not os.path.exists(local):
-        return None, 0
-    raw = open(local, "rb").read()
-    try:
-        os.remove(local)
-    except OSError:
-        pass
-    i = raw.find(b"\r\n\r\n")
-    body = raw[i + 4:] if i >= 0 else b""
-    return hashlib.sha256(body).hexdigest(), len(body)
-
-
-def stats_of(vals):
-    v = [x for x in vals if x is not None]
-    if not v:
-        return {"n": 0}
-    if B is not None:
-        s = B.stats(v)
-        return {k: (round(s[k], 2) if isinstance(s.get(k), float) else s.get(k))
-                for k in ("n", "median", "min", "max", "stdev", "cv_pct",
-                          "sem", "ci95_low", "ci95_high") if k in s}
-    return {"n": len(v), "median": round(statistics.median(v), 2),
-            "min": round(min(v), 2), "max": round(max(v), 2)}
-
-
-def dump(name, obj):
-    os.makedirs(OUTDIR, exist_ok=True)
-    p = os.path.join(OUTDIR, name)
-    with open(p, "w", encoding="utf-8") as f:
-        json.dump(obj, f, ensure_ascii=False, indent=2)
-    print("写入 " + p, flush=True)
-
-
-def rec(rows, name, ok, detail=""):
-    rows.append({"case": name, "ok": bool(ok), "detail": detail})
-    print(("PASS " if ok else "FAIL ") + name + ("  | " + detail if detail else ""),
-          flush=True)
-
-
-# ---------------------------------------------------------------- cfg
-SPEC_PATH = os.path.join(HERE, "..", "spec", "spec.json")
-FIELDS = ("down_kbps", "up_kbps", "latency_up_ms", "latency_down_ms",
-          "jitter_ms", "loss_pct", "stall_ms", "disconnect_pct",
-          "timeout_pct", "dns_fail_pct")
-
-
-def api_raw(path, data=None):
-    """返回 (HTTP 状态码, 解析后的 body)。非法输入要看状态码，不能用吞异常的封装。"""
-    import urllib.error
-    import urllib.request as U
-    body = json.dumps(data).encode() if data is not None else None
-    req = U.Request("http://127.0.0.1:18899" + path, data=body,
-                    method=("POST" if body else "GET"))
-    op = U.build_opener(U.ProxyHandler({}))
-    try:
-        with op.open(req, timeout=12) as r:
-            return r.status, json.loads(r.read() or b"{}")
-    except urllib.error.HTTPError as e:
-        try:
-            return e.code, json.loads(e.read() or b"{}")
-        except Exception:
-            return e.code, {}
-    except Exception as e:
-        return -1, {"error": str(e)}
+# 基础设施全部回导到本命名空间：外部脚本用  /  /  等。
+# 基础设施全部回导到本命名空间：外部脚本用 `P.api` / `P.T` / `P.measure` 等。
+from _t_param_infra import (        # noqa: E402,F401
+    A, B, FIELDS, MB, OUT, OUTDIR, PHONE_SH, PKG, PROBE, SPEC_PATH, T,
+    api, api_raw, cpu_ticks, device_premise, dump, ensure_vpn, measure,
+    prof, pull_sha, push_probe, rec, set_profile, stats_of, vm, wait_ready,
+)
+# RATES / BYTES_FOR / CURL_TT / _curl_first_byte_ms 仍在下方本文件内定义
+# （它们属于相位区的度量口径，不是「怎么和设备说话」的管道）。
 
 
 def phase_cfg(rows):
@@ -317,11 +68,12 @@ def phase_cfg(rows):
         key = it["key"]
         want = dict(defaults)
         want.update(it.get("params") or {})
+        # 两端同语义（weaknet.py select_scene / CtrlServer 的 applied 字段）：
+        # 未开测时「选场景」只记 pending、不落参数，status 读到的仍是上一次已
+        # 应用的值。所以要验「参数真的回读一致」，必须先把限速开着再选。
+        # 运行中选 direct 会把参数清空并让开关自动关闭 —— 这正是 want_limit。
+        api("/api/run", {"enable": True})
         api("/api/preset", {"key": key})
-        if key == "direct":
-            api("/api/run", {"enable": False})
-        else:
-            api("/api/run", {"enable": True})
         st = api("/api/status")
         got = prof(st)
         diffs = {k: [want.get(k), got.get(k)] for k in FIELDS
@@ -403,8 +155,19 @@ BYTES_FOR = {500: 640 * 1024, 1000: 1024 * 1024, 2000: 1536 * 1024,
 
 def phase_rate(rows, rounds=3):
     print("\n===== rate：限速采集精度 =====", flush=True)
-    ensure_vpn(True)
-    wait_ready()
+    if not ensure_vpn(True) or not wait_ready()[0] or rounds < 3:
+        rec(rows, "限速采集前提", False, "VPN/MTU 未就绪，或轮次少于 3")
+        OUT["rate"] = {}
+        return {}
+    references = {}
+    for r in RATES:
+        set_profile(down_kbps=0)
+        reference = measure(BYTES_FOR[r], tag="reference_%d" % r)
+        if not reference.get("complete"):
+            rec(rows, "限速采集基准", False, "完整正文基准不可用：%d" % r)
+            OUT["rate"] = {}
+            return {}
+        references[r] = reference["sha256"]
     samples = {r: [] for r in RATES}
     order = list(RATES)
     for rd in range(rounds):
@@ -419,6 +182,14 @@ def phase_rate(rows, rounds=3):
             m["limit_on"] = st.get("limit_on")
             m["mtu_ready"] = st.get("mtu_ready")
             m["round"] = rd
+            m["usable"] = (got == r and st.get("limit_on") is True
+                           and st.get("mtu_ready") is True
+                           and m.get("complete") is True
+                           and m.get("bytes") == BYTES_FOR[r]
+                           and m.get("sha256") == references[r]
+                           and m.get("steady_ms", 0) >= 2000
+                           and m.get("steady_points", 0) >= 10
+                           and m.get("steady_kbps") is not None)
             samples[r].append(m)
             print("  %5d kbps  rd%d  avg=%8.1f steady=%8.1f (%d pts) burst=%8.0f bytes=%d"
                   % (r, rd, m["avg_kbps"], m["steady_kbps"] or -1,
@@ -428,7 +199,7 @@ def phase_rate(rows, rounds=3):
 
     agg = {}
     for r in RATES:
-        ss = [x["steady_kbps"] for x in samples[r] if x["steady_kbps"]]
+        ss = [x["steady_kbps"] for x in samples[r] if x.get("usable")]
         av = [x["avg_kbps"] for x in samples[r] if x["avg_kbps"]]
         s_st, s_av = stats_of(ss), stats_of(av)
         dev_st = (100.0 * (s_st["median"] - r) / r) if s_st.get("median") else None
@@ -437,11 +208,12 @@ def phase_rate(rows, rounds=3):
                        "dev_steady_pct": round(dev_st, 2) if dev_st is not None else None,
                        "dev_avg_pct": round(dev_av, 2) if dev_av is not None else None,
                        "samples": samples[r]}
-        ok = dev_st is not None and abs(dev_st) <= 8.0
+        ok = len(ss) == rounds and dev_st is not None and abs(dev_st) <= 8.0
         rec(rows, "限速 %d kbps 稳态偏差 ±8%%" % r, ok,
             "steady=%s dev=%+.2f%% | avg dev=%+.2f%% ci95=[%s, %s]"
             % (s_st.get("median"), dev_st or 0, dev_av or 0,
-               s_st.get("ci95_low"), s_st.get("ci95_high")))
+               s_st.get("ci95_low"), s_st.get("ci95_high"))
+            + " | usable=%d/%d" % (len(ss), rounds))
     OUT["rate"] = agg
     return agg
 
@@ -468,51 +240,82 @@ def _curl_first_byte_ms(n=8):
     return vals
 
 
+def require_device(rows, phase, on=True):
+    ok = ensure_vpn(on) and (not on or wait_ready()[0])
+    if not ok:
+        rec(rows, phase + "采集前提", False, "VPN 状态或 MTU 就绪检查失败")
+    return ok
+
+
 def phase_delay(rows):
     """首字节时延注入精度。
 
-    口径（2026-11-17 换真机后修正）：新建连接首字节要付 TCP 握手 + TLS 握手 +
-    请求-响应多段往返，而延迟是**逐包**注入的，所以首字节增量与设定值成
-    线性关系但斜率 k>2（实测 k≈3.2 = 建连往返跳数）。硬编码「2 跳」会把
-    准确的注入误判成「放大/偏小」。改为过原点最小二乘拟合 k，用 R² 检验
-    线性度——这既能确认注入真实生效，又对协议差异/基线噪声鲁棒。
+    口径（2026-12-10 改为设备端 nc 探针）：新建连接首字节要付建连往返，而
+    延迟是**逐包**注入的，所以首字节增量与设定值成线性关系但斜率 k>1。
+    用设备侧 wn_param.sh 的 first_byte（stat 轮询到首字节的时刻 − 起始时刻）
+    作主判据：它走的就是被测 TUN 链路，不需要公网 HTTPS 可达，curl 的
+    `%{time_starttransfer}` 在外网不可达时拿不到样本（n=0），会让整个相位
+    假失败。过原点最小二乘拟合 k，用 R² 检验线性度；k∈[2,5] 且 R²≥0.95
+    的阈值沿用原口径（nc 探针k≈2.1，落在区间内）。
 
-    主判据用 curl 精确计时；原始 nc 首字节一并落盘作参考，不参与判定。
+    curl 精确计时保留为参考口径落盘，不参与判定。
     """
-    print("\n===== delay：首字节时延增量（curl 精确口径）=====", flush=True)
-    ensure_vpn(True)
-    wait_ready()
-    cases = [(0, 0), (50, 50), (100, 100), (150, 150), (300, 300), (100, 20)]
+    print("\n===== delay：首字节时延增量（设备端 nc 探针）=====", flush=True)
+    if not require_device(rows, "时延"):
+        return
+    # 低→高排序：300+300 切回 100+20 时，延迟队列里排着的高延迟包尚未发完，
+    # 首字节会带上一次档位的残留（实测 100+20 从 400ms 漂到 650ms，把 R²
+    # 从 0.99 拉到 0.88）。升序跑完单调档，再把 100+20 放在低档区，可避开
+    # 唯一的降档切换。
+    cases = [(0, 0), (100, 20), (50, 50), (100, 100), (150, 150), (300, 300)]
     res = {}
     for up, down in cases:
         st = set_profile(latency_up_ms=up, latency_down_ms=down)
-        time.sleep(0.4)
-        cv = _curl_first_byte_ms(n=8)
-        med = statistics.median(cv) if cv else None
-        # 参考口径：nc 首字节（仅落盘，不判定）
+        # 回读确认参数已生效再采：set_profile 只发控制请求，0.4s 固定等待
+        # 在降档/高延迟场景下不够，确认回读可避免「参数还没应用就测量」。
+        p = (st.get("profile") or {})
+        if p.get("latency_up_ms") != up or p.get("latency_down_ms") != down:
+            for _ in range(10):
+                time.sleep(0.3)
+                st = api("/api/status")
+                p = (st.get("profile") or {})
+                if p.get("latency_up_ms") == up and p.get("latency_down_ms") == down:
+                    break
+        time.sleep(0.6)
+        # 5 次取中位数：设备侧 nc 的 first_byte 有 ~100ms 抖动，3 样本时
+        # R² 实测最低到 0.9648（阈值 0.95，余量过窄），5 样本可把拟合压稳。
+        echo_ok = (p.get("latency_up_ms") == up and p.get("latency_down_ms") == down
+                   and st.get("vpn_active") is True and st.get("mtu_ready") is True
+                   and (not (up or down) or st.get("limit_on") is True))
         nv = []
-        for i in range(3):
+        for i in range(5):
             m = measure(2048, tag="d%d_%d_%d" % (up, down, i))
-            if m["first_byte_ms"] is not None:
+            if echo_ok and m.get("complete") and m["first_byte_ms"] is not None:
                 nv.append(m["first_byte_ms"])
+        rec(rows, "时延 %d+%d 五轮完整样本" % (up, down), len(nv) == 5,
+            "有效 %d/5，参数与 VPN 回读=%s" % (len(nv), echo_ok))
+        med = statistics.median(nv) if nv else None
+        # curl 参考口径：仅落盘、不判定（当前环境公网 HTTPS 不可达时 cv 为空）
+        cv = _curl_first_byte_ms(n=8)
         res["%d_%d" % (up, down)] = {
-            "up": up, "down": down, "curl_ms": cv, "curl_median": med,
-            "nc_first_byte_ms": nv, "limit_on": st.get("limit_on")}
-        print("  up=%3d down=%3d -> curl 中位 %s ms (n=%d) | nc %s"
-              % (up, down, round(med) if med else None, len(cv),
-                 [round(x) for x in nv]), flush=True)
+            "up": up, "down": down, "nc_first_byte_ms": nv, "nc_median": med,
+            "curl_ms": cv, "curl_median": (statistics.median(cv) if cv else None),
+            "limit_on": st.get("limit_on")}
+        print("  up=%3d down=%3d -> nc 中位 %s ms (n=%d) | curl 参考 %d 样本"
+              % (up, down, round(med) if med else None, len(nv), len(cv)),
+              flush=True)
 
-    base = res["0_0"]["curl_median"]
+    base = res["0_0"]["nc_median"]
     per_rtt = {}
     if base is None:
         rec(rows, "时延注入线性度可测", False, "基线无有效样本")
     else:
         xs, ys = [], []
         for k, v in res.items():
-            if k == "0_0" or v["curl_median"] is None:
+            if k == "0_0" or v["nc_median"] is None:
                 continue
             x = v["up"] + v["down"]
-            y = v["curl_median"] - base
+            y = v["nc_median"] - base
             xs.append(x)
             ys.append(y)
             got = y / 2.0
@@ -524,8 +327,9 @@ def phase_delay(rows):
             ssr = sum((b - kfit * a) ** 2 for a, b in zip(xs, ys))
             sst = sum((b - ybar) ** 2 for b in ys)
             r2 = 1 - ssr / sst if sst else 1.0
-            ok = 2.0 <= kfit <= 5.0 and r2 >= 0.95
-            rec(rows, "时延注入线性度（curl）", ok,
+            ok = (all(len(v["nc_first_byte_ms"]) == 5 for v in res.values())
+                  and len(xs) == len(cases) - 1 and 2.0 <= kfit <= 5.0 and r2 >= 0.95)
+            rec(rows, "时延注入线性度（nc 探针）", ok,
                 "Δ≈%.2f×(up+down) R²=%.4f（k∈[2,5] 且 R²≥0.95）" % (kfit, r2))
             per_rtt["_fit"] = {"k": kfit, "r2": r2, "ok": ok}
             print("  拟合 Δ=%.2f×(up+down) R²=%.4f → %s"
@@ -537,11 +341,11 @@ def phase_delay(rows):
 # ---------------------------------------------------------------- mtu
 def phase_mtu(rows):
     print("\n===== mtu：档位/MSS/就绪窗口 =====", flush=True)
-    ensure_vpn(False)
+    if not require_device(rows, "MTU 关闭", False):
+        return
     api("/api/preset", {"key": "direct"})
     res = []
     for tier in (1280, 1500, 9000, 16384):
-        t0 = time.time()
         r = api("/api/vpn", {"enable": True, "mtu": tier})
         st0 = api("/api/status")
         ok_ready, ms = wait_ready()
@@ -551,7 +355,7 @@ def phase_mtu(rows):
         st = api("/api/status")
         mss = st.get("mss")
         rec(rows, "MTU %d 生效" % tier,
-            tun_mtu == tier and st.get("effective_mtu") == tier and mss == tier - 40,
+            ok_ready and tun_mtu == tier and st.get("effective_mtu") == tier and mss == tier - 40,
             "resp.ready=%s resp.effective=%s tun=%s status.mss=%s 就绪 %d ms"
             % (r.get("ready"), r.get("effective_mtu"), tun_mtu, mss, ms))
         res.append({"tier": tier, "resp": r, "status_at_resp": {
@@ -563,7 +367,9 @@ def phase_mtu(rows):
 
     # 非法档
     st = api("/api/vpn", {"enable": True, "mtu": 1500})
-    wait_ready()
+    if not wait_ready()[0]:
+        rec(rows, "非法 MTU 测试前提", False, "基准 VPN 未就绪")
+        return
     before = (T.sh("ip addr show tun0 2>/dev/null | grep -o 'mtu [0-9]*'") or "")
     bad = api("/api/vpn", {"enable": True, "mtu": 1501})
     after = (T.sh("ip addr show tun0 2>/dev/null | grep -o 'mtu [0-9]*'") or "")
@@ -578,10 +384,11 @@ def phase_mtu(rows):
 # ---------------------------------------------------------------- premise
 def phase_premise(rows):
     print("\n===== premise：设备前提快照 =====", flush=True)
-    ensure_vpn(False)
+    if not require_device(rows, "设备快照关闭", False):
+        return
     off = device_premise.snapshot()
-    ensure_vpn(True)
-    wait_ready()
+    if not require_device(rows, "设备快照开启"):
+        return
     on = device_premise.snapshot()
     OUT["premise"] = {"vpn_off": off, "vpn_on": on}
     print("  off: " + json.dumps(off, ensure_ascii=False), flush=True)
@@ -608,21 +415,27 @@ def phase_integrity(rows):
     """
     print("\n===== integrity：定长下载完整性 =====", flush=True)
     n = 8 * MB
-    ensure_vpn(False)
+    if not require_device(rows, "完整性直连", False):
+        return
     api("/api/preset", {"key": "direct"})
     api("/api/run", {"enable": False})
     d = measure(n, tag="sha_direct")
     direct_sha, direct_len = pull_sha("sha_direct")
-    rec(rows, "直连 8MB 正文收满", direct_len == n,
+    rec(rows, "直连 8MB 正文收满", d.get("complete") and direct_len == n
+        and direct_sha == d.get("sha256"),
         "总字节=%d 正文=%d 吞吐=%.1f kbps sha=%s"
         % (d["bytes"], direct_len, d["avg_kbps"], (direct_sha or "")[:16]))
 
-    ensure_vpn(True)
-    wait_ready()
-    set_profile(down_kbps=4000)
+    if not require_device(rows, "完整性限速"):
+        return
+    st = set_profile(down_kbps=4000)
     lim = measure(n, tag="sha_limit")
     sha_l, lim_len = pull_sha("sha_limit")
-    same = (direct_sha == sha_l) and (direct_len == lim_len == n)
+    same = (d.get("complete") and lim.get("complete")
+            and st.get("limit_on") is True
+            and (st.get("profile") or {}).get("down_kbps") == 4000
+            and direct_sha == sha_l == lim.get("sha256") == d.get("sha256")
+            and direct_len == lim_len == n)
     rec(rows, "限速 4000 kbps 8MB sha 一致", same,
         "正文=%d 稳态=%.1f kbps sha=%s vs %s"
         % (lim_len, lim["steady_kbps"] or 0, (direct_sha or "")[:16],
@@ -638,8 +451,8 @@ def phase_integrity(rows):
 # ---------------------------------------------------------------- resource
 def phase_resource(rows):
     print("\n===== resource：采集自身的 CPU/RSS =====", flush=True)
-    ensure_vpn(True)
-    wait_ready()
+    if not require_device(rows, "资源"):
+        return
     # 空闲 5 s
     c0, r0 = cpu_ticks(), vm("VmRSS")
     time.sleep(5)
@@ -661,7 +474,7 @@ def phase_resource(rows):
                        "cpu_ms_per_mb": round(per_mb, 2) if per_mb else None,
                        "steady_kbps": m["steady_kbps"]}
     rec(rows, "空闲 5s CPU 可采集", idle_ms is not None, "cpu=%.0f ms / 5s" % (idle_ms or -1))
-    rec(rows, "运行 CPU/MB 可采集", per_mb is not None,
+    rec(rows, "运行 CPU/MB 可采集", per_mb is not None and m.get("complete") is True,
         "%.1f ms/MB，RSS %s→%s KB，HWM %s KB" % (per_mb or -1, r0, r2, hwm2))
 
 
@@ -680,6 +493,10 @@ def main():
                    "host": T.HOST, "path": T.URL_PATH}
     print("apk=%s" % OUT["meta"]["apk"], flush=True)
 
+    # 防息屏（见 _t_apk_tun_real.keep_awake）：息屏会让 ColorOS 冻结进程，控制口
+    # 无法 accept，七相位长跑会在中途出现「接口无响应」的假失败。
+    T.keep_awake()
+
     # adb 服务端在长命令之间会被回收，转发随之丢失：入口处显式重建 + 预热。
     subprocess.run([T.ADB, "shell", "am start -n %s/.MainActivity" % PKG],
                    capture_output=True, timeout=20)
@@ -694,23 +511,25 @@ def main():
     print("status version=%s" % st.get("version"), flush=True)
 
     rows = []
-    if a.phase in ("all", "cfg"):
-        phase_cfg(rows)
-    if a.phase in ("all", "rate"):
-        phase_rate(rows, rounds=a.rounds)
-    if a.phase in ("all", "delay"):
-        phase_delay(rows)
-    if a.phase in ("all", "mtu"):
-        phase_mtu(rows)
-    if a.phase in ("all", "premise"):
-        phase_premise(rows)
-    if a.phase in ("all", "integrity"):
-        phase_integrity(rows)
-    if a.phase in ("all", "resource"):
-        phase_resource(rows)
-
-    api("/api/vpn", {"enable": False})
-    api("/api/preset", {"key": "direct"})
+    try:
+        phases = {"cfg": phase_cfg, "rate": lambda r: phase_rate(r, rounds=a.rounds),
+                  "delay": phase_delay, "mtu": phase_mtu, "premise": phase_premise,
+                  "integrity": phase_integrity, "resource": phase_resource}
+        for name, phase in phases.items():
+            if a.phase in ("all", name):
+                phase(rows)
+    except Exception as exc:
+        rec(rows, "采集异常", False, repr(exc))
+    finally:
+        for path, body in (("/api/vpn", {"enable": False}),
+                           ("/api/run", {"enable": False}),
+                           ("/api/preset", {"key": "direct"})):
+            try:
+                result = api(path, body)
+                if "error" in result:
+                    rec(rows, "采集收尾 " + path, False, str(result["error"]))
+            except Exception as exc:
+                rec(rows, "采集收尾 " + path, False, repr(exc))
     OUT["checks"] = rows
     OUT["summary"] = {"total": len(rows),
                       "pass": sum(1 for r in rows if r["ok"]),

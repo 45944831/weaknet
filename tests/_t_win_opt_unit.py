@@ -46,8 +46,10 @@ def rec(name, ok, detail=""):
 def a1():
     c = W._TCP_PID_MAP_CACHE
     calls = []
-    real = W._tcp_rows
-    W._tcp_rows = lambda: (calls.append(1), real())[1]
+    import wn_base as WB
+    # _tcp_rows 定义在 wn_base 的 if IS_WIN 块；wn_proc 用 B._tcp_rows 求值
+    real = WB._tcp_rows
+    WB._tcp_rows = lambda: (calls.append(1), real())[1]
     try:
         c["at"] = 0.0
         c["map"] = {}
@@ -65,7 +67,7 @@ def a1():
             "扫描次数 首次=%d TTL内=%d 过期后=%d force后=%d（期望 1/1/2/3）"
             % (n1, n2, n3, n4))
     finally:
-        W._tcp_rows = real
+        WB._tcp_rows = real
         c["at"] = 0.0
         c["map"] = {}
 

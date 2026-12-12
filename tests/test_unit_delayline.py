@@ -13,6 +13,8 @@ import time
 import pytest
 
 import weaknet as W
+import wn_data as D  # noqa: E402
+import wn_http as H  # noqa: E402
 from support import run_async
 
 pytestmark = pytest.mark.unit
@@ -290,13 +292,16 @@ def test_pipe_immediate_eof_does_not_raise_or_leak(monkeypatch):
     """
     consumers = []
 
-    class _Recorder(W.DelayLine):
+    class _Recorder(D.DelayLine):
         def start(self):
             super().start()
             consumers.append(self.task)
             return self
 
-    monkeypatch.setattr(W, "DelayLine", _Recorder)
+    monkeypatch.setattr(D, "DelayLine", _Recorder)
+    # wn_http 的 http_keepalive_relay 也 import 了一份 DelayLine 副本，
+    # 只打 D 会让它仍用真类 —— 门禁 _t_patch_runtime 会把这个求值点列出来。
+    monkeypatch.setattr(H, "DelayLine", _Recorder)
 
     class _Reader:
         async def read(self, n):
@@ -369,7 +374,7 @@ def test_pipe_uses_current_gen_for_later_blocks(monkeypatch):
     """
     seen = []
 
-    class _RecordingSubmit(W.DelayLine):
+    class _RecordingSubmit(D.DelayLine):
         # reorder 是后加的形参（乱序注入点）：测试替身必须跟着签名走，
         # 否则 pipe() 一传关键字就 TypeError —— 这类失败与被测逻辑无关，
         # 却会让整条用例变红，比没有用例更误导。
@@ -377,7 +382,8 @@ def test_pipe_uses_current_gen_for_later_blocks(monkeypatch):
             seen.append(gen)
             return await super().submit(data, delay, gen, reorder=reorder)
 
-    monkeypatch.setattr(W, "DelayLine", _RecordingSubmit)
+    monkeypatch.setattr(D, "DelayLine", _RecordingSubmit)
+    monkeypatch.setattr(H, "DelayLine", _RecordingSubmit)
 
     class _SwitchReader:
         def __init__(self):
@@ -522,7 +528,8 @@ def test_aclose_timeout_marks_dead_and_reaps():
         # delay 必须 > 0：零延迟且队列空闲时 submit 会直接同步写出，
         # 卡在 drain 里的就是测试自己，而不是投递协程
         await dl.submit(b"late", 0.01, W.G.gen)
-        await dl.aclose(timeout=0.05)
+        with pytest.raises(TimeoutError, match="did not drain"):
+            await dl.aclose(timeout=0.05)
         return dl.dead, t.done()
 
     dead, done = run_async(go())

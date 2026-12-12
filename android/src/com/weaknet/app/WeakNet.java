@@ -62,6 +62,7 @@ public class WeakNet {
     public final Set<Object> active = Collections.synchronizedSet(new HashSet<Object>());
 
     public long startedAt = System.currentTimeMillis();
+    public final long startedMono = MonoClock.millis();
 
     // ---- 本次测试会话（报告口径）----
     //
@@ -71,10 +72,21 @@ public class WeakNet {
     // 「开启」时打一份基线，报告只读增量；同一次测试内切场景不重置。
     public volatile int testSeq = 0;          // 会话号，0 = 还没开始过测试
     public volatile long testStartedAt = 0L;   // 会话开始的墙上时间（毫秒）
-    private int testBaseTotal = 0;
-    private long testBaseUp = 0L;
-    private long testBaseDown = 0L;
-    private final Map<String, Integer> testFaultBase = new HashMap<String, Integer>();
+    private final TransferMetrics transfer = new TransferMetrics(bytesUp, bytesDown);
+    private final SessionTracker session = new SessionTracker();
+
+    public void recordBytes(boolean up, long n, String stage) { transfer.record(up, n, stage); }
+    public void recordWritten(boolean up, long n) { transfer.written(up, n); }
+    public Map<String, Map<String, Long>> metricsSnapshot() { return transfer.capture().stages; }
+    TransferMetrics.Snapshot transferSnapshot() { return transfer.capture(); }
+
+    private void recordScene() { session.scene(profile, presetKey); }
+    private void endSession() {
+        session.end(connTotal.get(), connActive.get(), transfer.capture(), faultSnapshot());
+    }
+    private Map<String, Integer> faultSnapshot() {
+        synchronized (faultCum) { return new LinkedHashMap<String, Integer>(faultCum); }
+    }
 
     /** 五类故障的累计计数：事件环形缓冲只有 300 条，长测时早期故障会被挤掉 */
     public final Map<String, Integer> faultCum = new HashMap<String, Integer>();
@@ -191,7 +203,7 @@ public class WeakNet {
     public void log(String type, String msg) {
         String t = new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date());
         synchronized (events) {
-            events.add(new String[]{t, type, msg});
+            events.add(new String[]{t, type, msg, session.open ? String.valueOf(testSeq) : "0"});
             while (events.size() > 300) events.remove(0);
         }
         // 故障类在落事件时就累计：报告阶段不能再从 300 条环形缓冲重算，
@@ -218,42 +230,19 @@ public class WeakNet {
     public synchronized void beginSession() {
         testSeq++;
         testStartedAt = System.currentTimeMillis();
-        testBaseTotal = connTotal.get();
-        testBaseUp = bytesUp.get();
-        testBaseDown = bytesDown.get();
-        synchronized (faultCum) {
-            testFaultBase.clear();
-            testFaultBase.putAll(faultCum);
-        }
+        session.begin(testSeq, testStartedAt, connTotal.get(), transfer.capture(), faultSnapshot());
         log("config", "测试会话 #" + testSeq + " 开始（报告只统计本次增量）");
+        recordScene();
     }
 
-    /** 本次测试的增量快照；还没开始过测试时返回 null（老逻辑兜底）。 */
-    public Map<String, Object> sessionMap() {
-        if (testSeq <= 0) return null;
-        int seq = testSeq;
-        long started = testStartedAt;
-        Map<String, Object> m = new LinkedHashMap<String, Object>();
-        m.put("seq", Integer.valueOf(seq));
-        m.put("started_at", Long.valueOf(started / 1000));
-        m.put("elapsed", Long.valueOf(Math.max(0L,
-                (System.currentTimeMillis() - started) / 1000)));
-        m.put("total", Integer.valueOf(Math.max(0, connTotal.get() - testBaseTotal)));
-        m.put("up", Long.valueOf(Math.max(0L, bytesUp.get() - testBaseUp)));
-        m.put("down", Long.valueOf(Math.max(0L, bytesDown.get() - testBaseDown)));
-        m.put("bypass", Integer.valueOf(0));     // Android 没有按进程旁路统计
-        Map<String, Object> faults = new LinkedHashMap<String, Object>();
-        synchronized (faultCum) {
-            for (String k : FAULT_TYPES) {
-                Integer cur = faultCum.get(k);
-                Integer base = testFaultBase.get(k);
-                faults.put(k, Integer.valueOf(Math.max(0,
-                        (cur == null ? 0 : cur.intValue())
-                                - (base == null ? 0 : base.intValue()))));
-            }
-        }
-        m.put("faults", faults);
-        return m;
+    public synchronized Map<String, Object> sessionMap() {
+        return sessionMap(transfer.capture());
+    }
+    synchronized Map<String, Object> sessionMap(TransferMetrics.Snapshot writes) {
+        return session.snapshot(connTotal.get(), connActive.get(), writes, faultSnapshot());
+    }
+    static Map<String, Object> deepCopyMap(Map<String, Object> source) {
+        return SessionTracker.deepCopyMap(source);
     }
 
     public synchronized void setProfile(Profile p, String key) {
@@ -273,6 +262,7 @@ public class WeakNet {
         // 早期版本在这里按「场景有没有限制」推断开关，结果是点一下场景按钮就等于
         // 静默开始了弱网测试——用户要的是「选好场景，点开始才生效」。
         if (p.hasLimits()) lastProfile = p.copy();   // 记住最后一次生效的场景，供「再次开启」复原
+        recordScene();
         profileGen++;                       // 唤醒/打断黑洞等长时间挂起
         // 原地更新速率：已在途连接持有的正是这两个桶，切换/停止后立刻生效
         upBucket.setKbps(p.upKbps);
@@ -365,6 +355,7 @@ public class WeakNet {
      */
     public synchronized void setLimitOn(boolean on, Profile restore) {
         boolean wasOn = limitOn;
+        if (!on) endSession();
         // 总开关一动，暂停就失去意义：暂停快照必须清掉。
         // 否则「暂停 → 停止 → 再开始」会带着 paused=true 起来，界面显示「已暂停」、
         // 按钮显示暂停态，而实际参数已经施加、流量正在被限速 —— 状态与事实相反。
@@ -475,7 +466,7 @@ public class WeakNet {
         String cid = comboId;
         int step = comboStep;
         long remain = (cid != null && comboDeadline > 0)
-                ? Math.max(0L, comboDeadline - System.currentTimeMillis()) : 0L;
+                ? Math.max(0L, comboDeadline - MonoClock.millis()) : 0L;
         Profile snap = profile.copy();
         stopComboLocked();               // 组合线程先停，别让它在暂停期间继续改参数
         setProfile(new Profile(), presetKey);   // 参数撤掉 → 流量回到直连
@@ -737,7 +728,7 @@ public class WeakNet {
                         // 30s 段第 12s 暂停、恢复只等 12s 就跳段 —— 与 Windows 相反。
                         waitMs = PauseState.remainWait(remain, full);
                         remain = 0;              // 只有起步段带剩余，往后各段整段走
-                        comboDeadline = System.currentTimeMillis() + waitMs;
+                        comboDeadline = MonoClock.millis() + waitMs;
                         // 直接 setProfile，不走 selectScene：那是「手动切场景」的入口，
                         // 会把正在跑的自己给停掉
                         setProfile(p, key);
@@ -792,11 +783,11 @@ public class WeakNet {
      * @return true = 睡满了；false = 被抢占，调用方应直接收工
      */
     private boolean sleepOwning(long ms, String key) {
-        long end = System.currentTimeMillis() + Math.max(0, ms);
+        long end = MonoClock.millis() + Math.max(0, ms);
         while (true) {
             // 三项准入条件同一把锁里判断，避免校验后被切场景/暂停抢占（历史竞态 bug）
             if (!pauseState.comboAllowed(key, presetKey, limitOn)) return false;
-            long left = end - System.currentTimeMillis();
+            long left = end - MonoClock.millis();
             if (left <= 0) return true;
             try {
                 Thread.sleep(Math.min(200, left));
@@ -866,10 +857,10 @@ public class WeakNet {
      */
     public boolean sleepInterruptible(long ms) {
         int gen = profileGen;
-        long end = System.currentTimeMillis() + Math.max(0, ms);
+        long end = MonoClock.millis() + Math.max(0, ms);
         while (true) {
             if (profileGen != gen) return true;
-            long left = end - System.currentTimeMillis();
+            long left = end - MonoClock.millis();
             if (left <= 0) return false;
             try {
                 Thread.sleep(Math.min(200, left));

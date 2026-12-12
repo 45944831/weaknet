@@ -12,6 +12,30 @@ py -3 -m pytest -m integration -q  # 只跑真实 socket 链路
 
 分层标记定义在 `pytest.ini`：`unit` / `integration` / `perf` / `device`。
 
+### 按区域拆开的用例文件（2026-12-09）
+
+下面这些组原来各是一个大文件，现已按分节拆成兄弟文件。**本文其他地方提到的主文件名
+仍然指整组**，例如「系统代理的异常分支在 `test_unit_sysproxy.py`」说的是这一组，
+不一定就在主文件里：
+
+| 主文件（保留） | 兄弟文件 | 共享辅助 |
+|---|---|---|
+| `test_gui_callbacks.py` | `test_gui_cb_{scenes,combo,notes_share,usb,scope,params,startup,window,defensive}.py` | `_cb_probe.py`、`conftest.py` 的 `cb` |
+| `test_report_gen.py` | `test_report_gen_{redact,regress}.py` | `_report_gen_support.py` |
+| `test_unit_sysproxy.py` | `test_unit_sysproxy_{pac,edges}.py` | `_sysproxy_fakes.py` |
+| `test_unit_engine.py` | `test_unit_engine_protocol.py` | 各自自带辅助 |
+| `test_unit_usb_phone.py` | `test_unit_usb_phone_{takeover,watch}.py` | `_usb_fakes.py` |
+| `test_integration_share_engine.py` | `test_integration_share_engine_{push,discovery}.py` | `_share_engine_support.py` |
+| `test_unit_keepalive_relay.py` | `test_unit_keepalive_relay_recovery.py` | `_keepalive_relay_support.py` |
+| `test_integration_keepalive.py` | `test_integration_keepalive_inject.py` | `_keepalive_support.py` |
+| `test_unit_usb_takeover.py` | `test_unit_usb_takeover_{recovery,residue}.py` | `_usb_takeover_support.py` |
+| `test_unit_share.py` | `test_unit_share_{rules,discovery}.py` | `_share_unit_support.py` |
+| `test_integration_ctrl.py` | `test_integration_ctrl_{malformed,regress}.py` | `_ctrl_support.py` |
+
+`tests/_t_expect.py` 的 `SOURCES` 登记的是每个实际文件；拆完只改主文件不改兄弟文件
+会触发 X1。夹具从 `_*.py` 模块 import 进 `test_*.py` 会被 ruff 误判 F811/F401，
+已在 `ruff.toml` 定点豁免。
+
 耗时不是一个固定值：**最慢的单项是
 `test_integration_concurrency.py::test_profile_swap_never_exposes_empty_dict`，
 它要跑 400 次「切场景 + 等事件循环回话」，实测 16~28 秒，完全看当时机器负载**。
@@ -31,20 +55,27 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 `report_gen.py` 等），排除 `tests/` 与 `tools/`。不排除的话测试代码自己
 覆盖自己，总数会从 60% 虚高到 72%，看不出真正的盲区。
 
-2026-12-09 基线：生产模块 **92.11%**（含分支，1366 passed / 2 skipped / 24 deselected）。
-占比略降是因为这一轮新增的 `weaknet_gui.py` 覆盖分母随 GUI 修复增加；核心模块
-`weaknet.py` 93.13%、`weaknet_gui.py` 94.49%、`report_gen.py` 98.13%（均较上轮持平或上升）。
+**当前实测（2026-12-11 补测后重采）：生产模块 92.70%**（含分支，8206 语句 + 2472 分支，
+1411 passed / 2 skipped / 24 deselected；11 个沙箱守卫/flaky 失败单独重跑全过）。
+历史基线：2026-12-09 为 92.11%（1366 passed），拆分后 92.32%（1398 passed）——
+本轮补测把三个纯逻辑缺口模块拉满，再升 0.38 个点。
+CI 的 `unit-tests` job 用 `--cov-fail-under=90` 防倒退；当前 92.70% 留了 2.7 个点余量。
 
-采集审计后（1372 passed）：核心三模块 `weaknet.py` 93%、`weaknet_gui.py` 95%、
-`report_gen.py` 98%，与上一轮持平 —— 本轮是**记账正确性**修复而非覆盖率补齐，
-新增的 7 条用例守的是「数字对不对」而不是「代码跑没跑到」。
-CI 的 `unit-tests` job 用 `--cov-fail-under=90` 防倒退；补测把实测值推上去之后再抬门槛。
+> **拆分后模块基准变了，别再按旧文件名读这张表。** `weaknet.py` 已从整块引擎降为
+> **47 行门面（93.88%）**，业务分散到 26 个 `wn_*.py`。2026-12-11 补测三个纯逻辑
+> 模块（`tests/test_engine_entry_coverage.py`，13 个用例）：
+> `wn_ports.py` 80% → **100%**、`wn_serve.py` 79% → **99%**、`wn_store.py` 88% → **97%**。
+> 补的是端口探测异常回退、启动失败清理/端口顺延/信号兜底、POSIX 锁与事务超时——
+> 都是正常路径走不到、但能用 monkeypatch 稳定触发的分支。
+> 当前仍较低的是 `usb_phone.py` 82.82%、`gui/notes.py` 84%、`gui/usb.py` 89%、
+> `gui/share.py` 88%、`weaknet_gui.py` 90%；这些缺口多是**真机 adb / 真窗口几何 /
+> 防御性 except 兜底**，硬补会引入脆弱测试（断言打在 mock 上），保持现状（见下节）。
 
-盲区剩在**必须接真机、真进程或真调系统 API** 的地方：`usb_phone.py` 84%
-（adb 与手机代理，见下节）、`gui_usb.py` 88%、`gui_notes.py` 84%、
-`gui_theme.py` 93%（DWM 改标题栏那条 `except` 与 `tk.TclError` 兜底跑不到）。
-核心引擎 `weaknet.py` 92%、`weaknet_gui.py` 95%、`report_gen.py` 98%、
-`gui_share.py` 88%。
+盲区剩在**必须接真机、真进程或真调系统 API** 的地方：`usb_phone.py` 82.82%
+（adb 与手机代理，见下节）、`gui/usb.py` 89%、`gui/notes.py` 84%、
+`gui/share.py` 88%、`gui/theme.py` 90%（DWM 改标题栏那条 `except` 与 `tk.TclError` 兜底跑不到）。
+`wn_serve.py` 已从 79% 补到 99%，仅剩信号处理的一处边缘分支未覆盖。
+旧基线里的 `weaknet_gui.py` 95% 在当前口径下为 89.67%（分母随 GUI 修复增加）。
 
 `weaknet.py` 从 80% 到 86% 补的是三块**用户能直接触发**的路径：
 明文 keep-alive 转发（`_send_down` / `_reconnect` / 每请求故障注入，
@@ -80,6 +111,20 @@ CL 声明 100 只给 10 字节、chunk 长度不是十六进制、缺 chunk 尾 
 `main()` 里的 Tk 分支与 `engine()` 线程体（真绑端口、真跑事件循环），以及几处
 只能靠「控件已销毁」才触发的 `except`。
 
+**本机大屏测不到「小屏 + 大字体」的塌缩。** 2026-12-10 的夜间 CI（1024x768
+runner）红了两个 job，根因是同一处：窗口被屏幕夹到 678px 高、字体再放大 1.5/2.0
+后，右栏 USB 卡的请求高度涨到 348/453px，把「事件日志」压成 **9px**（2.0 档直接
+不再映射）。本机 1920x1080 上窗口能建满 860px，这条路径永远走不到 —— 所以探针
+留了 `WN_GUI_H=678` 覆盖口（在 App 按屏幕重算 geometry 之后二次夹取，否则无效）：
+
+```
+WN_GUI_H=678 py -3 -m pytest tests/test_gui_layout.py -q    # 复现 runner 的可用高度
+```
+
+修法不是放宽断言，而是右栏改成 grid 两行按权重分配：日志先保 6 行，USB 卡取
+剩余高度并把自己的内容放进滚动容器；连「USB 卡自然高度 + 日志 6 行」都放不下时
+（小屏 + 2.0 字体 + 展开诊断区），USB 卡整卡让位，日志独占右栏。
+
 **子进程也要采集，否则「测了没记账」。** 默认口径只统计 pytest 本进程执行到的行，
 而 `main()`、GUI 建窗、adb 调用恰恰只在子进程里跑 —— 它们会一直显示 0 覆盖，
 看起来像「这块没人测」。`tests/support.py` 的 `subcov_*` 负责把子进程接进同一条
@@ -87,14 +132,17 @@ CL 声明 100 只给 10 字节、chunk 长度不是十六进制、缺 chunk 尾 
 （`Coverage.combine()` 按前缀 glob 找并行文件，名字对不上就永远合并不进来），
 pytest-cov 收尾时自动并进总数。`main()` 那 47 行就是这么从 0% 变成有覆盖的。
 子进程的 `omit` 必须转成绝对路径：它的 cwd 是测试临时目录，`.coveragerc` 里的
-相对模式一条都匹配不上，`launch.py` / `gen_icon.py` 会以 0% 混进报告。
+子进程的 `omit` 必须转成绝对路径：它的 cwd 是测试临时目录，`.coveragerc` 里的
+相对模式一条都匹配不上，辅助脚本会以 0% 混进报告。`tests/support.py` 的
+`_subcov_omit()` 直接读同一份 `.coveragerc` 再拼成绝对路径，所以配置只有一处真源。
+（`gen_icon.py` 已挪到 `tools/`，被 `tools/*` 覆盖，不再需要单列一行。）
 
 **同一个数字要能复现，否则覆盖率没有意义。** 2026-12-05 踩过一次：同一条
 `pytest --cov` 命令连跑三次得到 63% / 23% / 63%，看起来像代码退化，实际是
 **测量不稳**——`test_gui_layout.py` 在 pytest 进程里建了 Tk 根窗口，随后
 `test_gui_refresh.py` 再 `tk.Tk()` 时会间歇性抛
 `couldn't read file ".../tcl8.6/auto.tcl"`（文件其实存在），而它把 TclError
-当成「没有可用显示」`skip` 掉，7 个用例静默消失，`gui_scope.py` 就从 63%
+当成「没有可用显示」`skip` 掉，7 个用例静默消失，`gui/scope.py` 就从 63%
 掉到 23%，整套测试却还是绿的。
 
 两条规矩，避免再被同类问题骗：
@@ -225,6 +273,12 @@ WN_GUI_SHOT=1 py -3 -m pytest tests/test_gui_layout.py -q   # 再存一张 _tmp/
 加段到上限 → 删段 → 删除组合 → 快捷键窗 → 参数说明窗 → 组合说明窗 →
 环境共享面板（改名 / 设 PIN / 允许旧版 / 推送失败 / 收件箱三选一）。
 
+181 条用例按「用户在做哪件事」拆成 10 个文件：本文件只剩**探针自身的契约**
+（185 步一步不少、没有步骤吞异常、5 段上限是产品定的），其余在
+`tests/test_gui_cb_{scenes,combo,notes_share,usb,scope,params,startup,window,defensive}.py`。
+探针跑一次 185 步要几十秒，所以 `cb` 夹具放在 `tests/conftest.py`、按 session 共用
+一份（实现与理由见 `tests/_cb_probe.py`）；按单文件跑时同样只跑一次。
+
 断言的全是**可观察的后果**，不是像素：组合有没有真的进存档、被拦下来时提示说的是
 第几段、窗口标题从「编辑」变没变成「新建」、再点一次「！」窗口收没收起、
 「保留本地」之后本地参数有没有被动过。对话框与「另存为」输入框都打了桩，
@@ -236,7 +290,7 @@ WN_GUI_SHOT=1 py -3 -m pytest tests/test_gui_layout.py -q   # 再存一张 _tmp/
 改这些断言之前先跑负对照：
 
 ```bash
-py -3 tests/_t_cb_negctl.py          # 48 个「用户能看见的毛病」变异，要求全被抓到
+py -3 tests/_t_cb_negctl.py          # 149 个「用户能看见的毛病」变异，要求全被抓到
 py -3 tests/_t_layout_negctl.py      # 布局的 8 个变异
 ```
 
@@ -289,7 +343,7 @@ cd android
 sh _jw/run.sh
 ```
 
-29 套测试类，覆盖令牌桶、延迟队列、乱序注入、丢包分布模型、参数夹取、MTU、
+30 套测试类，覆盖令牌桶、延迟队列、乱序注入、丢包分布模型、参数夹取、MTU、
 组合计划、控制口 Host 校验、代理目标拦截、共享鉴权等。CI 的 `lint-and-java` job
 会跑同一份脚本。
 
@@ -350,7 +404,29 @@ android/sdk/cmdline-tools/latest/bin/lint.bat \
 | 版本真值一致性 | `tests/_t_version.py` |
 | 发布数字真值（README 的字节数 / SHA-256 / 套件数） | `tests/_t_release.py --online` |
 | 测试期望来源（防「改实现 → 改期望 → 绿」） | `tests/_t_expect.py` |
-| 变异测试（测试能不能抓住改坏的实现） | `tests/_t_mutation.py`（抽样 99 个变异体，约 4 分钟） |
+| 变异测试（测试能不能抓住改坏的实现） | `tests/_t_mutation.py`（105 通用 + 9 定点 = 114 个变异体，约 5 分钟；`--min-score 80` 做门禁） |
+
+> **定点变异必须随拆分迁移（2026-12-11 踩坑）**：`TARGETED` 里的 `old` 串写死了当时所在的
+> 文件与调用形态。引擎拆成 `wn_*.py` 后 9 项里 8 项仍指向 `weaknet.py`，`build_targeted()`
+> 的 `assert old in src` 直接让整个脚本**崩溃**（而不是分数下降）——反假绿门禁这样就静默
+> 停摆了。迁移时不能只改文件名：`_count_bytes(ctx, "up", len(hdr))` 已重构成
+> `write_block(s_writer, hdr, ctx, "up")`，调用形态变了，定点变异要按新形态重建（如删掉
+> `write_block` 行换成 `pass`，或把经 `MeteredWriter` 的 `dl.submit` 换成裸 writer 直写以
+> 模拟「数据照发但不记账」）。改完必须 `python tests/_t_mutation.py --list` 确认能列出全部
+> 变异体，再跑 9 个定点项确认全 KILLED。当前基线 **99/114 = 86.8%**，9 定点全 100% KILLED。
+>
+> **写法约定**：`old`/`new` 用相邻字符串字面量分行拼接（每行一个 `\n`，保留源码缩进），
+> 不要压成一整行 repr —— review 时需要逐行看出改了哪几行。改完可对照
+> `_tmp/targeted_baseline.json` 做 `ast.literal_eval` 逐字比对，确保可读性整理没动语义。
+>
+> **打桩归属实测（2026-12-11 踩坑）**：`_t_patch_runtime` 的 NOTE「另有求值点未覆盖」
+> 不全是良性提示，逐条查后有两条是真假绿：① 时钟夹具只打门面与 W/B/S/P/D，
+> 但 `_sleep_step` 的段时长读 `wn_ctrl` 自己的 `import time` —— 把实现改回墙上时间
+> 6 个时钟用例仍全过；补 `setattr(C, "time", shim)` 后立刻变红。② `engine` 夹具打
+> `W.start_sharing` 无效，`wn_serve.serve()` 实际调 `SH.start_sharing()`，真共享照样
+> 绑定 0.0.0.0；已补打 `wn_share.start_sharing`（两处均插桩实测确认）。
+> 教训：**NOTE 要按「测试意图是否被实现路径实际走到」判，不能默认都是噪音**；
+> 判断方法是定向变异 + 插桩，而不是看门禁 PASS。补打后 NOTE 从 10 条降到 9 条。
 | 崩溃一致性（写注册表途中被 kill） | `tests/_probe_crash.py`（20 个场景，约 20 秒） |
 | Windows 浸泡（RSS / 句柄 / 线程斜率） | `tests/perf/soak.py --preset 24h`（1440 分钟，60s 采样）；短跑自检 `--preset short`（1 分钟，5s 采样） |
 | 浸泡短跑基线（pytest 入口，perf 档） | `py -3 -m pytest -m perf tests/perf/test_soak_baseline.py`（写 `_tmp/soak_short_baseline.json`） |
@@ -390,7 +466,7 @@ py -3 -m pytest -m device tests/test_device_usb.py -q   # 电脑侧把手机接�
 
 ## 5. 剩余缺口盘点（2026-12-09 从零复检）
 
-覆盖率 92% + 验证链补强之后，剩余缺口按「能不能自动落地」分三类。
+覆盖率 92.70%（2026-12-11 补测三模块后重采）+ 验证链补强之后，剩余缺口按「能不能自动落地」分三类。
 **结论：可自动落地的已经全部落地，剩下两类都不是「没做」而是「做不了」或「需长时」。**
 
 ### 已落地（本轮）
@@ -414,12 +490,18 @@ py -3 -m pytest -m device tests/test_device_usb.py -q   # 电脑侧把手机接�
 
 ### 覆盖率上的「假缺口」
 
-`usb_phone.py` 26%、`update_check.py` 25% 覆盖率低，但性质是**外部依赖**
-而非未测逻辑：前者要真机 + adb，后者要联网访问 GitHub API。硬补只会得到
-「mock 掉 adb 再断言 mock 被调用」这类没有信息量的测试。
-`text_layout.py` 76% / `gui_text.py` 78% 是 Tk 文本测量，已有的 17 条用例
-（含双端黄金文件对拍 `_NoteWrapTest`）覆盖的是全部规则分支，
-未覆盖行是分支组合而非未测逻辑。
+> **2026-12-09 更正**：本节原先写的 `usb_phone.py` 26%、`update_check.py` 25%、
+> `text_layout.py` 76%、`gui_text.py` 78% **全部是过期数字**。实测（全量回归 +
+> `coverage combine` 合并子进程探针数据）分别为 **84% / 95% / 97% / 99%**，
+> 与 §1 第 43 行的 84% 一致，与本节矛盾。数字过期的原因是这几轮补了
+> `test_unit_usb_phone.py` / `test_unit_update.py` / `test_unit_text_layout.py`
+> / `test_unit_gui_text.py`，本节没跟着更新。
+
+外部依赖的性质判断仍然成立，但要按实测重述：`usb_phone.py` 84%、`update_check.py`
+95% 剩下的缺口才是**外部依赖**（前者要真机 + adb，后者要联网访问 GitHub API），
+硬补只会得到「mock 掉 adb 再断言 mock 被调用」这类没有信息量的测试。
+`text_layout.py` 97% / `gui/text.py` 99% 剩下的未覆盖行是 Tk 文本测量的**分支
+组合**而非未测逻辑（17 条用例 + 双端黄金文件对拍 `_NoteWrapTest` 已覆盖全部规则分支）。
 
 ## 6. 历史脚本
 

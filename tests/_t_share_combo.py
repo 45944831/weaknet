@@ -24,6 +24,7 @@ import tempfile
 
 sys.path.insert(0, ROOT)
 import weaknet as W                                            # noqa: E402
+import wn_preset as P  # noqa: E402
 
 
 
@@ -45,7 +46,7 @@ def check(name, cond, extra=""):
 def use_box(tag):
     """把当前「我在用哪份存档」切到某个目录，并清掉内存缓存"""
     path = os.path.join(BOX, tag, "weaknet_presets.json")
-    W._PRESET_FILES = [__import__("pathlib").Path(path)]
+    P._PRESET_FILES = [__import__("pathlib").Path(path)]
     W.G.user_presets = None
     W.G.combos = None
     W.G.inbox = {}
@@ -55,7 +56,7 @@ def use_box(tag):
 
 def dump():
     """当前存档全文"""
-    return json.loads(open(str(W._PRESET_FILES[0]), encoding="utf-8").read())
+    return json.loads(open(str(P._PRESET_FILES[0]), encoding="utf-8").read())
 
 
 def reset_mem():

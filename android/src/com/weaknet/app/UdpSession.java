@@ -25,7 +25,7 @@ public class UdpSession {
 
     private volatile DatagramSocket ds;
     private final AtomicBoolean closed = new AtomicBoolean(false);
-    private volatile long lastActive = System.currentTimeMillis();
+    private volatile long lastActive = MonoClock.millis();
     /** UDP 也要吃链路延迟，否则 DNS 查询、QUIC 这类流量完全测不到延迟 */
     private final DelayLine delay;
     /** 建连/发送的锁：读循环会把同一个流的包派发给线程池，两个线程可能同时进 send()，
@@ -54,7 +54,11 @@ public class UdpSession {
         this.key = key;
         this.clientIpB = IpUtil.ipToBytes(clientIp);
         this.remoteIpB = IpUtil.ipToBytes(remoteIp);
-        this.delay = new DelayLine("udp-delay", 256 << 10);
+        this.delay = new DelayLine("udp-delay", 256 << 10, new DelayLine.DiscardListener() {
+            public void discarded(int dir, int bytes) {
+                WeakNet.I.recordBytes(dir == DelayLine.DIR_UP, bytes, "discarded");
+            }
+        });
         this.fastIdx = PortIdx.of(clientPort, remotePort);
         // 有界队列：无界队列在 DNS/QUIC 突发时会把内存吃光
         ThreadPoolExecutor e = new ThreadPoolExecutor(1, 1, 30L, TimeUnit.SECONDS,
@@ -93,16 +97,21 @@ public class UdpSession {
     }
 
     void send(byte[] payload, int payloadLen) {
-        lastActive = System.currentTimeMillis();
+        WeakNet.I.recordBytes(true, payloadLen, "accepted");
+        lastActive = MonoClock.millis();
         Profile p = WeakNet.I.profile;
-        if (p.rejectPct > 0 && Math.random() * 100 < p.rejectPct) return;
-        if (!WeakNet.I.gateOpen) return;
+        if ((p.rejectPct > 0 && Math.random() * 100 < p.rejectPct) || !WeakNet.I.gateOpen) {
+            WeakNet.I.recordBytes(true, payloadLen, "discarded");
+            return;
+        }
         if (remotePort == 53 && p.dnsFailPct > 0 && Math.random() * 100 < p.dnsFailPct) {
             WeakNet.I.log("dns", "模拟 DNS 故障：" + remoteIp);
+            WeakNet.I.recordBytes(true, payloadLen, "discarded");
             return;
         }
         if (p.timeoutPct > 0 && Math.random() * 100 < p.timeoutPct) {
             WeakNet.I.log("timeout", "模拟黑洞：UDP " + remoteIp + ":" + remotePort);
+            WeakNet.I.recordBytes(true, payloadLen, "discarded");
             return;
         }
         try {
@@ -112,7 +121,7 @@ public class UdpSession {
                 Thread.sleep((long) (p.stallMs * (0.5 + Math.random())));
             }
             synchronized (sendLock) {
-                if (closed.get()) return;
+                if (closed.get()) { WeakNet.I.recordBytes(true, payloadLen, "discarded"); return; }
                 if (ds == null) {
                     DatagramSocket s = new DatagramSocket();
                     vpn.protect(s);
@@ -129,7 +138,6 @@ public class UdpSession {
                     startReceive();
                 }
                 WeakNet.I.upBucket.consume(payloadLen);
-                WeakNet.I.bytesUp.addAndGet(payloadLen);
                 final InetAddress addr = remoteAddr;
                 final byte[] data = payload;
                 final int len = payloadLen;
@@ -137,17 +145,22 @@ public class UdpSession {
                     public void run() {
                         // 断网窗口：UDP 直接丢，与真实断网一致（没有重传，丢了就是丢了）。
                         // 只在 send() 入口查一次不够 —— 入队到真正发出之间可能正好进窗口。
-                        if (!WeakNet.I.gateOpen) return;
+                        if (!WeakNet.I.gateOpen) { WeakNet.I.recordBytes(true, len, "discarded"); return; }
                         try {
                             ds.send(new DatagramPacket(data, len, addr, remotePort));
+                            WeakNet.I.recordWritten(true, len);
                         } catch (Exception e) {
+                            WeakNet.I.recordBytes(true, len, "write_failed");
                             // ignore
                         }
                     }
-                }, len, reorderOf(p.reorderPct))) noteDrop();
+                }, len, reorderOf(p.reorderPct))) {
+                    WeakNet.I.recordBytes(true, len, "discarded");
+                    noteDrop();
+                } else WeakNet.I.recordBytes(true, len, "scheduled");
             }
         } catch (Exception e) {
-            // ignore
+            WeakNet.I.recordBytes(true, payloadLen, "discarded");
         }
     }
 
@@ -166,7 +179,7 @@ public class UdpSession {
                     try {
                         DatagramPacket dp = new DatagramPacket(buf, buf.length);
                         s.receive(dp);
-                        lastActive = System.currentTimeMillis();
+                        lastActive = MonoClock.millis();
                         if (dp.getLength() >= bufSize) {
                             // 明确拒绝而不是把半截数据当完整报文送回去
                             noteTruncated();
@@ -174,19 +187,23 @@ public class UdpSession {
                         }
                         byte[] data = new byte[dp.getLength()];
                         System.arraycopy(dp.getData(), dp.getOffset(), data, 0, dp.getLength());
+                        WeakNet.I.recordBytes(false, data.length, "accepted");
                         if (!delay.tryPost(DelayLine.DIR_DOWN, DelayLine.delayMs(false), new Runnable() {
                             public void run() {
                                 // 断网窗口：下行也丢。旧实现只在上行查门闸，
                                 // 断网期间上游的回包照样被写回 tun —— 「断网」对
                                 // DNS/QUIC 这类流量等于没发生。
-                                if (!WeakNet.I.gateOpen) return;
+                                if (!WeakNet.I.gateOpen) { WeakNet.I.recordBytes(false, data.length, "discarded"); return; }
                                 vpn.write(IpUtil.buildUdp(remoteIpB, remotePort,
-                                        clientIpB, clientPort, data, data.length));
+                                        clientIpB, clientPort, data, data.length), false);
                             }
                         }, data.length,
-                           reorderOf(WeakNet.I.profile.reorderPct))) noteDrop();
+                           reorderOf(WeakNet.I.profile.reorderPct))) {
+                            WeakNet.I.recordBytes(false, data.length, "discarded");
+                            noteDrop();
+                        } else WeakNet.I.recordBytes(false, data.length, "scheduled");
                     } catch (Exception e) {
-                        if (System.currentTimeMillis() - lastActive > 60000) break;
+                        if (MonoClock.millis() - lastActive > 60000) break;
                     }
                 }
                 close();

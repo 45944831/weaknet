@@ -73,12 +73,13 @@ def main():
     tmp = tempfile.mkdtemp(prefix="wn_combo_api_")
     try:
         import weaknet as W
+        import wn_preset as P
     except Exception as e:
         print("导入 weaknet 失败：", e)
         return 1
     print("数据目录：", tmp)
     # _preset_files() 是惰性求值并缓存的，所以必须在它第一次被调用前改掉候选路径
-    W._PRESET_FILES = [Path(tmp) / "weaknet_presets.json"]
+    P._PRESET_FILES = [Path(tmp) / "weaknet_presets.json"]
 
     import asyncio
 

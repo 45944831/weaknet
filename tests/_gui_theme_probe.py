@@ -37,7 +37,7 @@ from support import subcov_begin, subcov_end  # noqa: E402
 
 _COV = subcov_begin(ROOT)
 
-import gui_theme as T  # noqa: E402
+from gui import theme as T  # noqa: E402
 
 OFFSCREEN = "+-3200+-3200"
 PALETTE = ("BG", "CARD", "LINE", "TEXT", "MUTED", "ACCENT", "ACCENT_D",

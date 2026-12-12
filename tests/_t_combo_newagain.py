@@ -29,6 +29,7 @@ import tkinter as tk
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import weaknet as W  # noqa: E402
+import wn_preset as P  # noqa: E402
 import weaknet_gui as GUI  # noqa: E402
 
 OK = []
@@ -52,7 +53,7 @@ def pump(root, n=3):
 
 def main():
     p = pathlib.Path(tempfile.mkdtemp()) / "weaknet_presets.json"
-    W._preset_files = lambda: [p]
+    P._preset_files = lambda: [p]
     W.G.user_presets = None
     W.G.combos = None
 

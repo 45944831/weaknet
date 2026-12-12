@@ -19,8 +19,8 @@ cd "$(dirname "$0")"
 #   AndroidManifest.xml 的 android:versionCode / versionName（aapt2 的输入）
 #   下面两行的默认值（aapt2 link --replace-version 的输入）
 # 环境变量可覆盖，方便打测试包；正式包不要覆盖。
-VERSION_CODE="${VERSION_CODE:-136}"
-VERSION_NAME="${VERSION_NAME:-1.1.26}"
+VERSION_CODE="${VERSION_CODE:-137}"
+VERSION_NAME="${VERSION_NAME:-1.1.27}"
 
 # ---------- 1. 定位 JDK ----------
 if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ]; then
@@ -68,6 +68,7 @@ if [ -z "${PY:-}" ]; then
   done
 fi
 ZIP="$(command -v zip || true)"
+[ -n "$PY" ] || { echo "错误：构建指纹需要 Python，请设置 PY"; exit 1; }
 
 # Windows 下工具带 .exe，统一探测一次
 pick_exe() {
@@ -83,6 +84,7 @@ echo "==> 0. 准备工作目录"
 # 网页控制台已下线，不再需要 assets/dashboard.html；界面改为 App 原生 MainActivity
 rm -rf assets
 mkdir -p build/classes build/dex
+"$PY" ../tools/build_manifest.py android --output build/source_manifest.json
 
 echo "==> 1. javac"
 rm -rf build/classes && mkdir -p build/classes
@@ -159,6 +161,8 @@ if 'classes.dex' in z.namelist():
 else:
     z.write(dex,'classes.dex',zipfile.ZIP_DEFLATED)
 z.close()
+with zipfile.ZipFile(apk, 'a') as z:
+    z.write('build/source_manifest.json', 'assets/source_manifest.json', zipfile.ZIP_DEFLATED)
 names = zipfile.ZipFile(apk).namelist()
 print('apk entries:', names)
 if 'classes.dex' not in names:

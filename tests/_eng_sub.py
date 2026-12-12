@@ -13,6 +13,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 import weaknet  # noqa: E402
+import wn_loops  # noqa: E402
+import wn_base  # noqa: E402
 
 
 if __name__ == "__main__":
@@ -28,12 +30,13 @@ if __name__ == "__main__":
 
     # B6 需要把空闲回收压缩到「3s 阈值 / 1s 扫描」才便于观测
     if os.environ.get("WN_IDLE_SEC"):
-        weaknet.TUNNEL_IDLE_SEC = float(os.environ["WN_IDLE_SEC"])
+        # 常量定义在 wn_loops，读取点也在 wn_loops：打门面改不到它
+        wn_loops.TUNNEL_IDLE_SEC = float(os.environ["WN_IDLE_SEC"])
     if os.environ.get("WN_REAP_SEC"):
-        weaknet.IDLE_REAP_INTERVAL = float(os.environ["WN_REAP_SEC"])
+        wn_loops.IDLE_REAP_INTERVAL = float(os.environ["WN_REAP_SEC"])
     # B7 需要一份只属于子引擎的日志，才能确认是它退出时落盘的
     if os.environ.get("WN_LOG"):
-        weaknet.LOG_FILE = pathlib.Path(os.environ["WN_LOG"])
+        wn_base.LOG_FILE = pathlib.Path(os.environ["WN_LOG"])
 
     try:
         asyncio.run(weaknet.main())

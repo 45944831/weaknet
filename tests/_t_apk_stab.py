@@ -21,6 +21,7 @@ import json
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 
@@ -99,6 +100,25 @@ def probe(nbytes=0, host=None, port=None, t=200):
 
 
 require_services()
+
+
+def keep_awake(budget_s=1800, every_s=12):
+    """后台守屏：ColorOS 息屏即冻结进程（OplusHansManager "scene: LcdOff"），
+    控制口不再 accept，长跑中途会出现「接口无响应」的假失败。
+    svc power stayon 在本机被系统覆盖，故用周期性唤醒兜住。"""
+    def loop():
+        t0 = time.time()
+        while time.time() - t0 < budget_s:
+            try:
+                subprocess.run([ADB, "shell", "input keyevent KEYCODE_WAKEUP"],
+                               capture_output=True, timeout=20)
+            except Exception:
+                pass
+            time.sleep(every_s)
+    threading.Thread(target=loop, daemon=True).start()
+
+
+keep_awake()
 print("== S1 并发：4 条连接共享 2000kbps 全局桶 ==", flush=True)
 profile({"name": "并发2000", "down_kbps": 2000})
 time.sleep(0.8)

@@ -1,0 +1,270 @@
+# -*- coding: utf-8 -*-
+"""L3 代理入口：CONNECT 隧道与普通 HTTP 转发的 accept 侧处理。
+
+从 weaknet.py 拆出。依赖全部是已下沉的底座：wn_state(G)/wn_scope(事件环)/
+wn_proc(进程反查)/wn_data(数据面)/wn_http(目标校验与中继)/wn_spec(直通档)。
+**不 import weaknet** —— 门面在模块级 `from wn_proxy import handle_proxy`，
+反向 import 会形成 partially initialized module。
+"""
+import asyncio
+import random
+import urllib.parse
+
+import wn_state as S
+import wn_data as D
+import wn_http as H
+import wn_proc as P
+import wn_spec as SP
+from wn_ctrl_http import MAX_HEADER_BYTES, MAX_HEADER_LINES
+import wn_scope as SC
+from wn_scope import log_event, scope_hit
+from wn_netutil import _tcp_nodelay
+
+G = S.G
+Abort, ConnCtx, abort_writer, run_tunnel = (D.Abort, D.ConnCtx,
+                                            D.abort_writer, D.run_tunnel)
+UPSTREAM_403, UPSTREAM_502 = H.UPSTREAM_403, H.UPSTREAM_502
+BYPASS_PROFILE = SP.BYPASS_PROFILE
+_redact_url, _split_host_port = H._redact_url, H._split_host_port
+_is_ip_literal, _target_host, _proxy_target_blocked = (
+    H._is_ip_literal, H._target_host, H._proxy_target_blocked)
+http_keepalive_relay = H.http_keepalive_relay
+
+# 请求行/请求头的读取超时：30s 只掐「连上来就晾着」的半开连接。
+REQ_HEADER_TIMEOUT = 30
+
+async def read_proxy_headers(reader, max_bytes=MAX_HEADER_BYTES,
+                             max_lines=MAX_HEADER_LINES):
+    """读代理请求头，返回原始行列表；超限返回 None（调用方回 431 并断开）。
+
+    行数与总字节同时限制：只限字节挡不住「十万行空头」，只限行数挡不住
+    「一行 16MB」。
+    """
+    hs = []
+    total = 0
+    while True:
+        h = await reader.readline()
+        if not h or h in (b"\r\n", b"\n"):
+            return hs
+        total += len(h)
+        if total > max_bytes or len(hs) >= max_lines:
+            return None
+        hs.append(h)
+
+
+async def handle_proxy(reader, writer):
+    _tcp_nodelay(writer)               # accept 侧默认开着 Nagle，见 _tcp_nodelay 注释
+    G.conns_total += 1
+    G.conns_active += 1
+    ctx = ConnCtx("?")
+    # 客户端侧的 writer 立刻登记：这样 finally 里的 ctx.cleanup() 在任何
+    # 返回路径上都能把客户端 socket 关掉。以前只有走到 register() 之后才登记，
+    # 「请求头读到一半超时」这类早退路径会把客户端连接漏掉 —— 连接一直挂着，
+    # 客户端要等自己的超时，服务端这边则一直占着 fd。
+    ctx.register(writer)
+    try:
+        # ---- 识别来源进程，决定这条连接是否被接管 ----
+        pname = None
+        try:
+            peer = writer.get_extra_info("peername")
+            if peer and len(peer) >= 2:
+                # 必须走 async 版本：进程名反查是阻塞的（≈94 ms/连接），
+                # 放在事件循环里会卡住所有其他连接。
+                pname = await P._proc_name_of_peer_async(peer[1], G.proxy_port)
+        except Exception:
+            pname = None
+        if pname:
+            G.scope_seen[pname] = G.scope_seen.get(pname, 0) + 1
+        else:
+            # 反查失败也要记账：否则用户看到「仅接管 A」却仍有流量被放行时无从判断原因
+            G.scope_seen["<未识别>"] = G.scope_seen.get("<未识别>", 0) + 1
+        bypass = not scope_hit(pname)
+        if bypass:
+            ctx.fixed = True
+            ctx.bypassed = True
+            ctx.prof = BYPASS_PROFILE
+        # 判定完成。此前 ctx 已在 G.contexts 里（空闲回收看得见），
+        # 但 flap 会跳过 pending 的它；到这里才纳入 flap 的掐断范围。
+        ctx.bypass_pending = False
+
+        # 周期断网黑窗期：只掐断被接管的连接（未接管的程序不受影响）
+        if (not G.gate_open) and not bypass:
+            log_event("flap", "黑窗期：拒绝新连接")
+            abort_writer(writer)
+            return
+
+        try:
+            line = await asyncio.wait_for(reader.readline(), timeout=REQ_HEADER_TIMEOUT)
+        except (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError):
+            return
+        if not line:
+            return
+        try:
+            method, target, _ver = line.decode("latin1").split()
+        except ValueError:
+            return
+        method = method.upper()
+
+        # 读完请求头（整体 30s 超时）。原来逐行裸 readline：客户端发个请求行就
+        # 晾着的话，连接会无限期挂起，占着 ctx/writer/G.active 条目。
+        # 超限（16KB / 100 行）时 read_proxy_headers 返回 None，回 431 断开。
+        try:
+            headers = await asyncio.wait_for(read_proxy_headers(reader),
+                                             timeout=REQ_HEADER_TIMEOUT)
+        except (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError):
+            return
+        if headers is None:
+            log_event("error", "代理请求头超限（>%d 字节或 >%d 行），已断开"
+                      % (MAX_HEADER_BYTES, MAX_HEADER_LINES))
+            try:
+                writer.write(b"HTTP/1.1 431 Request Header Fields Too Large"
+                             b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                await writer.drain()
+            except Exception:
+                pass
+            return
+
+        # 绑定 0.0.0.0 时本端口对整个网段开放，这是「手机 Wi-Fi 代理直连」
+        # 的必要前提——Android 原生代理设置没有凭据输入口，任何鉴权都会让
+        # 这条路径直接不可用。风险改由开启时的一次确认与顶栏提示承担。
+
+        # 直通连接用固定全零参数：不注入任何弱网效果，也不随场景切换而变化
+        prof = ctx.prof if ctx.fixed else G.profile
+        if ctx.fixed:
+            ctx.label = "直通·" + (pname or "未知进程")
+
+        # ---- 故障模拟（每连接判定）----
+        if prof["reject_pct"] and random.random() * 100 < prof["reject_pct"]:
+            writer.write(UPSTREAM_502)
+            await writer.drain()
+            log_event("reject", "模拟拒连（完全断网）：" + _redact_url(target)[:80])
+            return
+        if prof["timeout_pct"] and random.random() * 100 < prof["timeout_pct"]:
+            log_event("timeout", "模拟黑洞（无响应）：" + _redact_url(target)[:80])
+            # 挂起期间若用户切换场景 / 点停止，立即放行，按新参数继续处理
+            gen0 = G.gen
+            if not await SC.nap(600, gen0):
+                return
+            prof = G.profile
+            log_event("config", "黑洞解除，恢复处理：" + target[:40])
+        # DNS 故障只影响「需要解析域名」的连接；IP 字面量（含 HTTPDNS / 固定 IP 的 App）
+        # 不经过 DNS，与真机上的表现保持一致，不会被误判成完全断网
+        if (prof["dns_fail_pct"] and not _is_ip_literal(_target_host(target))
+                and random.random() * 100 < prof["dns_fail_pct"]):
+            writer.write(b"HTTP/1.1 502 DNS resolution failed (simulated)"
+                         b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            await writer.drain()
+            log_event("dns", "模拟 DNS 故障：" + _redact_url(target)[:80])
+            return
+
+        # ---- CONNECT 隧道（HTTPS 主流量）----
+        if method == "CONNECT":
+            # 支持方括号 IPv6 字面量（[::1]:443）：按第一个冒号切分会得到
+            # host="["、端口解析失败，整条 IPv6 隧道路径直接不可用
+            host, port = _split_host_port(target, 443)
+            if not host:
+                return
+            label = f"{host}:{port}"
+            ctx.label = label
+            if _proxy_target_blocked(host, port):
+                # 绑 0.0.0.0 时本端口对整个网段开放，同网段任何人发
+                # `CONNECT 127.0.0.1:8899` 都能把请求塞进只服务本机的控制口。
+                log_event("reject", "拒绝转发到本机/控制口目标：" + label)
+                try:
+                    writer.write(UPSTREAM_403)
+                    await writer.drain()
+                except Exception:
+                    pass
+                return
+            try:
+                s_reader, s_writer = await asyncio.wait_for(
+                    asyncio.open_connection(host, port), timeout=15)
+            except Exception as e:
+                try:
+                    writer.write(UPSTREAM_502)
+                    await writer.drain()
+                except Exception:
+                    pass
+                log_event("error", f"{label} 上游连接失败：{type(e).__name__}")
+                return
+            ctx.register(writer)
+            ctx.register(s_writer)
+            log_event("connect", (label + " 直通（未接管）") if ctx.fixed
+                      else ("建立隧道 " + label))
+            writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            await writer.drain()
+            await run_tunnel(ctx, reader, s_writer, s_reader, writer, prof)
+            return
+
+        # ---- 普通 HTTP 绝对地址代理 ----
+        if target.startswith("http://") or target.startswith("https://"):
+            u = urllib.parse.urlsplit(target)
+            host = u.hostname or ""
+            port = u.port or (443 if u.scheme == "https" else 80)
+            if not host:
+                # `http://:` 这类没有主机的绝对 URI：urlsplit().hostname 是空串。
+                # 交给 open_connection("") 会先拿空名字去解析，本机实测卡 4 秒
+                # 才回 502 —— 一条畸形请求就能把客户端挂住 4 秒。
+                # CONNECT 分支早就有同样的空主机守卫（上面 `if not host: return`），
+                # 普通绝对地址这一路漏了，这里补齐并给出明确的 400。
+                try:
+                    writer.write(b"HTTP/1.1 400 Bad Request\r\n"
+                                 b"Content-Length: 0\r\nConnection: close\r\n\r\n")
+                    await writer.drain()
+                except Exception:
+                    pass
+                log_event("reject", "绝对地址缺少主机：" + _redact_url(target)[:80])
+                return
+            label = f"{host}:{port}"
+            ctx.label = label
+            if _proxy_target_blocked(host, port):
+                # 与 CONNECT 同一套判据：普通 HTTP 绝对地址同样能打到本机端口
+                log_event("reject", "拒绝转发到本机/控制口目标：" + label)
+                try:
+                    writer.write(UPSTREAM_403)
+                    await writer.drain()
+                except Exception:
+                    pass
+                return
+            try:
+                s_reader, s_writer = await asyncio.wait_for(
+                    asyncio.open_connection(host, port), timeout=15)
+            except Exception as e:
+                try:
+                    writer.write(UPSTREAM_502)
+                    await writer.drain()
+                except Exception:
+                    pass
+                log_event("error", f"{label} 上游连接失败：{type(e).__name__}")
+                return
+            ctx.register(writer)
+            ctx.register(s_writer)
+            # 报文层能正确处理的请求全部交给 keep-alive 转发：
+            #   * Expect: 100-continue 由 relay 自己应答（RFC 9110 §10.1.1），
+            #     不再依赖「上游一定会发 100」——上游不发时，客户端等 100、
+            #     源站等正文，两边互等到超时（旧实现的裸隧道正是这个死锁）；
+            #   * TE 不以 chunked 结尾的请求由 _req_framing_error 回 400
+            #     （RFC 9112 §6.3 第 4 步），不能把长度不明的报文原样放行。
+            await http_keepalive_relay(ctx, reader, writer, s_reader,
+                                       s_writer, prof, method, target, headers,
+                                       req_version=_ver)
+    except Abort:
+        pass
+    except (ConnectionError, OSError) as e:
+        # 客户端取消、App 切后台、上游 reset 都是常态，不该打印栈；但完全
+        # 静默会让「这条连接为什么失败」在事件环里查不到任何线索。
+        log_event("error", "%s 转发中断：%s" % (ctx.label, type(e).__name__))
+    finally:
+        G.conns_active -= 1
+        ctx.cleanup()
+
+
+# --------------------------------------------------------------------------
+# 周期性断网（网络切换模拟）
+# --------------------------------------------------------------------------
+
+# ---- L4 后台循环已拆到 wn_loops.py；门面 re-export 保持 W.xxx 用法 ----
+# flap_loop / idle_reap_loop 在门面装配；打桩必须打 wn_loops：
+# `setattr(W, "IDLE_REAP_INTERVAL", v)` 改不到 wn_loops.__dict__。
+from wn_loops import (  # noqa: F401
+    IDLE_REAP_INTERVAL, TUNNEL_IDLE_SEC, flap_loop, idle_reap_loop)

@@ -1064,15 +1064,22 @@ public class VpnNetService extends VpnService {
      * 真正的 fd 写在单写线程里串行完成，调用方只花一次入队。
      */
     public void write(byte[] packet) {
+        write(packet, true);
+    }
+
+    void write(byte[] packet, boolean firstAcceptance) {
         int payload = payloadLength(packet);
+        if (firstAcceptance) WeakNet.I.recordBytes(false, payload, "accepted");
         if (payload > 0) {
             try {
                 WeakNet.I.downBucket.consume(payload);
             } catch (Exception e) {
-                // ignore
+                WeakNet.I.recordBytes(false, payload, "discarded");
+                Thread.currentThread().interrupt();
+                return;
             }
-            WeakNet.I.bytesDown.addAndGet(payload);
         }
+        WeakNet.I.recordBytes(false, payload, "tun_queued");
         if (DIAG) {
             dlog("write: " + packet.length + "B proto=" + (packet[9] & 0xFF)
                     + " dst=" + IpUtil.ipToString(packet, 16)
@@ -1084,6 +1091,7 @@ public class VpnNetService extends VpnService {
             try {
                 if (outQ.offer(packet, 200)) return;
             } catch (InterruptedException e) {
+                WeakNet.I.recordBytes(false, payload, "discarded");
                 Thread.currentThread().interrupt();
                 return;
             }
@@ -1102,10 +1110,15 @@ public class VpnNetService extends VpnService {
     private boolean writePacket(byte[] p) {
         synchronized (writeLock) {
             try {
-                if (tunOut == null) return false;
+                if (tunOut == null) {
+                    WeakNet.I.recordBytes(false, payloadLength(p), "discarded");
+                    return false;
+                }
                 tunOut.write(p);
+                WeakNet.I.recordWritten(false, payloadLength(p));
                 return true;
             } catch (Exception e) {
+                WeakNet.I.recordBytes(false, payloadLength(p), "write_failed");
                 dlog("write: EXC " + e);
                 return false;
             }
@@ -1139,7 +1152,9 @@ public class VpnNetService extends VpnService {
                 Thread.currentThread().interrupt();
             }
         }
-        outQ.clear();
+        byte[] abandoned;
+        while ((abandoned = outQ.poll()) != null)
+            WeakNet.I.recordBytes(false, payloadLength(abandoned), "discarded");
     }
 
     /** 单写线程：FIFO 出队 → 一次 fd 写。顺序即入队顺序，与旧锁序等价。 */
@@ -1217,7 +1232,7 @@ public class VpnNetService extends VpnService {
      */
     private void cleanup(int gen) {
         if (!running || gen != cleanGeneration) return;
-        long now = System.currentTimeMillis();
+        long now = MonoClock.millis();
         synchronized (tcpSessions) {
             // 拿锁后再比一次：stop 可能在上面校验与此处之间换代
             if (!running || gen != cleanGeneration) return;

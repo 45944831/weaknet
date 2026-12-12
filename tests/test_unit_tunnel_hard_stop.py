@@ -14,6 +14,7 @@ import types
 import pytest
 
 import weaknet as W
+import wn_data as D  # noqa: E402
 
 pytestmark = pytest.mark.unit
 
@@ -60,7 +61,7 @@ def test_run_tunnel_hard_stops_without_write_eof_on_failed_side(monkeypatch):
             raise RuntimeError("abort")
         await asyncio.Event().wait()       # 正常方向故意挂住，等 run_tunnel 取消
 
-    monkeypatch.setattr(W, "pipe", fake_pipe)
+    monkeypatch.setattr(D, "pipe", fake_pipe)
     ctx = types.SimpleNamespace(last_active=time.monotonic())
     s_writer, c_writer = FakeWriter(), FakeWriter()
 
@@ -78,20 +79,20 @@ def test_run_tunnel_hard_stops_without_write_eof_on_failed_side(monkeypatch):
 def test_run_tunnel_uses_task_failed(monkeypatch):
     """生产路径必须调用 task_failed：否则上面的单测只是在测一个影子函数。"""
     calls = []
-    real = W.task_failed
+    real = D.task_failed
 
     def spy(t):
         calls.append(t)
         return real(t)
 
-    monkeypatch.setattr(W, "task_failed", spy)
+    monkeypatch.setattr(D, "task_failed", spy)
 
     async def fake_pipe(reader, writer, prof, direction, ctx):
         if direction == "up":
             raise RuntimeError("abort")
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(W, "pipe", fake_pipe)
+    monkeypatch.setattr(D, "pipe", fake_pipe)
     ctx = types.SimpleNamespace(last_active=time.monotonic())
 
     class FakeWriter:

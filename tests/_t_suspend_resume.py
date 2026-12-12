@@ -43,11 +43,16 @@ import sys
 root, tmp = sys.argv[1], pathlib.Path(sys.argv[2])
 sys.path.insert(0, root)
 import weaknet as W
+import wn_preset as P
+import wn_base as WB  # 日志层已下沉：log() 读的是 wn_base 的全局
 
-W._PRESET_FILES = [tmp / "weaknet_presets.json"]
-W._settings_file = lambda: tmp / "weaknet_settings.json"
+P._PRESET_FILES = [tmp / "weaknet_presets.json"]
+import wn_identity as ID
+ID._settings_file = lambda: tmp / "weaknet_settings.json"
 W.LOG_FILE = tmp / "weaknet.log"
 W._LOG_SINK = None
+WB.LOG_FILE = tmp / "weaknet.log"
+WB._LOG_SINK = None
 
 sys.argv = [sys.argv[0]] + sys.argv[3:]
 try:

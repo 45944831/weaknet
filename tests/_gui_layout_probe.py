@@ -54,7 +54,11 @@ from support import subcov_begin, subcov_end  # noqa: E402
 # 之前启动，否则模块级代码与建窗过程都记不到 —— 那正是这个探针存在的意义。
 _COV = subcov_begin(ROOT)
 
-WIN_W, WIN_H = 880, 860
+WIN_W = 880
+# CI runner 的屏幕只有 1024x768，Tk 会把请求的 860 高夹到约 678。本机屏幕够高时
+# 这条路径永远走不到，所以留一个覆盖口：`WN_GUI_H=678` 就能在本地复现 runner
+# 的可用高度，不必等推上去才看见红。
+WIN_H = int(os.environ.get("WN_GUI_H") or 860)
 OFFSCREEN = "+-3200+-3200"
 
 ROLES = (
@@ -140,13 +144,20 @@ def main():
     scaling = sys.argv[2] if len(sys.argv) > 2 else None
 
     import weaknet as W
+
+    import wn_preset as P
+    import wn_base as WB  # 日志层已下沉：log() 读的是 wn_base 的全局
+    import wn_identity as ID
     import weaknet_gui as GUI
 
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="wn_layout_"))
-    W._PRESET_FILES = [tmp / "weaknet_presets.json"]
-    W._settings_file = lambda: tmp / "weaknet_settings.json"
+    P._PRESET_FILES = [tmp / "weaknet_presets.json"]
+    # _settings_file 已下沉到 wn_identity：它内部裸名调用，打门面改不到
+    ID._settings_file = lambda: tmp / "weaknet_settings.json"
     W.LOG_FILE = tmp / "weaknet.log"
     W._LOG_SINK = None
+    WB.LOG_FILE = tmp / "weaknet.log"
+    WB._LOG_SINK = None
     W.G.user_presets = None
     W.G.combos = None
     # 模态框会把人卡在无人值守的窗口上；启动后的两件后台事（adb / 查更新）不进测量
@@ -164,6 +175,11 @@ def main():
         root.tk.call("tk", "scaling", scaling)
     root.geometry("%dx%d%s" % (WIN_W, WIN_H, OFFSCREEN))
     app = GUI.App(root, loop, 18999)
+    # App 会按屏幕重新算一次 geometry/minsize（本机屏幕高，会直接给到 860）。
+    # 要复现 runner 的 678 可用高度，必须在这一步之后强行夹下来，否则覆盖无效。
+    if os.environ.get("WN_GUI_H"):
+        root.minsize(1, 1)
+        root.geometry("%dx%d%s" % (WIN_W, WIN_H, OFFSCREEN))
     pump(root)
 
     data = {"window": [root.winfo_width(), root.winfo_height()],

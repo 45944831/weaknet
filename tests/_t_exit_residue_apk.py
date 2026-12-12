@@ -142,6 +142,12 @@ def main():
     L.setup_forward()
     L.adb("shell", "am start -n %s/.MainActivity" % PKG)
     ck("A1 控制接口就绪", wait_api(20.0), "")
+    # 前置：A1/A2 验的是「测试进行中退到后台不能被杀」。未开测时 App 会
+    # 主动结束服务（省电，实测 12-09：VPN 关时按返回进程直接归零），
+    # 所以必须先开 VPN 造出真正的前台测试态，否则断言测的是另一条分支。
+    _st = L.api_try("/api/vpn", {"enable": True}) or {}
+    ck("A1 前置：VPN 已开启", bool(_st.get("ok")), _st)
+    time.sleep(2.5)
     s1 = snap()
     ck("A1 启动后有进程", s1["pid"] > 0, s1["pid"])
     ck("A1 常驻服务已起（代理/控制台）", s1["svc"] >= 1, svc_names())

@@ -6,7 +6,7 @@
 """
 import pytest
 
-from gui_state import (ACCENT, BTN2, MUTED, OK, TEXT, WARN, combo_bar,
+from gui.state import (ACCENT, BTN2, MUTED, OK, TEXT, WARN, combo_bar,
                        header_view, light_view, mine_hint, rate_of,
                        run_btn_view, scene_label, scope_btn_views, scope_tip,
                        share_view, stats_view)

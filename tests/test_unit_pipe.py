@@ -10,6 +10,7 @@ import asyncio
 import pytest
 
 import weaknet as W
+import wn_loops as L
 from support import run_async
 
 
@@ -157,8 +158,8 @@ def test_idle_reap_closes_stale_connection(monkeypatch):
     不回收的话，客户端发个请求行就晾着的连接会一直占着 ctx/writer/active，
     Android 端有 300s cleanup，Windows 端原来没有对应物。
     """
-    monkeypatch.setattr(W, "IDLE_REAP_INTERVAL", 0.01)
-    monkeypatch.setattr(W, "TUNNEL_IDLE_SEC", 0)
+    monkeypatch.setattr(L, "IDLE_REAP_INTERVAL", 0.01)
+    monkeypatch.setattr(L, "TUNNEL_IDLE_SEC", 0)
     ctx = _ctx()
     ctx.last_active = 0                    # 很久以前
 
@@ -177,8 +178,8 @@ def test_idle_reap_closes_stale_connection(monkeypatch):
 
 def test_idle_reap_survives_abort_error(monkeypatch):
     """拆某条连接时抛异常：跳过它继续扫，不能让整个回收循环死掉。"""
-    monkeypatch.setattr(W, "IDLE_REAP_INTERVAL", 0.01)
-    monkeypatch.setattr(W, "TUNNEL_IDLE_SEC", 0)
+    monkeypatch.setattr(L, "IDLE_REAP_INTERVAL", 0.01)
+    monkeypatch.setattr(L, "TUNNEL_IDLE_SEC", 0)
     bad = _ctx()
     bad.last_active = 0
     good = _ctx()

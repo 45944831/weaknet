@@ -73,6 +73,11 @@ def android():
     if r.returncode != 0:
         pytest.skip("adb forward 失败：%s" % ((r.stderr or r.stdout).strip(),))
     client = CtrlClient("127.0.0.1", port, timeout=10)
+    # 锁屏后 ColorOS 冻结后台网络线程，测试中下载会间歇性 Read timed out。
+    # 常亮只在 device 用例期间生效，退出时恢复原屏幕超时（见 _device_awake）。
+    from _device_awake import keep_awake
+    awake = keep_awake(adb, serial)
+    awake.__enter__()
     try:
         # 手机把后台 App 冻结后，8899 还在 LISTEN 却完全不回包（实测 5s
         # 超时）；`am start` 拉到前台后立刻恢复。不做这一步的话，手机放
@@ -87,7 +92,10 @@ def android():
                 pytest.skip("App 不响应 8899（后台被冻结，拉前台也没起来）")
         yield client
     finally:
-        _adb(adb, serial, "forward", "--remove", "tcp:%d" % port)
+        try:
+            awake.__exit__(None, None, None)
+        finally:
+            _adb(adb, serial, "forward", "--remove", "tcp:%d" % port)
 
 
 CASES = [

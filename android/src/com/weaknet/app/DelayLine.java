@@ -18,6 +18,8 @@ import java.util.PriorityQueue;
  * 没有这个保护的话，服务器全速发 + 大延迟 = 队列无限堆积直到 OOM。
  */
 public class DelayLine {
+    interface DiscardListener { void discarded(int dir, int bytes); }
+    private final DiscardListener discardListener;
     /** 上行（App → 上游） */
     static final int DIR_UP = 0;
     /** 下行（上游 → App） */
@@ -50,7 +52,7 @@ public class DelayLine {
     private final String name;
     private final int maxPending;
     private Thread worker;          // 空闲久了会退出，下次 post 再拉起来
-    private long lastBusy = System.currentTimeMillis();
+    private long lastBusy = MonoClock.millis();
     private volatile boolean closed = false;
     /** 已出队、job 还在锁外执行的数量。>0 时禁止内联快路径——
      *  否则后发的包可能插到前面那个包的 job 之前写完（tun 写入顺序即乱序）。
@@ -150,10 +152,10 @@ public class DelayLine {
     private void hold(int dir, Runnable job, int bytes) {
         if (dir == DIR_DOWN) {
             heldDown = new Item(0, 0, job, bytes, dir);
-            heldAtDown = System.currentTimeMillis();
+            heldAtDown = MonoClock.millis();
         } else {
             heldUp = new Item(0, 0, job, bytes, dir);
-            heldAtUp = System.currentTimeMillis();
+            heldAtUp = MonoClock.millis();
         }
     }
 
@@ -162,8 +164,17 @@ public class DelayLine {
     private static final long IDLE_EXIT_MS = 30000;
 
     DelayLine(String name, int maxPending) {
+        this(name, maxPending, null);
+    }
+
+    DelayLine(String name, int maxPending, DiscardListener listener) {
         this.name = name;
         this.maxPending = maxPending;
+        this.discardListener = listener;
+    }
+
+    private void discarded(int dir, int bytes) {
+        if (discardListener != null && bytes > 0) discardListener.discarded(dir, bytes);
     }
 
     /** 延迟 delayMs 后执行 job。delayMs<=0 且无在途数据时直接同步执行，省掉一次线程切换。 */
@@ -211,18 +222,23 @@ public class DelayLine {
                 return;
             }
         }
+        boolean admitted = false;
         synchronized (lock) {
-            if (closed) return;
             while (maxPending > 0 && pending(dir) > maxPending) {
+                if (closed) break;
                 try {
                     lock.wait(50);
                 } catch (InterruptedException e) {
-                    return;
+                    Thread.currentThread().interrupt();
+                    break;
                 }
-                if (closed) return;
             }
-            enqueueLocked(dir, delayMs, job, bytes, reorder);
+            if (!closed && !Thread.currentThread().isInterrupted()) {
+                enqueueLocked(dir, delayMs, job, bytes, reorder);
+                admitted = true;
+            }
         }
+        if (!admitted) discarded(dir, bytes);
     }
 
     /**
@@ -307,7 +323,7 @@ public class DelayLine {
         // 队列是按到期时间排序的，所以给它一个比当前块晚 1ms 的到期时间即可。
         Item held = takeHeld(dir);
 
-        long due = System.currentTimeMillis() + Math.max(0, delayMs);
+        long due = MonoClock.millis() + Math.max(0, delayMs);
         // 单调保序：新包不得早于已在队/在途的包到期（抖动是 ±jitter 的，
         // 放任的话后发的包可能先到期，投递顺序乱了 TCP 会当成重传全丢掉）
         if (queued(dir) == 0 && inFlight(dir) == 0) setLastDue(dir, 0);   // 基准已过去，重置
@@ -354,7 +370,25 @@ public class DelayLine {
     }
 
     int pendingBytes() {
-        return pendingUp + pendingDown;
+        synchronized (lock) { return pendingUp + pendingDown; }
+    }
+
+    boolean awaitDrained(long timeoutMs) {
+        long deadline = MonoClock.millis() + Math.max(0L, timeoutMs);
+        synchronized (lock) {
+            while (!closed && (pendingUp + pendingDown > 0
+                    || inFlightUp + inFlightDown > 0
+                    || heldUp != null || heldDown != null || !q.isEmpty())) {
+                long left = deadline - MonoClock.millis();
+                if (left <= 0) return false;
+                try { lock.wait(Math.min(left, 50L)); }
+                catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+            return !closed;
+        }
     }
 
     private void loop() {
@@ -364,7 +398,7 @@ public class DelayLine {
                 // 押住的块超时了就先放出去，否则它要一直等到「下一块」才动
                 flushHeldLocked();
                 if (q.isEmpty()) {
-                    if (System.currentTimeMillis() - lastBusy > IDLE_EXIT_MS) {
+                    if (MonoClock.millis() - lastBusy > IDLE_EXIT_MS) {
                         worker = null;      // 交还线程，下次 post 会重新拉起
                         return;
                     }
@@ -387,7 +421,7 @@ public class DelayLine {
                     }
                     continue;
                 }
-                long w = it.due - System.currentTimeMillis();
+                long w = it.due - MonoClock.millis();
                 if (w > 0) {
                     // 精确等到期：post/close 都会 notifyAll，不需要 200ms 轮询兜底
                     // （原来每 200ms 醒一次，100 条延迟连接就是 500 次/秒空转，纯耗电）
@@ -402,7 +436,7 @@ public class DelayLine {
                 addQueued(it.dir, -1);
                 addPending(it.dir, -it.bytes);
                 addInFlight(it.dir, 1);
-                lastBusy = System.currentTimeMillis();
+                lastBusy = MonoClock.millis();
                 lock.notifyAll();
             }
             if (it != null) {
@@ -410,10 +444,11 @@ public class DelayLine {
                     it.job.run();
                 } catch (Exception e) {
                     // ignore
-                }
-                synchronized (lock) {
-                    addInFlight(it.dir, -1);
-                    lock.notifyAll();
+                } finally {
+                    synchronized (lock) {
+                        addInFlight(it.dir, -1);
+                        lock.notifyAll();
+                    }
                 }
             }
         }
@@ -421,7 +456,7 @@ public class DelayLine {
 
     /** 空队列时的等待时长：有押住的块就按它的剩余时间醒，否则 200ms 轮询 */
     private long idleWaitMs() {
-        long now = System.currentTimeMillis();
+        long now = MonoClock.millis();
         long remain = Long.MAX_VALUE;
         if (heldUp != null) remain = Math.min(remain, HOLD_MS - (now - heldAtUp));
         if (heldDown != null) remain = Math.min(remain, HOLD_MS - (now - heldAtDown));
@@ -431,7 +466,7 @@ public class DelayLine {
 
     /** 调用方必须持有 lock：把押超时的块放进队列 */
     private void flushHeldLocked() {
-        long now = System.currentTimeMillis();
+        long now = MonoClock.millis();
         flushHeldOneLocked(DIR_UP, now);
         flushHeldOneLocked(DIR_DOWN, now);
     }
@@ -449,8 +484,12 @@ public class DelayLine {
     }
 
     void close() {
-        closed = true;
+        int droppedUp, droppedDown;
+        Thread active;
         synchronized (lock) {
+            closed = true;
+            droppedUp = pendingUp; droppedDown = pendingDown;
+            active = worker;
             q.clear();
             heldUp = null;
             heldDown = null;
@@ -462,11 +501,10 @@ public class DelayLine {
             queuedDown = 0;
             lock.notifyAll();
         }
-        try {
-            worker.interrupt();
-        } catch (Exception e) {
-            // ignore
-        }
+        // 外部回调不持有队列锁；已出队的任务由实际写入方记成功或失败。
+        discarded(DIR_UP, droppedUp);
+        discarded(DIR_DOWN, droppedDown);
+        if (active != null && active != Thread.currentThread()) active.interrupt();
     }
 
     /** 按当前场景算单向延迟：基准 + 抖动（可正可负）

@@ -6,7 +6,7 @@
 
 ## Android APK
 
-依赖：JDK 8+、Android SDK（platform + build-tools）。脚本会自动探测路径，也可用环境变量指定：
+依赖：JDK 8+、Android SDK（platform + build-tools）、Python（构建清单及打包）。脚本会自动探测路径，也可用环境变量指定：
 
 ```bash
 cd android
@@ -67,18 +67,28 @@ python -m PyInstaller --onefile --windowed --clean --noconfirm --name WeakNet \
 > 不要写死绝对路径，否则换盘符 / 换机器就打包失败。
 > 网页控制台已下线，`--add-data` 现在只用于把 `spec/spec.json` 打进包。
 
-正式产物用本机维护的 `_build_gui/WeakNet.spec` 构建（该目录在 `.gitignore` 内，不随仓库分发）。
-这份 spec 是在上面参数生成的版本上手工补了两处：把 `spec/spec.json` 打进包、引用
-`tools/gen_exe_version.py` 生成的版本资源。图标路径务必写成**相对 spec 目录**，不要写死
-绝对路径，否则项目换盘符 / 换机器后打包会找不到图标：
+本地验收包统一使用仓库内的 `packaging/WeakNet.spec`。这份 spec 从自身位置定位项目，
+包含 spec、版本资源和源码构建清单，不依赖被忽略目录内手工维护的旧 spec：
 
 ```bash
 python tools/gen_exe_version.py          # 升版本后先刷新版本资源
+python tools/build_manifest.py windows --output _build_gui/source_manifest.json
 python -m PyInstaller --clean --noconfirm --distpath . --workpath _build_gui \
-  _build_gui/WeakNet.spec
+  packaging/WeakNet.spec
+python tests/_t_version.py --require-artifacts
+python tests/_t_exe_behavior.py
 ```
 
 > 传 `.spec` 时不能再加 `--specpath`（PyInstaller 会报 `makespec options not valid`）。
+
+`product_manifest.py` 是产品输入清单：覆盖根目录产品 Python、递归 GUI、spec、图标及构建输入；
+排除本地设置、用户预设、测试输出和签名秘密。EXE 内嵌 `source_manifest.json`，APK 内嵌
+`assets/source_manifest.json`，两者均保存逐文件 SHA-256、聚合指纹和构建环境。
+Android 脚本自动生成清单；其签名仍使用原有本地 keystore。
+`_t_version.py` 校验时间、实际内容清单及版本，EXE 另对入口和全部产品模块递归比较 code object。
+修改产品或构建输入后需重新生成清单并打包；修改文档或测试不要求重打。
+
+本地构建不代表发布。未经授权不得提交、推送或上传包；重建前可把旧包复制到 `_tmp/` 保留恢复副本。
 
 ### onedir 形态（冷启动专项）
 
@@ -137,8 +147,8 @@ python -m pytest -m device    # 真机契约：先 set ANDROID_SERIAL=<adb devic
 ### 能离线判定什么，什么仍需真机
 
 - **默认 `pytest -q` 可判定**：`unit` 层纯逻辑（参数 / spec / 组合 / 版本一致性 / 更新检查），
-  `integration` 层本机真实 socket；`gui_text` / `gui_state` / `gui_perf` 是从 GUI 抽出的
-  可注入层（不创建 Tk 窗口、不需要显示器，喂构造状态即可断言；`gui_text` 只 import
+  `integration` 层本机真实 socket；`gui/text` / `gui/state` / `gui/perf` 是从 GUI 抽出的
+  可注入层（不创建 Tk 窗口、不需要显示器，喂构造状态即可断言；`gui/text` 只 import
   `tkinter.font` 做字体测量），`report_gen` 报告结构同样用构造快照单测；
   `test_golden_scripts.py` 还把 `_t_spec_parity.py` / `_t_version.py` 等双端逐字比对脚本
   纳入默认回归，spec 或版本号漂移会直接失败。

@@ -22,6 +22,8 @@ import pytest
 
 import weaknet as W
 
+
+import wn_preset as P
 pytestmark = pytest.mark.unit
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "profiles"
@@ -32,7 +34,7 @@ def _load(tmp_path, monkeypatch, name):
     src = FIXTURES / name
     dst = tmp_path / "weaknet_presets.json"
     shutil.copyfile(src, dst)
-    monkeypatch.setattr(W, "_preset_files", lambda: [dst])
+    monkeypatch.setattr(P, "_preset_files", lambda: [dst])
     return W.load_user_presets(), dst
 
 
@@ -139,7 +141,7 @@ def test_full_format_is_preserved(tmp_path, monkeypatch):
 def test_corrupt_json_returns_empty_without_raising(tmp_path, monkeypatch):
     p = tmp_path / "weaknet_presets.json"
     p.write_text("{ this is not json", encoding="utf-8")
-    monkeypatch.setattr(W, "_preset_files", lambda: [p])
+    monkeypatch.setattr(P, "_preset_files", lambda: [p])
     assert W.load_user_presets() == []
 
 

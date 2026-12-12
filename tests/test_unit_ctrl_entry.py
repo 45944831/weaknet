@@ -15,6 +15,8 @@ import asyncio
 import pytest
 
 import weaknet as W
+import wn_sysproxy
+import wn_ctrl_api
 from support import run_async
 
 
@@ -116,7 +118,7 @@ def test_unknown_rejection_reason_still_logs(monkeypatch):
     正常组合下走不到（ctrl_host_ok 与 _ctrl_host_is_loopback 同源），
     这里强制分叉，守住「日志里永远有一句人能看懂的原因」。
     """
-    monkeypatch.setattr(W, "ctrl_host_ok", lambda _h: False)
+    monkeypatch.setattr(wn_ctrl_api, "ctrl_host_ok", lambda _h: False)
     w, msgs = _call(b"GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:8899\r\n\r\n")
     assert w.data.startswith(b"HTTP/1.1 403"), w.data
     assert any("校验未通过" in m for m in msgs), msgs
@@ -126,7 +128,7 @@ def test_unknown_rejection_reason_still_logs(monkeypatch):
 
 def test_sysproxy_api_reports_success(monkeypatch):
     """接管成功要同时回 ok 和写一条「已开启」事件（顶栏状态靠它）。"""
-    monkeypatch.setattr(W, "set_sysproxy", lambda on: True)
+    monkeypatch.setattr(wn_sysproxy, "set_sysproxy", lambda on: True)
     w = FakeWriter()
     run_async(W._h_sysproxy(w, "POST", b'{"enable":true}'))
     assert w.data.startswith(b"HTTP/1.1 200"), w.data
@@ -136,7 +138,7 @@ def test_sysproxy_api_reports_success(monkeypatch):
 
 def test_sysproxy_api_reports_failure(monkeypatch):
     """失败时不能记「已开启」：日志和现实对不上，排查会被带偏。"""
-    monkeypatch.setattr(W, "set_sysproxy", lambda on: False)
+    monkeypatch.setattr(wn_sysproxy, "set_sysproxy", lambda on: False)
     w = FakeWriter()
     run_async(W._h_sysproxy(w, "POST", b'{"enable":false}'))
     assert b'{"ok":false}' in w.data, w.data

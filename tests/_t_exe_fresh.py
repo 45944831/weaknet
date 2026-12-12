@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""校验 WeakNet.exe 内嵌的引擎代码是否与当前 weaknet.py 源码一致。
-import os
+"""校验 WeakNet.exe 的全部产品模块、GUI 入口及内嵌构建清单。
 
 背景：EXE 是 PyInstaller 单文件产物，源码改了但忘了重新打包时，功能测试仍可能
 大部分通过（改动往往是边角逻辑），发布物却已经和仓库对不上。这里直接解包
@@ -19,6 +18,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
 import marshal
+import hashlib
+import json
+from pathlib import Path
 import struct
 import sys
 import types
@@ -34,8 +36,14 @@ _CANDIDATES = [sys.argv[1]] if len(sys.argv) > 1 else [
     os.path.join(ROOT, "dist", "WeakNet.exe"),
 ]
 EXE = next((p for p in _CANDIDATES if os.path.isfile(p)), _CANDIDATES[0])
-SRC = os.path.join(ROOT, "weaknet.py")
 MAGIC = b"MEI\014\013\012\013\016"
+
+# product_manifest 覆盖产品代码与资源，并确认包含 _engine_modules 的引擎清单。
+# 不只扫描 PYZ：GUI 入口在 CArchive scripts 中，也必须参与比对。
+sys.path.insert(0, os.path.join(HERE))
+sys.path.insert(0, ROOT)
+import _engine_modules as _EM  # inventory must also cover all registered engine modules
+from product_manifest import python_sources, packaged_sources  # noqa: E402
 
 
 def load_archive(path):
@@ -92,11 +100,10 @@ def pyz_modules(data, entries):
 
 
 def cmp_code(a, b, path, diffs, depth=0):
-    if depth > 6:
-        return
     for attr in ("co_code", "co_names", "co_varnames", "co_freevars",
                  "co_cellvars", "co_argcount", "co_flags", "co_lnotab",
-                 "co_name", "co_stacksize", "co_kwonlyargcount"):
+                 "co_name", "co_stacksize", "co_kwonlyargcount", "co_posonlyargcount",
+                 "co_exceptiontable"):
         va, vb = getattr(a, attr, None), getattr(b, attr, None)
         if va != vb:
             diffs.append("%s.%s 不同" % (path, attr))
@@ -118,21 +125,50 @@ def main():
     print("CArchive: %d 条目, pyver=%d" % (len(entries), pyver))
     mods = pyz_modules(data, entries)
     print("PYZ 模块数: %d" % len(mods))
-    if "weaknet" not in mods:
-        print("FAIL  EXE 内没有 weaknet 模块")
+
+    bad = 0
+    assert set(_EM.ENGINE_MODULES).issubset(python_sources(ROOT))
+    for rel in python_sources(ROOT):
+        name = rel[:-3].replace("/", ".")
+        if name.endswith(".__init__"):
+            name = name[:-9]
+        raw = mods.get(name)
+        if raw is None and name in entries and entries[name][4] == "s":
+            raw = read_entry(data, entries[name])
+        if raw is None:
+            print("FAIL  EXE 内没有 %s 模块" % name)
+            bad += 1
+            continue
+        path = os.path.join(ROOT, rel)
+        exe_code = marshal.loads(raw)
+        src_code = compile(open(path, "rb").read(), path, "exec")
+        diffs = []
+        cmp_code(exe_code, src_code, name, diffs)
+        n_func = sum(1 for c in exe_code.co_consts if isinstance(c, types.CodeType))
+        if diffs:
+            print("FAIL  %s 与源码不一致（%d 处）：" % (rel, len(diffs)))
+            for d in diffs[:15]:
+                print("   -", d)
+            bad += 1
+        else:
+            print("PASS  %s 语义一致（顶层子对象 %d 个）" % (rel, n_func))
+    try:
+        manifest = json.loads(read_entry(data, entries["source_manifest.json"]))
+        hashes = {p: hashlib.sha256((Path(ROOT) / p).read_bytes()).hexdigest()
+                  for p in packaged_sources(ROOT)}
+        digest = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+        if manifest.get("files") != hashes or manifest.get("source_sha256") != digest:
+            print("FAIL  EXE 源码/资源构建清单与当前内容不一致")
+            bad += 1
+        else:
+            print("PASS  EXE 内嵌构建清单（%d 项）与源码/GUI/资源一致" % len(hashes))
+    except (KeyError, ValueError) as exc:
+        print("FAIL  EXE 缺少有效构建清单: %s" % exc)
+        bad += 1
+    if bad:
         return 1
-    exe_code = marshal.loads(mods["weaknet"])
-    src_code = compile(open(SRC, "rb").read(), SRC, "exec")
-    diffs = []
-    cmp_code(exe_code, src_code, "weaknet", diffs)
-    n_func = sum(1 for c in exe_code.co_consts if isinstance(c, types.CodeType))
-    print("顶层 code object 语义比对完成，顶层子对象 %d 个" % n_func)
-    if diffs:
-        print("FAIL  EXE 内嵌引擎与源码不一致（%d 处）：" % len(diffs))
-        for d in diffs[:15]:
-            print("   -", d)
-        return 1
-    print("PASS  EXE 内嵌 weaknet 与当前源码语义完全一致")
+    print("PASS  EXE 内嵌产品代码（%d 个模块）与当前源码语义完全一致"
+          % len(python_sources(ROOT)))
     return 0
 
 

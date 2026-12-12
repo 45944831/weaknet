@@ -9,6 +9,9 @@
   访问它 —— 与 GUI/脚本用的是同一条路径，测的是真实管道而不是 mock。
 * 共享服务默认关闭：共享会绑定 0.0.0.0 并广播 UDP，CI 里既慢又容易被防火墙拦，
   需要它的用例自己起 handle_share（见 test_integration_share.py）。
+* GUI 回调探针的 `cb` 夹具也在这里，但它只跑一次子进程探针 —— 放 conftest 是
+  为了不让 9 个 test_gui_cb_*.py 各自 import 一个同名 fixture（那会撞 ruff 的
+  F811）。实现见 tests/_cb_probe.py，理由见那个文件的头。
 """
 import asyncio
 import json
@@ -27,7 +30,12 @@ for p in (str(ROOT), str(HERE)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import weaknet as W  # noqa: E402
+import weaknet as W
+import wn_identity as I  # noqa: E402
+import wn_preset as P  # noqa: E402
+import wn_base as WB  # noqa: E402  —— 日志底座：log() 读的是 wn_base 的 _LOG_SINK
+import wn_share as SH  # noqa: E402  —— 共享真正起在 wn_share，serve() 调的是 SH.start_sharing
+from _cb_probe import run_probe  # noqa: E402
 from support import CtrlClient  # noqa: E402
 
 try:                        # Windows 控制台是 GBK：中文用例名打印不能炸
@@ -35,6 +43,18 @@ try:                        # Windows 控制台是 GBK：中文用例名打印�
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
     pass
+
+
+# ---------------------------------------------------------------- GUI 回调探针
+
+@pytest.fixture(scope="session")
+def cb():
+    """跑一次 GUI 回调探针（子进程），把 185 步的观察结果交给回调用例读。
+
+    session 作用域：探针几十秒一次，9 个 test_gui_cb_*.py 各跑一次纯属浪费。
+    见 `tests/_cb_probe.py` 的 `run_probe()`。
+    """
+    return run_probe()
 
 
 # ---------------------------------------------------------------- 状态复位
@@ -84,6 +104,13 @@ def reset_engine_state():
     W.G.test_started_at = 0.0
     W.G.test_base = {}
     W.G.test_fault_base = {}
+    W.G.test_started_mono = 0.0
+    W.G.test_final = None
+    W.G.test_scenes = []
+    W.G.test_participants = set()
+    W.G.test_event_base = 0
+    W.G.metrics = {}
+    W.G.test_metrics_base = {}
     W.G.fault_cum.clear()
     W.G.pending_profile = None
     W.G.pending_key = ""
@@ -105,16 +132,20 @@ def reset_engine_state():
 def tmp_store(tmp_path, monkeypatch):
     """把落盘位置全部指到 tmp_path，并装上假身份。"""
     store = tmp_path / "weaknet_presets.json"
-    monkeypatch.setattr(W, "_PRESET_FILES", [store], raising=False)
-    monkeypatch.setattr(W, "_settings_file",
+    monkeypatch.setattr(P, "_PRESET_FILES", [store], raising=False)
+    monkeypatch.setattr(I, "_settings_file",
                         lambda: tmp_path / "weaknet_settings.json")
+    # 日志层已下沉到 wn_base（2026-12-10）：log() 在本模块内读 _LOG_SINK /
+    # LOG_FILE，打门面无效。两处都要打，W 侧留给仍按老路径读取的代码。
+    monkeypatch.setattr(WB, "LOG_FILE", tmp_path / "weaknet.log", raising=False)
+    monkeypatch.setattr(WB, "_LOG_SINK", None, raising=False)
     monkeypatch.setattr(W, "LOG_FILE", tmp_path / "weaknet.log", raising=False)
     monkeypatch.setattr(W, "_LOG_SINK", None, raising=False)
     monkeypatch.setattr(W.G, "user_presets", None)
     monkeypatch.setattr(W.G, "combos", None)
     # 一般用例要的是「空存档」；出厂默认注入只在 test_unit_defaults.py 里
     # 显式把 _seeded 置 False 后再验，别让 5+5 默认项混进老断言。
-    monkeypatch.setattr(W, "_seeded", True, raising=False)
+    monkeypatch.setattr(P, "_seeded", True, raising=False)
     W.G.inbox.clear()
     W.G.peers.clear()
     # 共享鉴权状态是模块级全局，用例里直接赋值（含 API 写入）会泄漏给后续
@@ -237,7 +268,10 @@ def engine(tmp_store, monkeypatch):
     async def _skip_sharing():
         return None
 
+    # 门面那份也打，但真正的调用点在 wn_serve.serve() → SH.start_sharing()：
+    # 只打门面只改了副本，真共享照样绑定 0.0.0.0 广播（已用插桩实测）。
     monkeypatch.setattr(W, "start_sharing", _skip_sharing)
+    monkeypatch.setattr(SH, "start_sharing", _skip_sharing)
     th = _EngineThread()
     th.start()
     if not th.ready.wait(20) or th.error is not None:

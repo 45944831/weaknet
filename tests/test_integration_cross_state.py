@@ -19,6 +19,14 @@ import types
 import pytest
 
 import weaknet as W
+import wn_sysproxy as sysproxy
+
+import wn_preset as P
+import wn_base as B
+import wn_scope as S
+import wn_data as D  # noqa: E402
+import wn_http as H  # noqa: E402
+import wn_ctrl as C  # noqa: E402
 
 pytestmark = pytest.mark.integration
 
@@ -66,20 +74,29 @@ def test_first_start_with_all_three_states_corrupted(tmp_path, monkeypatch):
     })
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setitem(sys.modules, "winreg", reg.namespace())
-    monkeypatch.setattr(W, "_sysproxy_sidecar", lambda name: tmp_path / name)
+    monkeypatch.setattr(sysproxy, "_sysproxy_sidecar", lambda name: tmp_path / name)
     monkeypatch.setattr(W, "can_bind", lambda p, h: True)   # 旧端口没人在听
     monkeypatch.setattr(W, "log", lambda *a, **k: None)
+    # 组合存档已下沉到 wn_preset：load_combos 里的裸名 log 查的是它自己的
+    # __dict__，只打门面会让这条路径照常写日志（这里只想静音，不想漏）。
+    monkeypatch.setattr(P, "log", lambda *a, **k: None)
     monkeypatch.setattr(W, "log_event", lambda *a, **k: None)
+    monkeypatch.setattr(P, "log_event", lambda *a, **k: None)
+    # 事件环在 wn_scope，数据面与 HTTP 层各持一份裸名副本：
+    # 少打一处，「静音」就只在部分路径成立。
+    monkeypatch.setattr(S, "log_event", lambda *a, **k: None)
+    monkeypatch.setattr(D, "log_event", lambda *a, **k: None)
+    monkeypatch.setattr(H, "log_event", lambda *a, **k: None)
 
     # 2) 记账半损坏：version 不认 + written/prev 缺字段
     (tmp_path / W.SYSPROXY_STATE_NAME).write_text(
         '{"version": 99, "written": {"ProxyEnable": 1}}', encoding="utf-8")
     # 3) 锁挂着一个不存在的 PID
     (tmp_path / W.SYSPROXY_LOCK_NAME).write_text("2147483647", encoding="utf-8")
-    monkeypatch.setattr(W, "_pid_alive", lambda pid: False)
+    monkeypatch.setattr(sysproxy, "_pid_alive", lambda pid: False)
 
     # 4) 存档半截 JSON
-    monkeypatch.setattr(W, "_PRESET_FILES", [tmp_path / "weaknet_presets.json"])
+    monkeypatch.setattr(P, "_PRESET_FILES", [tmp_path / "weaknet_presets.json"])
     (tmp_path / "weaknet_presets.json").write_text(
         '[{"name": "断", "steps": [', encoding="utf-8")
 
@@ -118,6 +135,17 @@ def test_combo_survives_clock_jump_at_second_step(engine, monkeypatch):
     """播到第 2 段时系统校时跳变：段序和段时长仍正确。"""
     shim = ShiftedClock()
     monkeypatch.setattr(W, "time", shim)
+    # 底座那份也打：wn_proc 的进程名缓存 TTL 读 wn_base.time，只打门面会让它按真实时钟走
+    monkeypatch.setattr(B, "time", shim)
+    # 事件环（nap / log_event）已下沉到 wn_scope，同理要打第三份
+    monkeypatch.setattr(S, "time", shim)
+    # 组合存储已下沉到 wn_preset：`_unique_name` 的兜底后缀读的是它自己的 time
+    monkeypatch.setattr(P, "time", shim)
+    # 数据面（Bucket/ConnCtx/DelayLine/run_tunnel）也各持一份 time
+    monkeypatch.setattr(D, "time", shim)
+    # 组合播放的段时长在 wn_ctrl._sleep_step 里读自己的 time：不补这一处，
+    # 这个用例的「校时跳变不影响段时长」只是口头成立（时钟测试已实测是假绿）。
+    monkeypatch.setattr(C, "time", shim)
 
     # 两段各 1.2s，跳变发生在第 2 段开始后（>0.5s，避开单次睡眠窗口）
     steps = [{"key": "4g", "seconds": 1.2},

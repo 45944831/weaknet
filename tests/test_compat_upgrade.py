@@ -23,6 +23,8 @@ from pathlib import Path
 import pytest
 
 import weaknet as W
+
+import wn_preset as P
 from e2e_proc import Proc, fetch_via_proxy
 
 pytestmark = pytest.mark.integration
@@ -44,7 +46,7 @@ def _install_old_store(tmp_path, name="weaknet_presets.json"):
 def test_old_combo_minutes_only_gets_seconds_field(tmp_path, monkeypatch):
     """只有 minutes 的老段：补 seconds=0，整支组合不能消失。"""
     store = _install_old_store(tmp_path)
-    monkeypatch.setattr(W, "_preset_files", lambda: [store])
+    monkeypatch.setattr(P, "_preset_files", lambda: [store])
     W.G.combos = None
 
     combos = W.load_combos()
@@ -60,7 +62,7 @@ def test_old_combo_minutes_only_gets_seconds_field(tmp_path, monkeypatch):
 def test_old_combo_without_id_gets_one_generated(tmp_path, monkeypatch):
     """没有 id 的组合会被补一个新的 —— 否则界面点它永远找不到对应项。"""
     store = _install_old_store(tmp_path)
-    monkeypatch.setattr(W, "_preset_files", lambda: [store])
+    monkeypatch.setattr(P, "_preset_files", lambda: [store])
     W.G.combos = None
 
     combos = W.load_combos()
@@ -73,7 +75,7 @@ def test_old_combo_without_id_gets_one_generated(tmp_path, monkeypatch):
 def test_old_combo_survives_write_back_roundtrip(tmp_path, monkeypatch):
     """升级后随便改一次设置就写回：老组合必须原样留在文件里。"""
     store = _install_old_store(tmp_path)
-    monkeypatch.setattr(W, "_preset_files", lambda: [store])
+    monkeypatch.setattr(P, "_preset_files", lambda: [store])
     W.G.combos = None
     W.G.user_presets = None
 

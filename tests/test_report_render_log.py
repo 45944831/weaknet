@@ -14,6 +14,7 @@ import pytest
 
 import report_gen as R
 import weaknet as W
+import wn_base as WB  # 日志层已下沉：log() 读 wn_base 的 _LOG_SINK
 
 pytestmark = pytest.mark.unit
 
@@ -153,8 +154,8 @@ def test_log_sink_writes_one_line_per_event(tmp_path):
 
 def test_log_event_line_format_is_stable(tmp_path, monkeypatch):
     """事件日志格式 `[type] msg` 是排查脚本的契约，不能悄悄变。"""
-    sink = W._LogSink(tmp_path / "weaknet.log")
-    monkeypatch.setattr(W, "_LOG_SINK", sink)
+    sink = WB._LogSink(tmp_path / "weaknet.log")
+    monkeypatch.setattr(WB, "_LOG_SINK", sink)
     monkeypatch.setattr(W.G, "events", type(W.G.events)())
     W.log_event("reject", "拒绝转发到本机/控制口目标：127.0.0.1:8899")
     sink.flush()
@@ -163,9 +164,10 @@ def test_log_event_line_format_is_stable(tmp_path, monkeypatch):
     import re
     assert re.match(r"^\d{2}:\d{2}:\d{2} \[reject\] ", line), line
     assert "127.0.0.1:8899" in line
-    # 事件同时进内存环，且带 seq/t/type/msg 四字段
+    # 保留落盘格式，同时内存事件新增会话归属。
     ev = list(W.G.events)[-1]
-    assert set(ev) == {"seq", "t", "type", "msg"}
+    assert set(ev) == {"seq", "t", "type", "msg", "session_id"}
+    assert ev["session_id"] == (W.G.test_seq if W.G.test_open else None)
     assert ev["type"] == "reject"
 
 

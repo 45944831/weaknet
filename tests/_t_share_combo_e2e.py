@@ -29,6 +29,7 @@ import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import weaknet as W  # noqa: E402
+import wn_preset as P  # noqa: E402
 
 OK = []
 BAD = []
@@ -42,7 +43,7 @@ def check(name, cond, extra=""):
 
 def use_store(tag):
     p = pathlib.Path(tempfile.mkdtemp()) / ("weaknet_%s.json" % tag)
-    W._preset_files = lambda: [p]
+    P._preset_files = lambda: [p]
     W.G.user_presets = None
     W.G.combos = None
     W.G.inbox = {}

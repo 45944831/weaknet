@@ -19,6 +19,10 @@ import time
 import pytest
 
 import weaknet as W
+import wn_identity as I
+
+import wn_preset as P
+import wn_base as WB  # 日志层已下沉：log() 读 wn_base 的 _LOG_SINK
 
 pytestmark = pytest.mark.unit
 
@@ -95,14 +99,14 @@ def test_find_free_port_keeps_off_excluded_even_when_all_busy(monkeypatch):
 def test_save_settings_returns_false_when_path_is_directory(tmp_path, monkeypatch):
     d = tmp_path / "weaknet_settings.json"
     d.mkdir()                       # 同名目录：写入必然失败
-    monkeypatch.setattr(W, "_settings_file", lambda: d)
+    monkeypatch.setattr(I, "_settings_file", lambda: d)
     assert W.save_settings({"name": "x"}) is False
 
 
 def test_save_settings_returns_false_on_unserializable_value(tmp_path, monkeypatch):
     """set 不是 JSON 可序列化类型：返回 False，不能把异常抛给调用方。"""
     f = tmp_path / "weaknet_settings.json"
-    monkeypatch.setattr(W, "_settings_file", lambda: f)
+    monkeypatch.setattr(I, "_settings_file", lambda: f)
     assert W.save_settings({"bad": {1, 2, 3}}) is False
     assert not f.exists()
 
@@ -110,19 +114,20 @@ def test_save_settings_returns_false_on_unserializable_value(tmp_path, monkeypat
 def test_dump_store_returns_false_when_no_candidate_writable(tmp_path, monkeypatch):
     d = tmp_path / "weaknet_presets.json"
     d.mkdir()
-    monkeypatch.setattr(W, "_preset_files", lambda: [d])
+    monkeypatch.setattr(P, "_preset_files", lambda: [d])
     assert W._dump_store(items=[], combos=[]) is False
 
 
 def test_dump_store_survives_disk_full(tmp_path, monkeypatch):
     """磁盘满（ENOSPC）：返回 False，不抛；不能留下半截文件让下次读崩。"""
     f = tmp_path / "weaknet_presets.json"
-    monkeypatch.setattr(W, "_preset_files", lambda: [f])
+    monkeypatch.setattr(P, "_preset_files", lambda: [f])
 
     def boom(_data):
         raise OSError(errno.ENOSPC, "No space left on device")
 
-    monkeypatch.setattr(type(f), "write_bytes", boom, raising=False)
+    import wn_store
+    monkeypatch.setattr(wn_store.os, "fsync", boom)
     assert W._dump_store(items=[], combos=[]) is False
     # 写失败时不应留下可被误读的残缺文件
     assert not f.exists() or f.stat().st_size == 0
@@ -131,14 +136,14 @@ def test_dump_store_survives_disk_full(tmp_path, monkeypatch):
 def test_load_user_presets_returns_empty_when_path_is_directory(tmp_path, monkeypatch):
     d = tmp_path / "weaknet_presets.json"
     d.mkdir()
-    monkeypatch.setattr(W, "_preset_files", lambda: [d])
+    monkeypatch.setattr(P, "_preset_files", lambda: [d])
     assert W.load_user_presets() == []
 
 
 def test_load_user_presets_returns_empty_on_permission_error(tmp_path, monkeypatch):
     f = tmp_path / "weaknet_presets.json"
     f.write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(W, "_preset_files", lambda: [f])
+    monkeypatch.setattr(P, "_preset_files", lambda: [f])
 
     real = type(f).read_text
 
@@ -157,7 +162,7 @@ def test_load_user_presets_falls_back_to_second_candidate(tmp_path, monkeypatch)
     good = tmp_path / "good.json"
     good.write_text('{"items":[{"id":"p1","name":"好存档","profile":{}}]}',
                     encoding="utf-8")
-    monkeypatch.setattr(W, "_preset_files", lambda: [bad, good])
+    monkeypatch.setattr(P, "_preset_files", lambda: [bad, good])
     items = W.load_user_presets()
     assert len(items) == 1 and items[0]["name"] == "好存档"
 
@@ -171,12 +176,12 @@ def test_log_never_raises_when_sink_is_broken(monkeypatch):
         def write(self, _msg):
             raise OSError(errno.ENOSPC, "disk full")
 
-    monkeypatch.setattr(W, "_LOG_SINK", _Boom())
+    monkeypatch.setattr(WB, "_LOG_SINK", _Boom())
     W.log("这条日志写不下去，但不能抛")   # 不抛即通过
 
 
 def test_log_never_raises_when_stdout_is_none(monkeypatch):
     """GUI（--windowed）模式下 sys.stdout 为 None，print 会抛 AttributeError。"""
     monkeypatch.setattr(W.sys, "stdout", None)
-    monkeypatch.setattr(W, "_LOG_SINK", None)
+    monkeypatch.setattr(WB, "_LOG_SINK", None)
     W.log("windowed 模式")

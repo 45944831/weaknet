@@ -18,6 +18,7 @@ import sys
 import pytest
 
 import weaknet as W
+import wn_proc as P
 
 pytestmark = [pytest.mark.unit,
               pytest.mark.skipif(sys.platform != "win32",
@@ -78,16 +79,16 @@ def test_lookup_proc_name_uses_cache_on_second_call():
     """第二次应走缓存，不再调用系统 API。"""
     W.G.proc_name_cache = {"map": {}, "at": 0.0}
     first = W._lookup_proc_name(os.getpid())
-    real = W._pid_exe_name
+    real = P._pid_exe_name
 
     def _boom(pid):
         raise AssertionError("第二次不应再查系统 API")
 
-    W._pid_exe_name = _boom
+    P._pid_exe_name = _boom
     try:
         second = W._lookup_proc_name(os.getpid())
     finally:
-        W._pid_exe_name = real
+        P._pid_exe_name = real
     assert second == first
 
 

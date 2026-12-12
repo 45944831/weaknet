@@ -6,7 +6,7 @@
 """
 import pytest
 
-import gui_perf as P
+from gui import perf as P
 
 pytestmark = pytest.mark.unit
 

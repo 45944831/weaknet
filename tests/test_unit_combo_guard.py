@@ -15,6 +15,9 @@ import pytest
 
 import weaknet as W
 
+
+import wn_preset as P
+import wn_ctrl as C
 pytestmark = pytest.mark.unit
 
 DEAD = [{"key": "u:00000001", "minutes": 1, "seconds": 0},
@@ -62,7 +65,7 @@ def test_loop_keeps_serving_after_dead_combo(engine):
 
 def test_start_combo_refuses_all_dead(engine, monkeypatch):
     combo = _combo()
-    monkeypatch.setattr(W, "find_combo", lambda cid: combo if str(cid) == combo["id"] else None)
+    monkeypatch.setattr(P, "find_combo", lambda cid: combo if str(cid) == combo["id"] else None)
     with pytest.raises(ValueError):
         asyncio.run_coroutine_threadsafe(
             W.start_combo(combo["id"]), engine.loop).result(timeout=5)
@@ -72,7 +75,7 @@ def test_start_combo_refuses_all_dead(engine, monkeypatch):
 def test_select_combo_does_not_leave_dangling_preset(engine, monkeypatch):
     """选中一支播不了的组合：不能把 preset_key 改成它。"""
     combo = _combo()
-    monkeypatch.setattr(W, "find_combo", lambda cid: combo if str(cid) == combo["id"] else None)
+    monkeypatch.setattr(P, "find_combo", lambda cid: combo if str(cid) == combo["id"] else None)
     before = W.G.preset_key
     with pytest.raises(ValueError):
         asyncio.run_coroutine_threadsafe(
@@ -97,7 +100,7 @@ def test_combo_playable_steps_mixed(engine):
 
 def test_combos_using_scene_lists_affected(engine, monkeypatch):
     pid = "abcd1234"
-    monkeypatch.setattr(W, "get_combos", lambda: [
+    monkeypatch.setattr(P, "get_combos", lambda: [
         {"id": "c1", "name": "通勤", "loop": False,
          "steps": [{"key": "direct", "minutes": 1, "seconds": 0},
                    {"key": "u:" + pid, "minutes": 2, "seconds": 0}]},
@@ -117,7 +120,7 @@ def test_limit_on_with_all_dead_combo_falls_back(engine, monkeypatch):
     实际参数还停在上一次的场景上。
     """
     combo = _combo()
-    monkeypatch.setattr(W, "find_combo",
+    monkeypatch.setattr(P, "find_combo",
                         lambda cid: combo if str(cid) == combo["id"] else None)
 
     async def _run():
@@ -136,8 +139,9 @@ def test_runner_stops_when_combo_deleted_midway(engine, monkeypatch):
     """播放途中组合被删：立刻停手，不能再替它改参数。"""
     combo = {"id": "gone", "name": "中途被删", "loop": True,
              "steps": [{"key": "direct", "minutes": 0, "seconds": 0}]}
-    monkeypatch.setattr(W, "find_combo", lambda cid: None)
+    monkeypatch.setattr(P, "find_combo", lambda cid: None)
     logs = []
+    monkeypatch.setattr(C, "log", lambda m, *a, **k: logs.append(m))
     monkeypatch.setattr(W, "log", lambda m, *a, **k: logs.append(m))
 
     async def _run():
@@ -157,8 +161,9 @@ def test_runner_logs_unexpected_failure(engine, monkeypatch):
     async def _boom(*_a, **_k):
         raise RuntimeError("切场景炸了")
 
-    monkeypatch.setattr(W, "set_profile", _boom)
+    monkeypatch.setattr(C, "set_profile", _boom)
     logs = []
+    monkeypatch.setattr(C, "log", lambda m, *a, **k: logs.append(m))
     monkeypatch.setattr(W, "log", lambda m, *a, **k: logs.append(m))
 
     async def _run():

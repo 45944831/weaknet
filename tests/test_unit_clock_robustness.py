@@ -19,6 +19,12 @@ import time
 import pytest
 
 import weaknet as W
+
+import wn_preset as P
+import wn_base as B
+import wn_scope as S
+import wn_data as D  # noqa: E402
+import wn_ctrl as C  # noqa: E402
 from support import run_async
 
 pytestmark = pytest.mark.unit
@@ -43,8 +49,22 @@ class ShiftedClock:
 @pytest.fixture
 def clock(monkeypatch):
     shim = ShiftedClock()
+    # 时钟有两份引用：门面自己的 `import time`，和底座 wn_base 的（wn_proc 用）。
+    # 只打一处会让「进程名缓存 TTL」仍按真实时钟走 —— 那种不一致很难查。
     monkeypatch.setattr(W, "time", shim)
-    monkeypatch.setattr(W, "find_combo", lambda cid: {"id": str(cid)})
+    monkeypatch.setattr(B, "time", shim)
+    # 事件环也已下沉到 wn_scope：nap 读 monotonic、log_event 读 strftime，查的
+    # 都是 wn_scope 自己的全局。不补这一处，「时钟跳变不影响事件时间戳与等待
+    # 时长」就只是口头成立（_t_patch_runtime 会报未覆盖求值点）。
+    monkeypatch.setattr(S, "time", shim)
+    # 组合存储也有一份：`_unique_name` 在 99 次重名后拿 time.time() 兜底。
+    monkeypatch.setattr(P, "time", shim)
+    # 数据面同样有一份：令牌桶的 monotonic、ConnCtx 的起始时刻都读它。
+    monkeypatch.setattr(D, "time", shim)
+    # 运行时控制层 _sleep_step 的段时长读 wn_ctrl 自己的 time。少打这一处，
+    # 「_sleep_step 用墙上时间」的历史 bug 不会被这组用例抓到（实测变异仍全绿）。
+    monkeypatch.setattr(C, "time", shim)
+    monkeypatch.setattr(P, "find_combo", lambda cid: {"id": str(cid)})
     return shim
 
 

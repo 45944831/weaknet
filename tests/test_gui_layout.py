@@ -253,8 +253,20 @@ def test_preset_buttons_fit_in_left_column(layout):
     ws = layout["states"]["collapsed"]["widgets"]
     col = next((x for x in ws if x["role"] == "col_left"), None)
     assert col is not None
+    by_id = {x["id"]: x for x in ws}
+
+    def _under(node, root_id):
+        """沿 parent 链回到 col_left：右栏 USB 卡现在也有自己的滚动区，
+        光看 `scroll` 标记会把「连接手机 / 断开」当成左栏按钮。"""
+        i = node["parent"]
+        while i in by_id:
+            if i == root_id:
+                return True
+            i = by_id[i]["parent"]
+        return False
+
     x0, x1 = col["rect"][0], col["rect"][0] + col["rect"][2]
-    btns = [x for x in ws if x["cls"] == "Button" and x["scroll"]]
+    btns = [x for x in ws if x["cls"] == "Button" and _under(x, col["id"])]
     assert len(btns) >= 12, "左栏可见按钮只有 %d 个" % len(btns)
     bad = ["%s@%s" % (_name(b), b["rect"]) for b in btns
            if b["rect"][0] < x0 - 2 or b["rect"][0] + b["rect"][2] > x1 + 2]

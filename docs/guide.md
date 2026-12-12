@@ -271,7 +271,7 @@ App 固定竖屏，不随手机方向旋转；设置浮层点 ✕、点外部或
 
 ## 图标
 
-EXE 与 APK 共用一套图形，由 `gen_icon.py` 一处生成：改脚本 → 重跑 → 三处一起变（不会出现「EXE 换了、APK 还是旧的」）。
+EXE 与 APK 共用一套图形，由 `tools/gen_icon.py` 一处生成：改脚本 → 重跑 → 三处一起变（不会出现「EXE 换了、APK 还是旧的」）。
 
 | 用途 | 文件 |
 | --- | --- |
@@ -283,9 +283,14 @@ EXE 与 APK 共用一套图形，由 `gen_icon.py` 一处生成：改脚本 → 
 设计：深蓝→靛的圆角方 + 四根白色信号格，**最高那格中间缺了一块**——整体一眼是「网络质量」，缺一块是「弱」。刻意没用闪电（那是测速/加速器的语言），也没用断开的图形（那是「完全断网」，只是本工具的其中一档）。全部粗笔画单色，缩到 16px 任务栏仍能认出是信号格。
 
 ```bash
-python gen_icon.py            # 生成全部尺寸（需要 Pillow）
-python gen_icon.py wave       # 备选方案：W 波形（WeakNet 首字母）
-python gen_icon.py --preview  # 只出候选对比图 assets/_icon_preview.png
+python tools/gen_icon.py            # 生成全部尺寸（需要 Pillow）
+python tools/gen_icon.py wave       # 备选方案：W 波形（WeakNet 首字母）
+python tools/gen_icon.py --preview  # 只出候选对比图 assets/_icon_preview.png
 ```
+
+> 从任何目录执行都可以：脚本按自身位置（两级向上）定位仓库根，产物固定落在根
+> `assets/` 与 `android/res/`。已知问题：Pillow ≥ 9.5 下 `bars` 方案会在
+> `rounded_rectangle` 抛 `ValueError`（圆角半径等于半宽，PIL 要求严格小于），
+> 现有 `assets/` 产物由旧版 Pillow 生成；改用 `wave` 方案不受影响。
 
 ---

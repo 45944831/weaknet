@@ -28,16 +28,46 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ADB = os.environ.get("WEAKNET_ADB") or r"C:/Program Files (x86)/Android/android-sdk/platform-tools/adb.exe"
+
+
+def keep_awake(budget_s=1800, every_s=12):
+    """后台守屏：ColorOS 一息屏就把目标进程整个冻结（logcat: OplusHansManager
+    "freeze uid: 10473 ... scene: LcdOff"），进程内的控制口随即不再 accept ——
+    外部表现是 curl 静默超时、adb reverse 报 Connection refused，等屏幕再亮
+    或唤醒后 12ms 内恢复。
+
+    在本机实测过三条路：`svc power stayon true` 被系统覆盖（dumpsys power 仍
+    是 Asleep）；`settings put global stay_on_while_plugged_in` 因 shell 没有
+    WRITE_SECURE_SETTINGS / WRITE_SETTINGS 直接抛 SecurityException；所以只能
+    周期性发 KEYCODE_WAKEUP 兜住。凡有长时间 adb 等待的脚本都该调一次。
+    """
+    def loop():
+        t0 = time.time()
+        while time.time() - t0 < budget_s:
+            try:
+                subprocess.run([ADB, "shell", "input keyevent KEYCODE_WAKEUP"],
+                               capture_output=True, timeout=20)
+            except Exception:
+                pass
+            time.sleep(every_s)
+    threading.Thread(target=loop, daemon=True).start()
+
 CTRL = "http://127.0.0.1:18899"
 PHONE_SH = "/data/local/tmp/wn_real.sh"
-URL_PATH = "/ubuntu-releases/22.04/ubuntu-22.04.5-desktop-amd64.iso"
-HOST = "mirrors.tuna.tsinghua.edu.cn"
-PORT = 80
+# 镜像选择：探针只能用裸 HTTP/1.0（设备侧无 TLS 客户端），而 TUNA / BFSU
+# 对明文 HTTP 返回 403（强制 HTTPS）。NJU 在 2026-12-12 起对这条路径返回
+# 302 跳到 avoidnju（设备侧不通），默认改回仍开放明文 + Range 的 USTC；
+# 需要换镜像时用 WN_TUN_HOST / WN_TUN_PORT / WN_TUN_PATH 覆盖。
+URL_PATH = os.environ.get(
+    "WN_TUN_PATH", "/ubuntu-releases/22.04/ubuntu-22.04.5-desktop-amd64.iso")
+HOST = os.environ.get("WN_TUN_HOST", "mirrors.ustc.edu.cn")
+PORT = int(os.environ.get("WN_TUN_PORT", "80"))
 R = []
 
 PROBE = r"""#!/system/bin/sh

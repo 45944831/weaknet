@@ -9,6 +9,11 @@ import java.util.Arrays;
 
 /** 管道：延迟 + 抖动 + 令牌桶限速 + 丢包卡顿 + 随机断连 */
 public class Pipe {
+    static DelayLine deliveryLine(String name, int capacity, final boolean up) {
+        return new DelayLine(name, capacity, new DelayLine.DiscardListener() {
+            public void discarded(int dir, int bytes) { WeakNet.I.recordBytes(up, bytes, "discarded"); }
+        });
+    }
     public static void run(InputStream in, OutputStream out, Bucket bucket, boolean up, ConnCtx ctx) {
         run(in, out, bucket, up, ctx, null);
     }
@@ -25,16 +30,17 @@ public class Pipe {
         // 吞吐退化成「1 块/RTT」。与 tun 路径的 TcpSession 用同一个 DelayLine。
         // 原来这里只在函数开头 Thread.sleep 一次：CONNECT 隧道里第一个请求之后
         // 完全零延迟（HTTPS / WebSocket 这类长连接延迟参数等于没设）。
-        DelayLine dl = new DelayLine("pipe-" + (up ? "up" : "down"), 1 << 20);
+        DelayLine dl = deliveryLine("pipe-" + (up ? "up" : "down"), 1 << 20, up);
         // 丢包状态：这条隧道这个方向一份（突发相关性要跨块保持）
         LossState loss = new LossState();
+        int unscheduled = 0;
         try {
             byte[] buf = new byte[65536];
             while (true) {
                 int n = in.read(buf);
                 if (n < 0) break;
-                if (up) WeakNet.I.bytesUp.addAndGet(n);
-                else WeakNet.I.bytesDown.addAndGet(n);
+                WeakNet.I.recordBytes(up, n, "accepted");
+                unscheduled = n;
 
                 Profile cur = WeakNet.I.profile;
                 // 丢包 -> 传输停顿。方向取率：上行/下行可以各配一个丢包率，
@@ -47,6 +53,8 @@ public class Pipe {
                 // 随机断连 -> 掐断整条连接
                 if (cur.disconnectPct > 0 && Math.random() * 100 < cur.disconnectPct) {
                     WeakNet.I.log("disconnect", "模拟断连：" + ctx.label);
+                    WeakNet.I.recordBytes(up, n, "discarded");
+                    unscheduled = 0;
                     ctx.closeAll();
                     break;
                 }
@@ -55,27 +63,32 @@ public class Pipe {
                 // 必须拷贝：buf 下一轮 read 就覆写，而 job 是异步跑的。
                 final byte[] blk = Arrays.copyOf(buf, n);
                 final OutputStream w = out;
+                WeakNet.I.recordBytes(up, n, "scheduled");
+                unscheduled = 0;
                 dl.post(DelayLine.delayMs(up), new Runnable() {
                     public void run() {
                         try {
                             w.write(blk, 0, blk.length);
                             w.flush();
+                            WeakNet.I.recordWritten(up, blk.length);
                         } catch (Exception e) {
-                            // 连接已断：忽略
+                            WeakNet.I.recordBytes(up, blk.length, "write_failed");
+                            ctx.closeAll();
                         }
                     }
                 }, n, reorder);
             }
         } catch (Exception e) {
-            // 连接关闭 / 中断
+            WeakNet.I.recordBytes(up, unscheduled, "discarded");
+            ctx.closeAll();
         } finally {
             if (ctx.isAborted()) {
                 dl.close();                     // 已掐断：积压数据不必投递
             } else {
-                drain(dl);                      // 排空：否则连接尾部的数据被丢
+                if (!drain(dl)) ctx.closeAll();
             }
             try {
-                if (eofAction != null) eofAction.run();
+                if (eofAction != null && !ctx.isAborted()) eofAction.run();
                 else out.close();
             } catch (Exception e) {
                 // ignore
@@ -84,16 +97,12 @@ public class Pipe {
     }
 
     /** 等延迟队列排空（慢档位 256kbps 下 1MB 积压需要 32s，120s 留足余量） */
-    static void drain(DelayLine dl) {
-        long deadline = System.currentTimeMillis() + 120000;
-        while (dl.pendingBytes() > 0 && System.currentTimeMillis() < deadline) {
-            try {
-                Thread.sleep(20);
-            } catch (InterruptedException e) {
-                break;
-            }
-        }
+    static boolean drain(DelayLine dl) {
+        boolean complete = dl.awaitDrained(120000);
+        if (!complete)
+            WeakNet.I.log("error", "延迟队列未完整排空（超时/取消）");
         dl.close();
+        return complete;
     }
 
     /**
@@ -102,18 +111,34 @@ public class Pipe {
      * 正文为空的 GET 完全不生效（实测 RTT 只有设定值的一半）。
      */
     public static void writeDelayed(OutputStream out, byte[] data, boolean up) {
-        DelayLine dl = new DelayLine("pipe-hdr", 0);
+        WeakNet.I.recordBytes(up, data.length, "accepted");
+        try {
+            (up ? WeakNet.I.upBucket : WeakNet.I.downBucket).consume(data.length);
+        } catch (Exception e) {
+            WeakNet.I.recordBytes(up, data.length, "discarded");
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("header write interrupted", e);
+        }
+        DelayLine dl = deliveryLine("pipe-hdr", 0, up);
+        final java.util.concurrent.atomic.AtomicReference<Exception> failure =
+                new java.util.concurrent.atomic.AtomicReference<Exception>();
+        WeakNet.I.recordBytes(up, data.length, "scheduled");
         dl.post(DelayLine.delayMs(up), new Runnable() {
             public void run() {
                 try {
                     out.write(data);
                     out.flush();
+                    WeakNet.I.recordWritten(up, data.length);
                 } catch (Exception e) {
-                    // 连接已断：忽略
+                    WeakNet.I.recordBytes(up, data.length, "write_failed");
+                    failure.set(e);
                 }
             }
         }, data.length);
-        drain(dl);
+        boolean drained = dl.awaitDrained(120000);
+        dl.close();
+        if (!drained || failure.get() != null)
+            throw new IllegalStateException("header write incomplete", failure.get());
     }
 
     /** 令牌桶限速器（字节/秒） */

@@ -73,10 +73,15 @@ if _cov is not None:
 
 import weaknet as W
 
-W._PRESET_FILES = [tmp / "weaknet_presets.json"]
+import wn_preset as P
+import wn_base as WB  # 日志层已下沉：log() 读的是 wn_base 的全局
+
+P._PRESET_FILES = [tmp / "weaknet_presets.json"]
 W._settings_file = lambda: tmp / "weaknet_settings.json"
 W.LOG_FILE = tmp / "weaknet.log"
 W._LOG_SINK = None
+WB.LOG_FILE = tmp / "weaknet.log"
+WB._LOG_SINK = None
 
 # 剩下的参数原样交给 main() 的 argparse
 sys.argv = [sys.argv[0]] + sys.argv[3:]
@@ -165,14 +170,20 @@ def subcov_target(tag, disable_env="WN_E2E_NO_SUBCOV"):
 class Proc:
     """一个跑着的 WeakNet 进程 + 指向它控制口的客户端。"""
 
-    def __init__(self, tmp_path, proxy_port=None, ctrl_port=None, extra=()):
+    def __init__(self, tmp_path, proxy_port=None, ctrl_port=None, extra=(),
+                 launch_code=None):
+        """`launch_code` 只给需要在 W.main() 前加引导代码的用例用（如自触发信号）。
+
+        默认仍写共用 LAUNCH，逐字保持原有启动路径，避免常规用例被引导代码影响。
+        """
         self.tmp = Path(tmp_path)
         self.tmp.mkdir(parents=True, exist_ok=True)
         self.proxy_port = int(proxy_port or free_port())
         self.ctrl_port = int(ctrl_port or free_port())
         self.out_path = self.tmp / "stdout.txt"
         launch = self.tmp / "launch.py"
-        launch.write_text(LAUNCH, encoding="utf-8")
+        launch.write_text(LAUNCH if launch_code is None else launch_code,
+                          encoding="utf-8")
         self._out = open(self.out_path, "wb")
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH",)}
         env["PYTHONDONTWRITEBYTECODE"] = "1"

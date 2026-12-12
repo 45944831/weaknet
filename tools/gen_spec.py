@@ -94,6 +94,17 @@ def build():
     parts.extend(combo["tips"])
     combo_doc = "\x1f".join(parts)
 
+    L = _emit_header(h, spec, share, combo, default_name, defaults,
+                     scenes_json, combos_json, keys, combo_doc)
+    L += _emit_presets(keys, presets, notes)
+    L += _emit_params(params, param_notes)
+    L.append("}")
+    return "\n".join(L) + "\n", h
+
+
+def _emit_header(h, spec, share, combo, default_name, defaults,
+                 scenes_json, combos_json, keys, combo_doc):
+    """生成 Java 头：包声明/import/常量/出厂默认 JSON 文本。"""
     L = []
     A = L.append
     A("package com.weaknet.app;")
@@ -138,6 +149,13 @@ def build():
     A("    public static final String DEFAULT_SCENES_JSON = %s;" % literal(scenes_json))
     A("    public static final String DEFAULT_COMBOS_JSON = %s;" % literal(combos_json))
     A("")
+    return L
+
+
+def _emit_presets(keys, presets, notes):
+    """生成预置场景节：PRESET_KEYS / PRESET_META / accessor / applyPreset。"""
+    L = []
+    A = L.append
     A("    // ---------------------------------------------------------------- 预置场景")
     A("")
     A("    public static final String[] PRESET_KEYS = {%s};"
@@ -209,6 +227,13 @@ def build():
         A("        }")
     A("    }")
     A("")
+    return L
+
+
+def _emit_params(params, param_notes):
+    """生成参数表节：平行数组 / PARAM_JSON / 索引表 / accessor / fields / paramsJson。"""
+    L = []
+    A = L.append
     A("    // ---------------------------------------------------------------- 参数表")
     A("")
     A("    public static final String[] PARAM_KEYS = {%s};"
@@ -300,8 +325,9 @@ def build():
     A("        }")
     A("        return o;")
     A("    }")
-    A("}")
-    return "\n".join(L) + "\n", h
+    return L
+
+
 
 
 def main():

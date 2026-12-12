@@ -33,7 +33,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = ROOT / "tests"
-SRC = ROOT / "weaknet.py"
+
+# 引擎模块清单的唯一真源是 tests/_engine_modules.py：拆分后在那里加一行，
+# 这里自动变成多模块感知，不再写死 weaknet.py。
+#
+# 为什么必须改：load_symbols 决定 X4 镜像 / X5 过期判定用哪些符号。符号搬进
+# 兄弟模块后如果这里还只扫 weaknet.py，镜像断言会**静默漏检**——白名单不再
+# 保护任何东西，却仍然显示通过。
+sys.path.insert(0, str(TESTS))
+import _engine_modules as _EM  # noqa: E402
+
+ENGINE_MODULES = list(_EM.ENGINE_MODULES)
+SRC = ROOT / ENGINE_MODULES[0]   # 兼容旧引用；真正的扫描走 engine_paths()
 
 # ---------------------------------------------------------------- 来源标签
 
@@ -52,6 +63,10 @@ TAGS = {
 
 # 文件 → 该文件期望值的依据。新增测试文件必须在这里登记。
 SOURCES = {
+    "test_live_measurement.py": ["数学真值", "实测真值"],
+    "test_repair_accounting.py": ["产品决策", "RFC 9112 §3.2.2"],
+    "test_repair_store.py": ["产品决策", "平台真值"],
+    "test_repair_sampler.py": ["产品决策", "docs/verification.md"],
     "test_compat_archive.py": ["现状契约", "spec/spec.json"],
     # 老格式 fixture 是真实历史存档；「升级后条目不能凭空消失」是产品决策，
     # 新字段的完备性由 spec.json 的参数表锚定
@@ -62,14 +77,31 @@ SOURCES = {
     # adb / Android settings 的行为属平台真值；「接管失败也不许留残骸」是产品约束
     "test_device_usb.py": ["平台真值", "产品决策"],
     "test_e2e_journey.py": ["RFC 9112 §3.2.2", "实测真值", "产品决策"],
+    # 真进程启动分支：退出码/端口回读/局域网可连都是外部可观察的实测真值；
+    # 「非法参数不许留监听口」「信号要优雅退出」是产品决策。
+    "test_e2e_startup_branches.py": ["实测真值", "产品决策"],
+    # 入口/底座的异常兜底：端口探测与文件锁的语义属平台真值，
+    # 「顺延要避开另一个端口」「启动失败不能泄漏资源」是产品决策。
+    "test_engine_entry_coverage.py": ["平台真值", "产品决策"],
     "test_fault_injection.py": ["产品决策", "实测真值"],
     "test_golden_scripts.py": ["docs/build.md", "产品决策"],
     "test_gui_perf.py": ["跨端对拍", "android/src/com/weaknet/app/FrameStats.java"],
-    "test_gui_keys.py": ["gui_keys.py", "文案快照"],
+    "test_gui_keys.py": ["gui/keys.py", "文案快照"],
     "test_gui_layout.py": ["产品决策", "文案快照"],
     # 回调的行为约束（未开启限速不许改参数、删除必须先问、到上限要禁用）是产品
-    # 决策；提示文案与窗口标题是显式快照，改文案就要一起改断言
+    # 决策；提示文案与窗口标题是显式快照，改文案就要一起改断言。
+    # 用例按区域拆成 9 个兄弟文件：本文件只剩探针契约（步骤清单 / 没有步骤吞
+    # 异常 / 5 段上限），其余行为约束在 test_gui_cb_*.py 里，真值来源完全相同。
     "test_gui_callbacks.py": ["产品决策", "文案快照"],
+    "test_gui_cb_scenes.py": ["产品决策", "文案快照"],
+    "test_gui_cb_combo.py": ["产品决策", "文案快照"],
+    "test_gui_cb_notes_share.py": ["产品决策", "文案快照"],
+    "test_gui_cb_usb.py": ["产品决策", "文案快照"],
+    "test_gui_cb_scope.py": ["产品决策", "文案快照"],
+    "test_gui_cb_params.py": ["产品决策", "文案快照"],
+    "test_gui_cb_startup.py": ["产品决策", "文案快照"],
+    "test_gui_cb_window.py": ["产品决策", "文案快照"],
+    "test_gui_cb_defensive.py": ["产品决策", "文案快照"],
     "test_gui_refresh.py": ["产品决策", "文案快照"],
     "test_gui_state.py": ["产品决策", "文案快照"],
     # 深色配色与采集端 style.css 同一套（设计决定）；主题判定优先级写在
@@ -87,12 +119,17 @@ SOURCES = {
     # 口径由单调钟语义决定（见 test_unit_clock_robustness 的平台真值）
     "test_integration_cross_state.py": ["产品决策", "平台真值"],
     "test_integration_ctrl.py": ["spec/spec.json", "产品决策"],
+    # 畸形请求/C1C2、C4C5S3/GET守卫按节拆出；4 组 MIRRORS 锚点仍在主文件头部
+    "test_integration_ctrl_malformed.py": ["spec/spec.json", "产品决策"],
+    "test_integration_ctrl_regress.py": ["spec/spec.json", "产品决策"],
     # 控制接口的入参校验、状态码、拒绝理由由产品决定；预设与参数名来自规格
     "test_integration_ctrl_config.py": ["spec/spec.json", "产品决策"],
     "test_integration_http_framing.py": ["RFC 9112 §6.3", "RFC 9110 §10.1.1"],
     # 复用 / 重连 / 每请求故障注入 / 403 目标限制都由实现语义决定；
     # 100-continue 与 1xx 转发按 RFC 9110 §10.1.1、§15.2
     "test_integration_keepalive.py": ["RFC 9110 §10.1.1", "产品决策", "实测真值"],
+    # 下行注入/关闭语义按节拆出，真值来源与原文件相同
+    "test_integration_keepalive_inject.py": ["RFC 9110 §10.1.1", "产品决策", "实测真值"],
     "test_integration_loss_features.py": ["spec/spec.json", "docs/precision.md"],
     "test_integration_protocol_edges.py": ["RFC 9110 §7.8", "RFC 9112 §6.3", "实测真值"],
     "test_integration_proxy.py": ["RFC 9112 §9.3", "实测真值"],
@@ -101,7 +138,11 @@ SOURCES = {
     "test_integration_proxy_guards.py": ["RFC 9110 §15.6", "产品决策"],
     # 收件箱裁决规则、同名冲突处理、收件箱上限都是产品决策；
     # 旧版（ver<2）必须拒收、PIN 校验与退避按共享协议的版本约定
+    # 45 条按「收件箱与接收 / 推送与共享端口 / 发现与启动」拆成 3 个兄弟文件；
+    # 共享构造器在 _share_engine_support.py，tmp_store 夹具仍由 conftest 提供。
     "test_integration_share_engine.py": ["产品决策", "协议真值"],
+    "test_integration_share_engine_push.py": ["产品决策", "协议真值"],
+    "test_integration_share_engine_discovery.py": ["产品决策", "协议真值"],
     # 双开的三条处理方式（让路 / 顺延 / 别把对方搞坏）是产品决策；
     # 「控制口顺延不能落到代理口上」这条是实测踩出来的（EADDRINUSE 直接崩）
     "test_integration_multi_instance.py": ["产品决策", "实测真值"],
@@ -114,7 +155,11 @@ SOURCES = {
     "test_integration_share.py": ["spec/spec.json", "RFC 9112 §6.3"],
     "test_perf.py": ["实测真值", "tests/perf/_perf_baseline.json"],
     "test_prop_invariants.py": ["spec/spec.json", "RFC 3986 §3.2.2", "数学真值"],
+    # report_gen 的 63 条用例按「结构解读 / 脱敏 / 审查回归」拆成 3 个兄弟文件，
+    # 真值来源完全相同；共享的 payload 构造器在 _report_gen_support.py（非 test_*）
     "test_report_gen.py": ["产品决策", "文案快照"],
+    "test_report_gen_redact.py": ["产品决策", "文案快照", "docs/precision.md"],
+    "test_report_gen_regress.py": ["产品决策", "文案快照"],
     # 端到端对拍：期望来自 origin 实发字节数与客户端实收字节数（实测真值）；
     # 报告与快照的逐项一致属管线回显（同一份真实快照的两处呈现）。
     "test_report_e2e_numbers.py": ["实测真值", "管线回显"],
@@ -123,7 +168,10 @@ SOURCES = {
     "test_unit_combo_guard.py": ["产品决策"],
     "test_unit_defaults.py": ["spec/spec.json", "跨端对拍"],
     "test_unit_delayline.py": ["实测真值", "现状契约"],
+    # 33 条按「令牌桶/突发/nap/场景切换」与「协议过滤/头上限/脱敏/Host/换绑」
+    # 拆成 2 个兄弟文件。Bucket.* 的变异仍跑本文件（见 _t_mutation.tests_for）。
     "test_unit_engine.py": ["实测真值", "产品决策"],
+    "test_unit_engine_protocol.py": ["实测真值", "产品决策", "协议真值"],
     "test_unit_loss_model.py": ["数学真值", "跨端对拍"],
     "test_unit_expect_truth.py": ["tests/_t_expect.py", "产品决策"],
     "test_unit_http_framing_rules.py": ["RFC 9112 §6.3", "RFC 9110 §10.1.1"],
@@ -134,8 +182,15 @@ SOURCES = {
     "test_unit_release_truth.py": ["tests/_t_release.py", "产品决策"],
     "test_unit_session.py": ["产品决策", "docs/verification.md"],
     "test_unit_share.py": ["spec/spec.json", "产品决策"],
+    # PIN 退避/畸形输入、局域网发现按节拆出，真值来源与原文件相同
+    "test_unit_share_rules.py": ["spec/spec.json", "产品决策"],
+    "test_unit_share_discovery.py": ["spec/spec.json", "产品决策"],
     "test_unit_spec.py": ["spec/spec.json", "tools/gen_spec.py"],
+    # 系统代理 70 条按「接管与还原 / PAC 企业环境 / 异常边界与 PID」拆成 3 个
+    # 兄弟文件；假注册表与 env 夹具在 _sysproxy_fakes.py，真值来源不变。
     "test_unit_sysproxy.py": ["平台真值", "产品决策"],
+    "test_unit_sysproxy_pac.py": ["平台真值", "产品决策"],
+    "test_unit_sysproxy_edges.py": ["平台真值", "产品决策"],
     "test_unit_tab_sync.py": ["产品决策"],
     "test_unit_text_layout.py": ["产品决策", "文案快照"],
     "test_unit_tuning.py": ["平台真值"],
@@ -165,6 +220,8 @@ SOURCES = {
     # 坏上游的收尾口径来自 RFC 9112 §6.3（没有长度边界就只能靠关闭定界）；
     # 「带体的请求不重放、幂等请求才重试」是产品决策（重放等于重复提交）
     "test_unit_keepalive_relay.py": ["RFC 9112 §6.3", "产品决策"],
+    # 写失败/第二条/端口黑名单按节拆出，真值来源与原文件相同（X1 要求逐文件登记）
+    "test_unit_keepalive_relay_recovery.py": ["RFC 9112 §6.3", "产品决策"],
     # 431 / 403 / 502 的状态码分工来自 HTTP 语义（超限 / 策略拒绝 / 上游不可达）；
     # 「任何早退路径都要把连接收干净」是本项目的资源约束
     "test_unit_proxy_entry.py": ["协议真值", "产品决策"],
@@ -174,13 +231,22 @@ SOURCES = {
     "test_unit_update.py": ["平台真值", "产品决策"],
     # adb 的返回码 / 回读值语义是平台真值；「失败也要把已做的步骤退回去、
     # 不许留半配置状态」是产品约束
+    # 47 条按「解码与 adb 调用 / 接管与回滚 / 守护与状态」拆成 3 个兄弟文件；
+    # 假 adb 与夹具在 _usb_fakes.py，真机行为另由 test_device_usb.py 锚定。
     "test_unit_usb_phone.py": ["平台真值", "产品决策"],
+    "test_unit_usb_phone_takeover.py": ["平台真值", "产品决策"],
+    "test_unit_usb_phone_watch.py": ["平台真值", "产品决策"],
     "test_unit_usb_takeover.py": ["平台真值", "产品决策"],
+    # 接管后半程按节拆出，真值来源与原文件相同
+    "test_unit_usb_takeover_recovery.py": ["平台真值", "产品决策"],
+    "test_unit_usb_takeover_residue.py": ["平台真值", "产品决策"],
 }
 
 # 镜像断言登记：(文件, 被测符号) → 为什么可以这样比
 # 「为什么」必须回答：这个值本身由谁保证？如果只能答「实现就是这么写的」，那就不该登记。
 MIRRORS = {
+    ("test_repair_accounting.py", "test_session_payload"):
+        "产品决策：停止后再写出必须保持封账快照不变；前后状态不同，不是实现值自比",
     ("test_device_api.py", "SPEC_HASH"):
         "管线回显：接口有没有把 SPEC_HASH 传出来；值本身由 test_unit_spec 对 spec 文件哈希锚定",
     ("test_gui_text.py", "PRESET_SHORT"):
@@ -193,6 +259,9 @@ MIRRORS = {
         "管线回显：选中预设后 /api/status 是否回同一份参数；取值由 test_unit_profile 对 spec 锚定",
     ("test_integration_ctrl.py", "default_profile"):
         "管线回显：停止后是否回到直连档；取值由 test_unit_profile 对 spec 默认值锚定",
+    # C1/C2 那条断言随分节搬到 malformed 文件，键按 (文件, 符号) 走，必须跟着迁
+    ("test_integration_ctrl_malformed.py", "build_preset_profile"):
+        "管线回显：配置事件的 last_profile 是否回同一份预设参数；取值由 test_unit_profile 对 spec 锚定",
     ("test_unit_defaults.py", "DEFAULT_COMBOS"):
         "跨端对拍：与 gen_spec 生成的 SpecGen.DEFAULT_COMBOS_JSON 逐字比对，spec 由 --check 保证同源",
     ("test_unit_defaults.py", "DEFAULT_SCENES"):
@@ -221,13 +290,14 @@ MIRRORS = {
         "幂等不变量：接管前快照 vs 解除后重读，证明的是「注册表回到原样」而不是取值口径；"
         "该函数确实读到了真值另有中间断言（ProxyEnable==1、ProxyServer 等于本实例端口）兜着，"
         "不会因为快照恒返回空而假绿",
-    ("test_unit_engine.py", "_redact_url"):
+    ("test_unit_engine_protocol.py", "_redact_url"):
         "产品决策：用例表是手写的输入/期望对（不读实现），锁定「查询串的值一律不出现在输出里」这条不变量",
 }
 
 # 公式镜像登记：(文件, 行号) → 依据。行号变动会失效，用来提醒重新看一遍。
 FORMULAS = {
-    ("test_unit_engine.py", 172):
+    # 拆分后原第 172 行变成第 171 行（文件头从「令牌桶与 nap」改成通用说明）
+    ("test_unit_engine.py", 171):
         "实测真值：cap = rate × BURST_SEC 的换算，BIT/字节与 BURST_SEC 由同文件字面量与 _t_spec_parity 跨端对拍锚定",
 }
 
@@ -235,22 +305,29 @@ FORMULAS = {
 # ---------------------------------------------------------------- 源码符号
 
 def load_symbols():
-    src = io.open(str(SRC), encoding="utf-8").read()
-    tree = ast.parse(src)
-    funcs = set(re.findall(r"^(?:async )?def ([a-zA-Z_]\w*)\(", src, re.M))
+    """扫全部引擎模块，返回 (函数名集合, 常量名集合)。
+
+    单模块时结果与「只扫 weaknet.py」完全一致；拆分后是各模块的并集，
+    X4/X5 判定自动跟上，不会因为符号搬走而静默变弱。
+    """
+    funcs = set()
     consts = set()
-    for n in tree.body:
-        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
-            nm = n.targets[0].id
-            if re.fullmatch(r"[A-Z][A-Z0-9_]{2,}", nm):
-                consts.add(nm)
-    for n in tree.body:
-        if isinstance(n, ast.ClassDef) and n.name == "G":
-            for b in n.body:
-                if isinstance(b, ast.Assign) and len(b.targets) == 1 and isinstance(b.targets[0], ast.Name):
-                    nm = b.targets[0].id
-                    if re.fullmatch(r"[a-z_]{3,}", nm):
-                        consts.add("G." + nm)
+    for path in _EM.engine_paths():
+        src = io.open(str(path), encoding="utf-8").read()
+        tree = ast.parse(src)
+        funcs |= set(re.findall(r"^(?:async )?def ([a-zA-Z_]\w*)\(", src, re.M))
+        for n in tree.body:
+            if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+                nm = n.targets[0].id
+                if re.fullmatch(r"[A-Z][A-Z0-9_]{2,}", nm):
+                    consts.add(nm)
+        for n in tree.body:
+            if isinstance(n, ast.ClassDef) and n.name == "G":
+                for b in n.body:
+                    if isinstance(b, ast.Assign) and len(b.targets) == 1 and isinstance(b.targets[0], ast.Name):
+                        nm = b.targets[0].id
+                        if re.fullmatch(r"[a-z_]{3,}", nm):
+                            consts.add("G." + nm)
     return funcs, consts
 
 

@@ -22,7 +22,11 @@ import weaknet_gui as G
 pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parent.parent
-GUI = (ROOT / "weaknet_gui.py").read_text(encoding="utf-8")
+# 源码文本断言要跨「主文件 + 拆出的 mixin」一起看：_paint_tabs 的实现在
+# gui/presets.py，调用点在 weaknet_gui.py，拆开后单看主文件会误判成「被删了」。
+GUI = "\n".join((ROOT / f).read_text(encoding="utf-8") for f in (
+    "weaknet_gui.py", "gui/leftcol.py", "gui/header.py",
+    "gui/presets.py", "gui/comboeditor.py", "gui/actionbar.py"))
 
 
 class _Btn:

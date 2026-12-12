@@ -205,6 +205,20 @@ def slope(xs, ys):
     return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / den
 
 
+def resource_issues(k_rss, k_handle, k_thread, d_rss, d_handle, smoke=False):
+    # short is an infrastructure self-check. Startup allocation over 1 minute
+    # cannot establish a sustained trend; absolute runaway limits still apply.
+    # Normal/24h runs retain exactly the same trend and absolute thresholds.
+    bad = []
+    if (not smoke and k_rss > RSS_MB_PER_MIN) or d_rss > RSS_MB_TOTAL:
+        bad.append("RSS 增长过快")
+    if (not smoke and k_handle > HANDLES_PER_MIN) or d_handle > HANDLES_TOTAL:
+        bad.append("句柄增长过快")
+    if not smoke and k_thread > THREADS_PER_MIN:
+        bad.append("线程增长过快")
+    return bad
+
+
 def main():
     ap = argparse.ArgumentParser(description="WeakNet Windows 浸泡测试")
     ap.add_argument("--preset", choices=("short", "24h"),
@@ -223,6 +237,8 @@ def main():
         args.minutes, args.interval, args.requests = 1440.0, 60.0, 20
     elif args.preset == "short":
         args.minutes, args.interval, args.requests = 1.0, 5.0, 5
+    if args.minutes <= 0 or args.interval <= 0 or args.requests <= 0:
+        ap.error("minutes / interval / requests 必须大于 0")
 
     if sys.platform != "win32":
         print("浸泡脚本只支持 Windows（依赖 psapi / Toolhelp32）")
@@ -254,6 +270,7 @@ def main():
           % (child.pid, proxy_port, ctrl_port, origin_port))
 
     rows = []
+    traffic_errors = 0
     try:
         # 等控制口就绪（最多 20 秒）
         deadline = time.monotonic() + 20
@@ -278,9 +295,11 @@ def main():
             try:
                 _post("http://127.0.0.1:%d/api/run" % ctrl_port, {"enable": True})
                 for _ in range(args.requests):
-                    _get_via_proxy(proxy_port, origin_port)
+                    if _get_via_proxy(proxy_port, origin_port) < 32768:
+                        raise RuntimeError("32KB 响应未收完整")
                 _post("http://127.0.0.1:%d/api/run" % ctrl_port, {"enable": False})
             except Exception as e:
+                traffic_errors += 1
                 print("第 %d 轮流量异常：%r" % (i, e))
 
             time.sleep(args.interval)
@@ -328,18 +347,18 @@ def main():
     print("  线程   斜率 %+.2f /min" % k_thread)
     print("  CSV: %s" % csv_path)
 
-    bad = []
-    if k_rss > RSS_MB_PER_MIN or d_rss > RSS_MB_TOTAL:
-        bad.append("RSS 增长过快")
-    if k_handle > HANDLES_PER_MIN or d_handle > HANDLES_TOTAL:
-        bad.append("句柄增长过快")
-    if k_thread > THREADS_PER_MIN:
-        bad.append("线程增长过快")
+    bad = resource_issues(k_rss, k_handle, k_thread, d_rss, d_handle,
+                          smoke=args.preset == "short")
+    if traffic_errors:
+        bad.append("流量失败 %d 轮" % traffic_errors)
 
     if bad:
         print("  判定：LEAK  —— " + "；".join(bad))
         return 1
-    print("  判定：OK（斜率在噪声范围内）")
+    if args.preset == "short":
+        print("  判定：SMOKE_OK（短跑仅验证采集与流量，不作持续泄漏结论；需延长浸泡）")
+    else:
+        print("  判定：OK（斜率在噪声范围内）")
     return 0
 
 

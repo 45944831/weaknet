@@ -12,9 +12,8 @@
 
 判定口径
 --------
-泄漏判定在 soak.py 里（RSS 斜率 >1.5MB/min、句柄 >5/min、线程 >1/min）。
-这里**不重复**那套阈值，只验「脚本跑出了可判定的数据」—— 否则两处阈值
-一改就漂移，最后变成谁都不敢动的魔法数字。
+short 只验证采集、完整流量和极端资源增长；不把一分钟启动分配外推成持续
+泄漏。普通/24h 浸泡保留 RSS 1.5MB/min、句柄 5/min、线程 1/min 的阈值。
 """
 import csv
 import json
@@ -40,6 +39,7 @@ def test_soak_short_preset_produces_reviewable_baseline():
                           encoding="utf-8", errors="replace", timeout=180)
     output = (proc.stdout or "") + (proc.stderr or "")
     assert proc.returncode == 0, "短跑失败（rc=%d）\n%s" % (proc.returncode, output[-3000:])
+    assert 'SMOKE_OK' in output, "短跑不能冒充持续泄漏判定：%s" % output[-1500:]
 
     new = set(TMP.glob("soak_*.csv")) - before
     assert len(new) == 1, "应当只产出一份 CSV，实际 %r" % (new,)

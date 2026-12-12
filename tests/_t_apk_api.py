@@ -12,6 +12,28 @@ import json
 import urllib.request
 
 B = "http://127.0.0.1:18899"
+
+# 前置：唤醒 + 把 App 拉到前台 + 重建转发。
+# 控制口只在「进程活着且未被系统冻结」时可用：ColorOS 会冻结 cached / 息屏的
+# 进程（logcat: OplusHansManager "scene: LcdOff"），此时 8899 仍在 LISTEN，但
+# connect 上去没有任何响应 —— 外部表现是 curl 静默超时（不是 refused），
+# 容易误判成产品挂死。`am start` 是唯一确定能解冻的动作，实测恢复耗时 12~30ms。
+ADB = r"C:/Program Files (x86)/Android/android-sdk/platform-tools/adb.exe"
+
+
+def _ensure_alive():
+    import subprocess
+    import time
+    for cmd in ("input keyevent KEYCODE_WAKEUP",
+                "am start -n com.weaknet.app/.MainActivity"):
+        subprocess.run([ADB, "shell", cmd], capture_output=True, timeout=20)
+    subprocess.run([ADB, "forward", "tcp:18899", "tcp:8899"],
+                   capture_output=True, timeout=20)
+    time.sleep(2.0)
+
+
+_ensure_alive()
+
 R = []
 
 

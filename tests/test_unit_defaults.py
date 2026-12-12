@@ -13,6 +13,8 @@ import pytest
 
 import weaknet as W
 
+
+import wn_preset as P
 pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -21,7 +23,7 @@ SPEC_GEN = ROOT / "android" / "src" / "com" / "weaknet" / "app" / "SpecGen.java"
 
 def _restart(store, monkeypatch):
     """模拟进程重启：只保留磁盘，清掉内存缓存与一次性闸门"""
-    monkeypatch.setattr(W, "_seeded", False)
+    monkeypatch.setattr(P, "_seeded", False)
     monkeypatch.setattr(W.G, "user_presets", None)
     monkeypatch.setattr(W.G, "combos", None)
     return store
@@ -111,7 +113,7 @@ def test_android_generated_defaults_match_spec():
 # ---------------------------------------------------------------- Windows 注入
 
 def test_fresh_store_gets_all_defaults(tmp_store, monkeypatch):
-    monkeypatch.setattr(W, "_seeded", False)
+    monkeypatch.setattr(P, "_seeded", False)
     store = tmp_store / "weaknet_presets.json"
     assert not store.exists()
 
@@ -134,7 +136,7 @@ def test_fresh_store_gets_all_defaults(tmp_store, monkeypatch):
 
 
 def test_deleted_defaults_do_not_come_back(tmp_store, monkeypatch):
-    monkeypatch.setattr(W, "_seeded", False)
+    monkeypatch.setattr(P, "_seeded", False)
     W.get_user_presets()
     W.get_combos()
     W.delete_user_preset(W.get_user_presets()[0]["id"])
@@ -147,7 +149,7 @@ def test_deleted_defaults_do_not_come_back(tmp_store, monkeypatch):
 
 
 def test_seed_preserves_existing_data_and_skips_duplicate_names(tmp_store, monkeypatch):
-    monkeypatch.setattr(W, "_seeded", False)
+    monkeypatch.setattr(P, "_seeded", False)
     store = tmp_store / "weaknet_presets.json"
     store.write_text(json.dumps({
         "version": 1,
@@ -165,7 +167,7 @@ def test_seed_preserves_existing_data_and_skips_duplicate_names(tmp_store, monke
 
 
 def test_broken_store_still_seeds(tmp_store, monkeypatch):
-    monkeypatch.setattr(W, "_seeded", False)
+    monkeypatch.setattr(P, "_seeded", False)
     store = tmp_store / "weaknet_presets.json"
     store.write_text("{broken", encoding="utf-8")
     _restart(store, monkeypatch)

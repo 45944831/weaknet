@@ -62,7 +62,7 @@ bandit 1.9.4 / Python 3.10.11：**18 个文件、10189 行、170 条告警**
 
 | 位置 | 规则 | 为什么安全 |
 | --- | --- | --- |
-| `gui_state.py` `header_view` | B104 | 只是 `proxy_host == "0.0.0.0"` 的比较，不绑定 |
+| `gui/state.py` `header_view` | B104 | 只是 `proxy_host == "0.0.0.0"` 的比较，不绑定 |
 | `weaknet_gui.py` 开启局域网访问 | B104 | 用户在弹窗里确认后才执行；下一行是回读比较 |
 | `weaknet.py` `_bind_discover` | B104 | 局域网发现要收全网段广播，功能本身 |
 | `weaknet.py` `start_sharing`（3 处） | B104 | 环境共享对同网段开放，用户显式开启 |

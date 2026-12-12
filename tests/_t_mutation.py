@@ -48,7 +48,14 @@ import tokenize
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT / "weaknet.py"
+
+# 引擎模块清单来自 tests/_engine_modules.py。通用变异（TARGETS）现在按
+# 「函数在哪个引擎模块」定位，拆分后自动跟上；单模块时行为与写死 weaknet.py
+# 完全一致。
+sys.path.insert(0, str(ROOT / "tests"))
+import _engine_modules as _EM  # noqa: E402
+
+SRC = ROOT / _EM.ENGINE_MODULES[0]   # 兼容旧引用；真正的扫描走 engine_paths()
 
 # 函数 → 最多保留多少个变异体（均匀抽样）。数字是按「一条测试 2~3 秒」估的，
 # 总量控制在一次咖啡时间内；要全量跑把 cap 调大即可。
@@ -84,63 +91,72 @@ FRAMING_INTEG = ["tests/test_integration_http_framing.py"]
 #
 # 每项：(名字, 文件, 旧串, 新串, 测试文件)。替换前 assert 旧串存在，避免
 # `str.replace` 静默失败导致「跑了变异体其实还是原实现」。
+# 每项：(名字, 模块, 旧串, 新串, 测试文件)。old/new 用相邻字符串字面量分行拼接，
+# 与源码逐字一致（含缩进与结尾 \n）；禁止为省行压成一整行，否则 review 看不出改了哪几行。
+# 迁移提醒：引擎拆分后这些串会漂移，改完必须跑 `--list` + 9 项定点全 KILLED（见 docs/testing.md）。
 TARGETED = [
-    ("exclude-端口顺延",
-     "weaknet.py",
-     "ctrl_port = find_free_port(ctrl_port, \"127.0.0.1\",\n"
-     "                                   exclude=(G.proxy_port,))",
-     "ctrl_port = find_free_port(ctrl_port, \"127.0.0.1\")",
-     ["tests/test_integration_multi_instance.py"]),
-    ("exclude-GUI顺延",
-     "weaknet_gui.py",
-     "ctrl_port = W.find_free_port(ctrl_port, \"127.0.0.1\",\n"
-     "                                     exclude=(proxy_port,))",
-     "ctrl_port = W.find_free_port(ctrl_port, \"127.0.0.1\")",
-     ["tests/test_gui_callbacks.py"]),
-    ("单调钟-reap_peers",
-     "weaknet.py",
-     "mono = time.monotonic()",
-     "mono = time.time()",
-     ["tests/test_unit_clock_robustness.py"]),
-    ("单调钟-sleep_step",
-     "weaknet.py",
-     "end = time.monotonic() + max(0, dur)",
-     "end = time.time() + max(0, dur)",
-     ["tests/test_unit_clock_robustness.py"]),
-    ("空主机400守卫",
-     "weaknet.py",
-     "            if not host:\n"
-     "                # `http://:` 这类没有主机的绝对 URI：urlsplit().hostname 是空串。",
-     "            if host:\n"
-     "                # `http://:` 这类没有主机的绝对 URI：urlsplit().hostname 是空串。",
-     ["tests/test_integration_proxy_guards.py"]),
-    # ---- 2026-12-09 采集准确性审计的 4 个记账缺口 ----
-    # 通用 token 变异表达不了「整行记账被删掉」，必须定点还原。
-    ("采集-请求头不记账",
-     "weaknet.py",
-     "                    _count_bytes(ctx, \"up\", len(hdr))",
-     "                    pass",
-     ["tests/test_integration_collection_accuracy.py"]),
-    ("采集-直通下行不记账",
-     "weaknet.py",
-     "            _count_bytes(ctx, \"down\", len(block))\n"
-     "            await dl.submit(block, 0, G.gen)",
-     "            await dl.submit(block, 0, G.gen)",
-     ["tests/test_integration_collection_accuracy.py"]),
-    ("采集-直通请求体不记账",
-     "weaknet.py",
-     "        _count_bytes(ctx, \"up\", len(block))\n"
-     "        s_writer.write(block)",
-     "        s_writer.write(block)",
-     ["tests/test_integration_collection_accuracy.py"]),
-    ("采集-keepalive故障不计数",
-     "weaknet.py",
-     "                        log_event(\"reject\", \"模拟拒连（完全断网）：\" + _redact_url(target)[:80])\n"
-     "                        return\n"
-     "                    if p2[\"timeout_pct\"]",
-     "                        return\n"
-     "                    if p2[\"timeout_pct\"]",
-     ["tests/test_integration_collection_accuracy.py"]),
+    # ---- 端口顺延：删掉 exclude 实参，还原「两口相撞」的 bug ----
+    ('exclude-端口顺延',
+     'wn_serve.py',
+     '        ctrl_port = NU.find_free_port(ctrl_port, "127.0.0.1",\n'
+     '                                   exclude=(G.proxy_port,))\n',
+     '        ctrl_port = NU.find_free_port(ctrl_port, "127.0.0.1")  # 去掉 exclude\n',
+     ['tests/test_integration_multi_instance.py']),
+    ('exclude-GUI顺延',
+     'weaknet_gui.py',
+     '        ctrl_port = W.find_free_port(ctrl_port, "127.0.0.1",\n'
+     '                                     exclude=(proxy_port,))',
+     '        ctrl_port = W.find_free_port(ctrl_port, "127.0.0.1")',
+     ['tests/test_gui_cb_startup.py']),
+    # ---- 单调钟：换回墙上钟，还原「校时后就永不超时」的 bug ----
+    ('单调钟-reap_peers',
+     'wn_share.py',
+     '    mono = time.monotonic()\n',
+     '    mono = time.time()\n',
+     ['tests/test_unit_clock_robustness.py']),
+    ('单调钟-sleep_step',
+     'wn_ctrl.py',
+     '    end = time.monotonic() + max(0, dur)\n',
+     '    end = time.time() + max(0, dur)\n',
+     ['tests/test_unit_clock_robustness.py']),
+    # ---- 空主机 400：守卫反转，还原「畸形 URI 卡 4 秒」的 bug ----
+    # old 带整段注释只为在两处 `if not host:` 中唯一定位绝对 URI 分支。
+    ('空主机400守卫',
+     'wn_proxy.py',
+     '            if not host:\n'
+     '                # `http://:` 这类没有主机的绝对 URI：urlsplit().hostname 是空串。\n'
+     '                # 交给 open_connection("") 会先拿空名字去解析，本机实测卡 4 秒\n'
+     '                # 才回 502 —— 一条畸形请求就能把客户端挂住 4 秒。\n'
+     '                # CONNECT 分支早就有同样的空主机守卫（上面 `if not host: return`），\n',
+     '            if host:\n'
+     '                # `http://:` 这类没有主机的绝对 URI：urlsplit().hostname 是空串。\n'
+     '                # 交给 open_connection("") 会先拿空名字去解析，本机实测卡 4 秒\n'
+     '                # 才回 502 —— 一条畸形请求就能把客户端挂住 4 秒。\n',
+     ['tests/test_integration_proxy_guards.py']),
+    # ---- 采集记账：2026-12-09 审计的 4 个缺口，删掉记账动作还原「流量发生了、计数是 0」----
+    # 注意：记账已从 `_count_bytes(ctx, dir, n)` 重构成 `write_block(...)`；
+    # 直通下行的记账藏在 dl.submit→MeteredWriter 里，必须换成裸 writer 直写才能骗过「响应体完整」断言。
+    ('采集-请求头不记账',
+     'wn_http.py',
+     '                    await write_block(s_writer, hdr, ctx, "up")\n',
+     '                    pass\n',
+     ['tests/test_integration_collection_accuracy.py']),
+    ('采集-直通请求体不记账',
+     'wn_http.py',
+     '        await write_block(s_writer, block, ctx, "up")\n',
+     '        pass\n',
+     ['tests/test_integration_collection_accuracy.py']),
+    ('采集-直通下行不记账',
+     'wn_http.py',
+     '            await dl.submit(block, 0, G.gen)\n',
+     '            c_writer.write(block)\n'
+     '            await c_writer.drain()\n',
+     ['tests/test_integration_collection_accuracy.py']),
+    ('采集-keepalive故障不计数',
+     'wn_http.py',
+     '                        log_event("reject", "模拟拒连（完全断网）：" + _redact_url(target)[:80])\n',
+     '                        pass  # 去掉 log_event：故障不计数\n',
+     ['tests/test_integration_collection_accuracy.py']),
 ]
 
 
@@ -232,35 +248,55 @@ def sample(items, cap):
     return [items[int(i * step)] for i in range(cap)]
 
 
-def build_mutants(src, caps):
-    tree = ast.parse(src)
-    funcs = find_functions(tree)
+def build_mutants(caps):
+    """按引擎模块逐个定位目标函数，生成通用变异体。
+
+    每个变异体带 ``file`` 字段标明它改的是哪个引擎模块 —— 拆分后函数搬进
+    兄弟模块，变异体必须跟着改对文件，否则「跑了变异体其实还是原实现」。
+    单模块时结果与旧实现（只扫 weaknet.py）完全一致。
+    """
     mutants = []
-    for qual, cap in caps:
-        node = funcs.get(qual)
-        if node is None:
-            print("!! 找不到函数：%s" % qual)
-            continue
-        cands = candidates(src, node)
-        # 同一个起始位置只留一个替换（比较符不会和算术符重叠，但 not/True 可能）
-        for sr, sc, old, new, src2 in sample(cands, cap):
-            try:
-                compile(src2, "weaknet.py", "exec")
-            except SyntaxError:
-                continue
-            mutants.append({"func": qual, "line": sr, "col": sc,
-                            "old": old, "new": new, "src": src2,
-                            "tests": tests_for(qual)})
+    located = set()
+    for path in _EM.engine_paths():
+        rel = path.name
+        src = path.read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        funcs = find_functions(tree)
+        for qual, cap in caps:
+            node = funcs.get(qual)
+            if node is None:
+                continue          # 这个模块里没有；可能定义在别的引擎模块
+            located.add(qual)
+            cands = candidates(src, node)
+            # 同一个起始位置只留一个替换（比较符不会和算术符重叠，但 not/True 可能）
+            for sr, sc, old, new, src2 in sample(cands, cap):
+                try:
+                    compile(src2, rel, "exec")
+                except SyntaxError:
+                    continue
+                mutants.append({"func": qual, "file": rel, "line": sr, "col": sc,
+                                "old": old, "new": new, "src": src2,
+                                "tests": tests_for(qual)})
+    # 只对「所有引擎模块里都找不到定义」的函数报警。候选数为 0（函数里没有可
+    # 变异的运算符）不算找不到 —— 那只是这一轮没抽到变异体。
+    for qual, _cap in caps:
+        if qual not in located:
+            print("!! 找不到函数：%s（已扫 %s）"
+                  % (qual, "、".join(_EM.ENGINE_MODULES)))
     return mutants
 
 
 def make_tree():
     d = Path(tempfile.mkdtemp(prefix="wn_mut_"))
     # 复制全部根模块：定点变异要改 weaknet_gui.py，而它 import 了一串
-    # gui_* / report_gen 兄弟模块。只挑几个文件会在变异轮里 ImportError，
+    # gui/ 包与 report_gen 兄弟模块。只挑几个文件会在变异轮里 ImportError，
     # 那是「无效变异」而不是「测试没抓到」，会把得分算歪。
     for p in ROOT.glob("*.py"):
         shutil.copy2(p, d / p.name)
+    # gui/ 是视图层包，weaknet_gui 与 GUI 用例都要 import 它，漏掉同样是无效变异。
+    if (ROOT / "gui").is_dir():
+        shutil.copytree(ROOT / "gui", d / "gui",
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     shutil.copy2(ROOT / "pytest.ini", d / "pytest.ini")
     shutil.copytree(ROOT / "tests", d / "tests",
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -331,9 +367,8 @@ def main():
                          "所以门槛取略低于实测值，而不是 100）")
     args = ap.parse_args()
 
-    src = SRC.read_text(encoding="utf-8")
     caps = [(q, args.cap or c) for q, c in TARGETS]
-    mutants = build_mutants(src, caps)
+    mutants = build_mutants(caps)
     # 定点变异默认一起跑；--cap 只影响通用变异的抽样密度，不影响定点。
     mutants += build_targeted()
     if args.only:

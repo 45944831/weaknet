@@ -40,14 +40,26 @@ def test_source_has_no_proxy_auth_branch():
     行为测试测不到「根本没被触发的分支」，这里直接扫源码，防止有人只加了
     代码没加测试、又恰好绕过前面几条状态断言（例如用局部变量存 token）。
     只扫 Proxy-Authorization：407 响应常量由 test_no_proxy_407_constant 单独守。
+
+    扫的是**全部引擎模块**（tests/_engine_modules.ENGINE_MODULES），不是写死
+    weaknet.py：这条守的是「代理层无鉴权」这个产品承诺，拆分后如果还只扫门面，
+    鉴权分支搬进兄弟模块就再也扫不到了 —— 门禁显示通过，承诺实际已失效。
     """
+    import sys
     from pathlib import Path
 
-    src = (Path(__file__).resolve().parent.parent / "weaknet.py").read_text(
-        encoding="utf-8")
-    # 注释里允许提及历史（修复说明会写到），但可执行代码不得出现
-    for line in src.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("#"):
-            continue
-        assert "Proxy-Authorization" not in stripped, stripped
+    root = Path(__file__).resolve().parent.parent
+    sys.path.insert(0, str(root / "tests"))
+    import _engine_modules as EM
+
+    hits = []
+    for rel in EM.ENGINE_MODULES:
+        src = (root / rel).read_text(encoding="utf-8")
+        # 注释里允许提及历史（修复说明会写到），但可执行代码不得出现
+        for line in src.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            if "Proxy-Authorization" in stripped:
+                hits.append("%s: %s" % (rel, stripped))
+    assert not hits, hits

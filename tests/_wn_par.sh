@@ -10,9 +10,18 @@
 # 表现为「并发度越高、测得的总带宽越高」（4 并发 1.15x、8 并发 1.29x）。
 # 这是测量缺陷不是产品缺陷。现在每个子探针带自己的 tag，写独立文件。
 #
-# 口径：总字节 = 各探针实收之和；窗口 = max(结束) - min(起始)，
-# 即「第一条传输开始到最后一条传输结束」的真实重叠跨度。
+# 关键修正（2026-12-09）：两处会让带宽算出天文数字的口径缺陷，均与产品无关：
+#   1) 本脚本调用 now()，但该函数只定义在 wn_tun.sh 内部、从未导出 →
+#      父级墙钟 S/E 恒为空（设备上打印 now: inaccessible or not found）。
+#      现在本脚本自带同实现。
+#   2) wn_tun.sh 于 2026-11-29 重构后输出改为 **3 个**数字
+#      （BYTES <实收字节> <耗时ms> <期望字节>），本脚本仍按旧 4 数字
+#      ($2,$3,$4,$5) 解析，把「期望字节」当成结束时间戳：
+#      窗口 = 期望字节 - 起始ms ≈ 1.05e6 ms（约 17 分钟），
+#      4 并发 4194480 B 被算成 32 kbps（设定 2000，0.02x）——字节其实全收满。
+#      现在按 3 数字格式解析，窗口统一用父级墙钟（真正的「首启→末完」跨度）。
 H=$1; P=$2; B=$3; N=$4
+now() { read U _ < /proc/uptime; echo "$U" | awk -F. '{printf "%d", $1*1000 + substr($2 "00", 1, 3)}'; }
 rm -f /data/local/tmp/par_*.txt /data/local/tmp/wn_out_*.bin
 S=$(now)
 i=1
@@ -22,21 +31,18 @@ while [ $i -le $N ]; do
 done
 wait
 E=$(now)
-TOT=0; MIN=99999999999; MAX=0; BAD=0
+TOT=0; BAD=0
 i=1
 while [ $i -le $N ]; do
-  set -- $(awk '/^BYTES/{print $2, $3, $4, $5}' /data/local/tmp/par_$i.txt 2>/dev/null)
-  V=${1:-0}; T0=${2:-0}; T1=${3:-0}; EX=${4:-0}
+  # wn_tun.sh 当前格式：BYTES <实收字节> <耗时ms> <期望字节>
+  set -- $(awk '/^BYTES/{print $2, $4}' /data/local/tmp/par_$i.txt 2>/dev/null)
+  V=${1:-0}; EX=${2:-0}
   TOT=$((TOT + V))
   [ "$V" -lt "$EX" ] && BAD=$((BAD+1))
-  if [ "$T0" -gt 0 ] && [ "$T0" -lt "$MIN" ]; then MIN=$T0; fi
-  if [ "$T1" -gt "$MAX" ]; then MAX=$T1; fi
   i=$((i+1))
 done
-if [ "$MAX" -le 0 ] || [ "$MIN" -ge "$MAX" ]; then
-  # 时间戳异常时退回父脚本墙钟，保证总能产出数字
-  WIN=$((E-S))
-else
-  WIN=$((MAX-MIN))
-fi
+# 窗口取父级墙钟：子探针只报自身耗时，反推不出重叠区间；
+# 「第一条开始到最后一条结束」这一口径用 S/E 最接近，也不会把字节数量纲混进来。
+WIN=$((E-S))
+[ "$WIN" -le 0 ] && WIN=1
 echo "PAR $TOT $WIN $N $BAD"

@@ -13,6 +13,9 @@ import re
 import subprocess
 import sys
 import time
+import hashlib
+import json
+import zipfile
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -153,15 +156,15 @@ def check_artifacts(require_artifacts=False):
       * `weaknet.py` 15:51 改过，`WeakNet.exe` 却是 15:43 的，靠人眼看 mtime 才发现。
     这里只比 mtime，不比内容：内容对不对由跨端一致性与 spec_hash 校验负责。
     """
-    spec = os.path.join(ROOT, "spec", "spec.json")
-    py_src = [os.path.join(ROOT, f) for f in os.listdir(ROOT) if f.endswith(".py")]
-
-    java_src = [os.path.join(ROOT, "android", "AndroidManifest.xml"), spec]
-    for dirpath, _dirs, files in os.walk(os.path.join(ROOT, "android", "src")):
-        java_src += [os.path.join(dirpath, f) for f in files if f.endswith(".java")]
+    from product_manifest import packaged_sources, android_sources
+    sys.path.insert(0, os.path.join(ROOT, "tests"))
+    import _engine_modules as _EM
+    assert set(_EM.ENGINE_MODULES).issubset(packaged_sources(ROOT))
+    py_src = [str(Path(ROOT) / rel) for rel in packaged_sources(ROOT)]
+    java_src = [str(Path(ROOT) / rel) for rel in android_sources(ROOT)]
 
     for tag, art, srcs in (
-            ("C5 EXE 产物比源码新", os.path.join(ROOT, "WeakNet.exe"), py_src + [spec]),
+            ("C5 EXE 产物比源码新", os.path.join(ROOT, "WeakNet.exe"), py_src),
             ("C6 APK 产物比源码新", os.path.join(ROOT, "android", "WeakNet.apk"), java_src)):
         if not os.path.exists(art):
             if require_artifacts:
@@ -176,6 +179,22 @@ def check_artifacts(require_artifacts=False):
         if not ok:
             detail += "（产物旧了 %.0fs，必须重打）" % (n - a)
         rec(tag, ok, detail)
+        if art.endswith(".exe"):
+            result = subprocess.run([sys.executable, os.path.join(ROOT, "tests", "_t_exe_fresh.py"), art],
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+            rec("C5 EXE 代码与构建清单内容一致", result.returncode == 0,
+                (result.stdout + result.stderr)[-1500:])
+        else:
+            try:
+                with zipfile.ZipFile(art) as archive:
+                    manifest = json.loads(archive.read("assets/source_manifest.json"))
+                hashes = {rel: hashlib.sha256((Path(ROOT) / rel).read_bytes()).hexdigest()
+                          for rel in android_sources(ROOT)}
+                digest = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+                matches = manifest.get("files") == hashes and manifest.get("source_sha256") == digest
+                rec("C6 APK 内嵌源码与资源构建清单一致", matches, "source_sha256=" + digest)
+            except (OSError, KeyError, ValueError, zipfile.BadZipFile) as exc:
+                rec("C6 APK 内嵌源码与资源构建清单一致", False, str(exc))
 
 
 def main():

@@ -30,7 +30,7 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "0 18 * * *"        # UTC 18:00 = 北京时间 02:00
-  # 不再按 paths 过滤：GUI 面板（gui_*.py）、report_gen.py、usb_phone.py、
+  # 不再按 paths 过滤：GUI 面板（gui/*.py）、report_gen.py、usb_phone.py、
   # android/src/**、spec/spec.json 等改动同样可能让性能/功能回归失效；
   # 路径清单会随代码布局漂移，漏一项就等于门禁被悄悄绕过。
   # PR  job 本身是快速子集且 continue-on-error，多跑几次的成本可接受。
@@ -105,6 +105,17 @@ jobs:
           python tests/_t_spec_parity.py
           python tests/_t_api_parity.py
 
+      - name: 拆分就绪门禁（职责块映射 / 打桩符号归属）
+        # 纯静态、毫秒级、不需要产物。守两件事：
+        #  1) 单块不超过 800 行 —— weaknet.py 6241 行里最大块已 780 行，再涨就红；
+        #  2) 测试里 monkeypatch.setattr(W, ...) 的 41 个符号必须登记归属模块，
+        #     且该模块确实定义它。符号搬进兄弟模块后补丁会静默失效、测试假绿，
+        #     这条门禁让「忘了迁移」在拆分当时就红，而不是等假绿通过。
+        # 映射表与规则说明见 tests/_engine_modules.py 与 docs/architecture.md。
+        run: |
+          python tests/_t_split_ready.py
+          python tests/_t_split_ready.py --self
+
       - name: Java 纯 JDK 单测
         # 上一步已把 android.jar 放到 android/sdk/platforms/android-34/，
         # 正好是 _jw/run.sh 的第一优先查找路径，无需 ANDROID_HOME
@@ -175,7 +186,7 @@ jobs:
         # 2026-12-04 实测 61.0%（weaknet.py 72%、report_gen 94%、GUI 逻辑层偏低）；
         # 补 GUI 回调 / 控制接口 / USB 接管 / 主题层后到 82.0%；
         # 再补 keep-alive 转发、代理入口守卫、系统代理异常分支、请求解析后到
-        # 84.7%（weaknet.py 86%、gui_*.py 84%~99%、weaknet_gui.py 69%）。
+        # 84.7%（weaknet.py 86%、gui/*.py 84%~99%、weaknet_gui.py 69%）。
         # 门槛设 82% 留约 2.7 点余量，避免平台差异误红；
         # 补测把实测值推上去之后再抬门槛。
         # 口径见 .coveragerc：排除 tests/ 与 tools/，否则测试代码自己覆盖
@@ -230,8 +241,10 @@ jobs:
 
   # ---- 夜间 / 手动：变异测试（约 4 分钟，验证「测试真的会因实现改坏而变红」）----
   # 不进 PR：单轮 4 分钟对合并门禁太重；但它是唯一能发现「断言恒真 / 测试跟着
-  # 实现写」的检查，所以夜间必跑。门槛 85% 是实测值（当前 89.9%）留的余量，
+  # 实现写」的检查，所以夜间必跑。门槛 85% 是实测值（当前 88.3%，98/111）留的余量，
   # 剩下的幸存者都是已登记的等价变异，详见 docs/mutation.md。
+  # 2026-12-09 更正：注释原写「当前 89.9%」，那是第三轮（89/99）的旧值；
+  # 之后加了 9 个定点变异体，实测 98/111 = 88.3%，与 docs/verification.md 一致。
   mutation:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest

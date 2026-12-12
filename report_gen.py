@@ -137,7 +137,8 @@ CAVEATS = [
     "丢包由停顿（`stall_ms`）实现，**不是 TCP 重传语义**——别按重传模型去推断吞吐。开了「丢包突发」时，突发内每块各停一次，总停顿约等于突发块数 × 卡顿时长。",
     "「乱序率」是把块排到下一块之后（相邻交换），与「抖动」不是一回事：抖动只会把块往后推，产生不了乱序。注意：交换在字节块层、不经过 TCP 重组，HTTP 头与正文分块时可能打乱消息格式；测 Web 应用请设 0，真实 TCP 乱序请用 tc/netem。",
     "丢包可分开配上下行：方向项 > 0 时覆盖总丢包率，= 0 时沿用总丢包率。Android 的 UDP 只有上行会注入停顿，下行不注入，「下行丢包」只对 TCP 生效。",
-    "上下行字节是引擎对**已接管连接**的计数，不含直通（未接管）流量；有会话基线时只统计本次测试的增量。",
+    "新快照的上下行字节为本地 write/drain 或 write/flush 成功量，不代表对端应用已接收；计入负载与改写后的 HTTP 头，不含直通流量及 IP/TCP 头。旧快照沿用其原采集口径。",
+    "会话在停止瞬间封账；停止后的直通流量及队列后续写出不再计入旧会话。accepted、scheduled、write_succeeded、write_failed 为不同阶段，不能相加当作业务流量；差额可能仍在排队、被取消或丢弃。",
     "五类故障（断连 / DNS / 超时 / 拒连 / 网络切换）取**累计计数**，不受 300 条事件环形缓冲影响；其余事件仍是最新 300 条的快照。",
     "运行时长是**引擎本次启动**至今的时间；「测试会话」的已运行时间才是本次测试的时长。",
     "Windows 明文 HTTP 代理由此进：请求头与请求体只吃上行延迟 + 带宽，不吃丢包 / 方向丢包 / 乱序（会写坏分块边界）。HTTPS 隧道、Android 端与响应方向不受此限。",
@@ -261,7 +262,7 @@ def counted_stats(payload):
         return raw, None
     return ({
         "total": s.get("total", 0),
-        "active": raw.get("active", 0),      # 活跃连接是「此刻」，不属于增量
+        "active": s.get("active", raw.get("active", 0)),
         "up": s.get("up", 0),
         "down": s.get("down", 0),
         "bypass": s.get("bypass", 0),
@@ -278,7 +279,32 @@ def tested_profile(payload):
     优先取 ``last_profile``（引擎记的最后一次生效的弱网场景）——没测过任何
     带内容的场景时它为 None，此时才回退到当前 profile（多半就是直连）。
     """
+    session = session_stats(payload) or {}
+    if "scenes" in session:
+        scenes = session["scenes"]
+        return (scenes[-1].get("profile") if scenes else {}) or payload.get("profile") or {}
     return payload.get("last_profile") or payload.get("profile") or {}
+
+
+def report_events(payload):
+    session = session_stats(payload) or {}
+    if "scenes" in session:
+        return [{"type": "config", "msg": "切换场景：" + str(s.get("name", ""))}
+                for s in reversed(session["scenes"])]
+    return payload.get("events")
+
+
+def has_controlled_sample(total, session, payload):
+    stats = session if session is not None else payload.get("stats") or {}
+    traffic = int(stats.get("up") or 0) + int(stats.get("down") or 0)
+    accepted = (stats.get("metrics") or {}).get("accepted") or {}
+    traffic += int(accepted.get("up") or 0) + int(accepted.get("down") or 0)
+    if traffic > 0:
+        return True
+    if any((stats.get("faults") or {}).values()):
+        return True
+    # 老快照未记录采集合同，保留兼容；新快照有明确口径时不把空连接判有效。
+    return total > 0 and "metrics_contract" not in payload
 
 
 # 场景「真正落地」的事件文案前缀。两端都有多个入口能施加场景，只认老的
@@ -339,7 +365,7 @@ def conclusion(payload, counts, frames=None):
     stats, _session = counted_stats(payload)
     total = int(stats.get("total") or 0)
     active = int(stats.get("active") or 0)
-    scenes = scene_sequence(payload.get("events"))
+    scenes = scene_sequence(report_events(payload))
 
     # 有没有「正在跑的弱网」与「本次测过弱网」是两回事：
     # 测完停了限速再导出，limit_on=False，但 last_profile/场景序列还在，
@@ -361,45 +387,22 @@ def conclusion(payload, counts, frames=None):
     else:
         head = "当前**未开启限速（直连）**，"
 
-    if total <= 0:
+    if not has_controlled_sample(total, _session, payload):
         return head + "本次尚未捕获到经过代理的连接，报告仅含配置与状态快照。"
+    if total == 0:
+        return (head + "存量连接参与本次测试（本次新建 0 条），下行 %s / 上行 %s。" %
+                (human_bytes(stats.get("down")), human_bytes(stats.get("up"))))
     return (head + "共捕获 %d 条连接（活跃 %d 条），下行 %s / 上行 %s，引擎运行 %s。" %
             (total, active,
              human_bytes(stats.get("down")), human_bytes(stats.get("up")),
              human_duration(stats.get("uptime"))))
 
 
-def interpretation(payload, counts, frames=None, param_specs=()):
-    """给开发的解读总结：一眼判定数据能否用、测了什么、关注什么、下一步怎么做。
-
-    与「一句话结论」分工：结论复述「场景+故障+流量」的事实，这里做**诊断**——
-    有效性判定、异常关注点、行动建议。返回 Markdown 行列表；纯逻辑，不写文件，
-    单测可以直接喂构造好的快照。
-    """
-    stats, session = counted_stats(payload)
-    total = int(stats.get("total") or 0)
-    active = int(stats.get("active") or 0)
-    bypass = int(stats.get("bypass") or 0)
-    scenes = scene_sequence(payload.get("events"))
-    prof = tested_profile(payload)
-    limit_on = bool(payload.get("limit_on"))
-    injected = [(EVENT_LABELS.get(k, k), int(counts.get(k) or 0))
-                for k in FAULT_TYPES if counts.get(k)]
-    errors = int(counts.get("error") or 0)
-
-    # 是否真的施加过弱网：不能只看场景序列——它会因环形缓冲（300 条）被连接/错误
-    # 事件挤出而变空（真机 121 连接 + 24 错误就把开头的「开始弱网测试」挤掉了）。
-    # last_profile 有非默认参数也是确凿的弱网证据，与 conclusion 的口径一致。
-    prof_name = prof.get("name") or ""
-    nondefault = any(prof.get(p.get("key")) not in (None, p.get("default", 0))
-                     for p in (param_specs or ()) if p.get("key"))
-    has_weaknet = bool(scenes or injected or nondefault or
-                       (prof_name and "直连" not in prof_name))
-
+def _interp_validity(total, session, has_weaknet, injected, payload):
     lines = []
-
+    sample = ("存量连接参与（本次新建 0 条）" if total == 0 else "捕获 %d 条连接" % total)
     # 1. 有效性判定——开发最想知道的「这份报告能不能用」
-    if total <= 0:
+    if not has_controlled_sample(total, session, payload):
         verdict = "empty"
         lines.append("**数据有效性**：本次未捕获到经过代理的连接，报告仅含配置与状态快照，"
                      "**不能用于评估弱网效果**——需让被测 App 的流量真正经过代理后再导出。")
@@ -415,13 +418,13 @@ def interpretation(payload, counts, frames=None, param_specs=()):
                              "历史连接不计入本次样本。" % history)
     elif not has_weaknet:
         verdict = "direct"
-        lines.append("**数据有效性**：捕获 %d 条连接，但未识别到弱网场景或故障注入，"
-                     "可能全程直连；请确认已施加非默认场景后再测。" % total)
+        lines.append("**数据有效性**：%s，但未识别到弱网场景或故障注入，"
+                     "可能全程直连；请确认已施加非默认场景后再测。" % sample)
     else:
         verdict = "valid"
         fault = ("，注入 " + "、".join("%s×%d" % (n, c) for n, c in injected)) if injected else ""
-        lines.append("**数据有效性**：**有效**——捕获 %d 条连接%s，可用于评估该场景下的表现。" %
-                     (total, fault))
+        lines.append("**数据有效性**：**有效**——%s%s，可用于评估该场景下的表现。" %
+                     (sample, fault))
     if session is not None:
         try:
             started = datetime.fromtimestamp(int(session.get("started_at") or 0)).strftime("%H:%M:%S")
@@ -429,7 +432,11 @@ def interpretation(payload, counts, frames=None, param_specs=()):
             started = "-"
         lines.append("> 统计口径：自测试会话 #%s 开始（%s）的**增量**，同一次测试内切场景不重置；"
                      "引擎累计值仅作参考。" % (_cell(session.get("seq", "?")), _cell(started)))
+    return verdict, lines
 
+
+def _interp_scenes(scenes, prof_name, limit_on, injected):
+    lines = []
     # 2. 测过哪些场景
     if scenes:
         tail = "；导出时已停限速，下列参数取最后一次生效的场景" if not limit_on else ""
@@ -440,7 +447,11 @@ def interpretation(payload, counts, frames=None, param_specs=()):
                      _cell(prof_name))
     elif injected:
         lines.append("**测过场景**：未识别到具体场景名，但记录到故障注入，参数见快照。")
+    return lines
 
+
+def _interp_params(param_specs, prof):
+    lines = []
     # 3. 非默认参数摘要（开发一眼看到这次改了什么）
     changed = []
     for p in (param_specs or ()):
@@ -453,7 +464,11 @@ def interpretation(payload, counts, frames=None, param_specs=()):
                            (_cell(p.get("label", key)), _cell(val), _cell(p.get("unit", ""))))
     if changed:
         lines.append("**参数变更**：%s。" % "、".join(changed[:6]))
+    return lines
 
+
+def _interp_notes(errors, injected, has_weaknet, limit_on, active, bypass):
+    lines = []
     # 4. 关注点——异常与易误读的地方
     notes = []
     if errors:
@@ -467,7 +482,11 @@ def interpretation(payload, counts, frames=None, param_specs=()):
     if bypass:
         notes.append("有 %s 直通流量未计入上下行" % human_bytes(bypass))
     lines.append("**关注点**：%s。" % ("；".join(notes) if notes else "无异常信号"))
+    return lines
 
+
+def _interp_next(verdict):
+    lines = []
     # 5. 下一步行动
     if verdict == "empty":
         nxt = "开启接管 → 选场景 → 点开始 → 跑真实请求 → 再导出"
@@ -476,50 +495,66 @@ def interpretation(payload, counts, frames=None, param_specs=()):
     else:
         nxt = "结合「参数快照」与「事件时间线」定位具体表现"
     lines.append("**下一步**：%s。" % nxt)
-
     return lines
 
 
-def build(payload, param_specs=(), param_notes=None, frames=None, generated_at=None,
-          redact=True):
-    """把状态快照渲染成 Markdown 报告。
+def interpretation(payload, counts, frames=None, param_specs=()):
+    """给开发的解读总结：一眼判定数据能否用、测了什么、关注什么、下一步怎么做。
 
-    payload      : W.status_payload() 的返回（dict）
-    param_specs  : W.PARAM_SPECS（每项含 key/label/unit/default）
-    param_notes  : W.PARAM_NOTES（key -> 人话解释）
-    frames       : FrameStats.snapshot() 或 None
-    generated_at : 生成时间字符串；None 时取当前时间（单测传固定值）
-    redact       : 是否脱敏 IP（默认 True）。关掉只在内部排障时用，
-                   报告里会显式标注「未脱敏」提醒不要外发。
+    与「一句话结论」分工：结论复述「场景+故障+流量」的事实，这里做**诊断**——
+    有效性判定、异常关注点、行动建议。返回 Markdown 行列表；纯逻辑，不写文件，
+    单测可以直接喂构造好的快照。
     """
-    param_notes = param_notes or {}
-    now = generated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    prof = tested_profile(payload)
-    raw_stats = payload.get("stats") or {}
     stats, session = counted_stats(payload)
-    events = payload.get("events") or []
-    counts = merge_fault_counts(payload, summarize_events(events))
-    scope = payload.get("scope") or {}
-    scenes = scene_sequence(events)
+    total = int(stats.get("total") or 0)
+    active = int(stats.get("active") or 0)
+    bypass = int(stats.get("bypass") or 0)
+    scenes = scene_sequence(report_events(payload))
+    prof = tested_profile(payload)
+    limit_on = bool(payload.get("limit_on"))
+    injected = [(EVENT_LABELS.get(k, k), int(counts.get(k) or 0))
+                for k in FAULT_TYPES if counts.get(k)]
+    errors = int(counts.get("error") or 0)
 
+    # 是否真的施加过弱网：不能只看场景序列——它会因环形缓冲（300 条）被连接/错误
+    # 事件挤出而变空（真机 121 连接 + 24 错误就把开头的「开始弱网测试」挤掉了）。
+    # last_profile 有非默认参数也是确凿的弱网证据，与 conclusion 的口径一致。
+    prof_name = prof.get("name") or ""
+    nondefault = any(prof.get(p.get("key")) not in (None, p.get("default", 0))
+                     for p in (param_specs or ()) if p.get("key"))
+    has_weaknet = bool(scenes or injected or nondefault or
+                       (prof_name and "直连" not in prof_name))
+    verdict, part = _interp_validity(total, session, has_weaknet, injected, payload)
+    lines = list(part)
+    lines.extend(_interp_scenes(scenes, prof_name, limit_on, injected))
+    lines.extend(_interp_params(param_specs, prof))
+    lines.extend(_interp_notes(errors, injected, has_weaknet, limit_on, active, bypass))
+    lines.extend(_interp_next(verdict))
+    return lines
+
+
+def _build_conclusion(payload, counts, frames):
     out = []
-    out.append("# WeakNet 弱网测试报告")
-    out.append("")
-    out.append("> 生成时间：%s" % now)
-    out.append("")
-
     # 1. 一句话结论
     out.append("## 一句话结论")
     out.append("")
     out.append(conclusion(payload, counts, frames))
     out.append("")
+    return out
 
+
+def _build_interpret(payload, counts, frames, param_specs):
+    out = []
     # 2. 解读总结（给开发的一眼定位：有效性 / 测了什么 / 关注点 / 下一步）
     out.append("## 解读总结（给开发）")
     out.append("")
     out.extend(interpretation(payload, counts, frames, param_specs))
     out.append("")
+    return out
 
+
+def _build_overview(payload, prof, scenes, stats, session, scope):
+    out = []
     # 3. 测试概况
     out.append("## 测试概况")
     out.append("")
@@ -568,7 +603,11 @@ def build(payload, param_specs=(), param_notes=None, frames=None, generated_at=N
     else:
         out.append("| 测试会话 | 老快照（无会话基线，以下统计为引擎累计口径） |")
     out.append("")
+    return out
 
+
+def _build_traffic(stats, raw_stats, session):
+    out = []
     # 4. 流量统计
     out.append("## 流量统计")
     out.append("")
@@ -588,13 +627,27 @@ def build(payload, param_specs=(), param_notes=None, frames=None, generated_at=N
     out.append("| 本次直通字节 | %s（%d B） |" %
                (human_bytes(stats.get("bypass")), int(stats.get("bypass") or 0)))
     if session is not None:
+        out.append("| 会话状态 | %s（停止瞬间封账） |" % _cell(session.get("state", "旧快照")))
+        out.append("| 参与本次的连接 | %s |" % _cell(session.get("participants", "该平台未单列")))
+        metrics = session.get("metrics") or {}
+        for stage, label in (("accepted", "接受进入转发"), ("scheduled", "提交投递"),
+                             ("write_succeeded", "本地写出成功"), ("write_failed", "本地写出失败"),
+                             ("discarded", "明确丢弃")):
+            counts = metrics.get(stage) or {}
+            if counts:
+                out.append("| %s（上/下） | %d / %d B |" %
+                           (label, int(counts.get("up") or 0), int(counts.get("down") or 0)))
         out.append("| 引擎累计连接（参考） | %d |" % int(raw_stats.get("total") or 0))
         out.append("| 引擎累计下行（参考） | %s（%d B） |" %
                    (human_bytes(raw_stats.get("down")), int(raw_stats.get("down") or 0)))
         out.append("| 引擎累计上行（参考） | %s（%d B） |" %
                    (human_bytes(raw_stats.get("up")), int(raw_stats.get("up") or 0)))
     out.append("")
+    return out
 
+
+def _build_params(payload, prof, param_specs, param_notes):
+    out = []
     # 5. 参数快照：只列非默认项，附一句人话解释——开发要看的是「这次改了什么」
     if param_specs:
         out.append("## 参数快照（非默认项）")
@@ -620,7 +673,11 @@ def build(payload, param_specs=(), param_notes=None, frames=None, generated_at=N
         else:
             out.append("本次所有参数均为默认值（直连配置）。")
         out.append("")
+    return out
 
+
+def _build_events(counts, events):
+    out = []
     # 6. 事件汇总 + 时间线
     out.append("## 事件汇总")
     out.append("")
@@ -645,7 +702,11 @@ def build(payload, param_specs=(), param_notes=None, frames=None, generated_at=N
             else:
                 out.append("- %s" % _md_text(e))
         out.append("")
+    return out
 
+
+def _build_frames(frames):
+    out = []
     # 7. GUI 帧统计（可选）
     if frames:
         out.append("## GUI 刷新帧统计")
@@ -663,7 +724,11 @@ def build(payload, param_specs=(), param_notes=None, frames=None, generated_at=N
             out.append("| %s | %s%s |" %
                        (label, ("%.1f" % v) if isinstance(v, float) else v, suffix))
         out.append("")
+    return out
 
+
+def _build_caveats(payload, redact):
+    out = []
     # 8. 口径说明（固定，防止每个开发重复踩坑）
     out.append("## 口径说明")
     out.append("")
@@ -682,7 +747,11 @@ def build(payload, param_specs=(), param_notes=None, frames=None, generated_at=N
     if scope_note:
         out.append("- %s" % scope_note)
     out.append("")
+    return out
 
+
+def _build_fingerprint(payload):
+    out = []
     # 9. 产物指纹：报告必须能对应到具体构建与规格
     out.append("## 产物指纹")
     out.append("")
@@ -691,9 +760,52 @@ def build(payload, param_specs=(), param_notes=None, frames=None, generated_at=N
     out.append("- 规格哈希（spec.json sha256 前 8 位）：`%s`" %
                _cell(payload.get("spec_hash", "-")))
     out.append("")
+    return out
 
+
+def build(payload, param_specs=(), param_notes=None, frames=None, generated_at=None,
+          redact=True):
+    """把状态快照渲染成 Markdown 报告。
+
+    payload      : W.status_payload() 的返回（dict）
+    param_specs  : W.PARAM_SPECS（每项含 key/label/unit/default）
+    param_notes  : W.PARAM_NOTES（key -> 人话解释）
+    frames       : FrameStats.snapshot() 或 None
+    generated_at : 生成时间字符串；None 时取当前时间（单测传固定值）
+    redact       : 是否脱敏 IP（默认 True）。关掉只在内部排障时用，
+                   报告里会显式标注「未脱敏」提醒不要外发。
+    """
+    param_notes = param_notes or {}
+    now = generated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    prof = tested_profile(payload)
+    raw_stats = payload.get("stats") or {}
+    stats, session = counted_stats(payload)
+    events = payload.get("events") or []
+    if session is not None and "event_base" in session:
+        events = [e for e in events if e.get("session_id") == session["seq"]]
+    counts = merge_fault_counts(payload, summarize_events(events))
+    scope = payload.get("scope") or {}
+    scenes = scene_sequence(report_events(payload))
+    out = []
+    out.append("# WeakNet 弱网测试报告")
+    out.append("")
+    out.append("> 生成时间：%s" % now)
+    out.append("")
+    out.extend(_build_conclusion(payload, counts, frames))
+    out.extend(_build_interpret(payload, counts, frames, param_specs))
+    out.extend(_build_overview(payload, prof, scenes, stats, session, scope))
+    out.extend(_build_traffic(stats, raw_stats, session))
+    out.extend(_build_params(payload, prof, param_specs, param_notes))
+    out.extend(_build_events(counts, events))
+    out.extend(_build_frames(frames))
+    out.extend(_build_caveats(payload, redact))
+    out.extend(_build_fingerprint(payload))
     md = "\n".join(out)
     return redact_text(md) if redact else md
+
+
+
+
 
 
 def default_filename(payload=None, at=None):

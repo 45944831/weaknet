@@ -169,6 +169,25 @@ def probe(host, port, nbytes=0):
     return None, None
 
 
+def keep_awake(budget_s=1800, every_s=12):
+    """后台守屏：ColorOS 一息屏就把本进程整个冻结（OplusHansManager "scene: LcdOff"），
+    控制口随即不再 accept —— 外部表现是 curl 静默超时 / adb reverse 连接被拒。
+    本机实测 `svc power stayon true` 无效（系统覆盖，dumpsys power 仍为 Asleep），
+    `settings put global stay_on_while_plugged_in` 因 shell 无 WRITE_SECURE_SETTINGS
+    被拒，所以只能周期性发 KEYCODE_WAKEUP 兜住。唤醒后 12ms 内恢复正常。
+    """
+    def loop():
+        t0 = time.time()
+        while time.time() - t0 < budget_s:
+            try:
+                subprocess.run([ADB, "shell", "input keyevent KEYCODE_WAKEUP"],
+                               capture_output=True, timeout=20)
+            except Exception:
+                pass
+            time.sleep(every_s)
+    threading.Thread(target=loop, daemon=True).start()
+
+
 def main():
     # 9126 下载源 + 9130 上行回显一起在本脚本内启动；端口被外部服务占用时
     # 直接复用，不再假设 _svc_all.py 已经常驻。
@@ -181,6 +200,9 @@ def main():
     for port in (SRV_PORT, UP_PORT):
         subprocess.run([ADB, "reverse", "tcp:%d" % port, "tcp:%d" % port],
                        capture_output=True, timeout=20)
+    # 防息屏：上传段单次等待可达 220s，屏幕必然先灭，本脚本此前的两次 220s
+    # 超时即由 ColorOS 息屏冻结进程造成（见 keep_awake 注释），不是产品缺陷。
+    keep_awake()
     push_script()
     print("PC 服务 127.0.0.1:%d/%d + adb reverse 就绪" % (SRV_PORT, UP_PORT), flush=True)
 

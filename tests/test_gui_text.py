@@ -9,7 +9,7 @@ import pytest
 
 import weaknet as W
 import weaknet_gui as G
-from gui_text import (NOTE_PAD, NOTE_TEXT_W, NOTE_TIP_INDENT, NOTE_WIN_W,
+from gui.text import (NOTE_PAD, NOTE_TEXT_W, NOTE_TIP_INDENT, NOTE_WIN_W,
                       SHORT, FIELDS, fmt_rate, fmt_bytes, summarize, detail,
                       loss_text, parse_custom_fields, _cap_name_var)
 

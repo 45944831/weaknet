@@ -75,15 +75,19 @@ reg = FileReg()
 sys.modules["winreg"] = reg.namespace()
 
 import weaknet as W  # noqa: E402
+import wn_sysproxy as SY  # noqa: E402
 
-W._sysproxy_sidecar = lambda name: DIR / name
-W.can_bind = lambda p, h="127.0.0.1": not (BUSY_PORT and p == BUSY_PORT)
-W.log = lambda *a, **k: None
-W.log_event = lambda *a, **k: None
-W._notify_proxy_changed = lambda: None
+# 打桩必须打在符号真正被求值的地方：wn_sysproxy 内部用裸名（或 from-import
+# 绑进本模块的名字）调用它们，补丁只有写进 wn_sysproxy.__dict__ 才生效。
+# 打门面 W 改不到它 —— 注入不生效时整套崩溃恢复断言会变成假绿。
+SY._sysproxy_sidecar = lambda name: DIR / name
+SY.can_bind = lambda p, h="127.0.0.1": not (BUSY_PORT and p == BUSY_PORT)
+SY.log = lambda *a, **k: None
+SY.log_event = lambda *a, **k: None
+SY._notify_proxy_changed = lambda: None
 W.G.proxy_port = PORT
 
-_orig_write = W._sysproxy_write
+_orig_write = SY._sysproxy_write
 count = {"n": 0}
 
 
@@ -102,7 +106,7 @@ def _hooked(k, name, value):
         os._exit(9)
 
 
-W._sysproxy_write = _hooked
+SY._sysproxy_write = _hooked
 
 if os.environ.get("WN_CRASH_LEGACY") == "1":
     # 负对照：把恢复逻辑换回修复前的「全字段匹配才还原」。
@@ -122,11 +126,11 @@ if os.environ.get("WN_CRASH_LEGACY") == "1":
         if not all(W._reg_same(cur, written, n) for n in keys):
             W._sysproxy_state_clear()
             return False
-        if not W.can_bind(port, "127.0.0.1"):
+        if not SY.can_bind(port, "127.0.0.1"):
             return False
         return W.set_sysproxy(False)
 
-    W.release_stale_sysproxy = _legacy_release
+    SY.release_stale_sysproxy = _legacy_release
 
 
 def main():
@@ -135,10 +139,10 @@ def main():
     elif MODE == "release":
         ok = W.set_sysproxy(False)
     elif MODE == "recover":
-        ok = W.release_stale_sysproxy(PORT)
+        ok = SY.release_stale_sysproxy(PORT)
     elif MODE == "state_fail":
         # 记账落盘失败：进程内仍应能正常接管/还原（只是异常退出后退化）
-        W._sysproxy_state_write = lambda st: False
+        SY._sysproxy_state_write = lambda st: False
         ok = W.set_sysproxy(True)
         ok = W.set_sysproxy(False) and ok
     else:

@@ -18,7 +18,10 @@ import weaknet as W
 pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parent.parent
-GUI = (ROOT / "weaknet_gui.py").read_text(encoding="utf-8")
+# 版本提示的界面在 gui/header.py（原在 weaknet_gui.py），接线与 URL 仍在主文件。
+# 文本断言跨两者一起看，方法搬家不等于逻辑被删。
+GUI = "\n".join((ROOT / f).read_text(encoding="utf-8") for f in (
+    "weaknet_gui.py", "gui/header.py"))
 
 
 # ---------------------------------------------------------------- 版本比较

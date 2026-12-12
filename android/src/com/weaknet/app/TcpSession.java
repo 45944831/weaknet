@@ -30,7 +30,7 @@ public class TcpSession {
      *  并发进来，若两个线程都过了 closed 判断，connActive 会被减两次。 */
     private final java.util.concurrent.atomic.AtomicBoolean closeOnce =
             new java.util.concurrent.atomic.AtomicBoolean(false);
-    private volatile long lastActive = System.currentTimeMillis();
+    private volatile long lastActive = MonoClock.millis();
 
     /**
      * 客户端最近一次通告的接收窗口（rwnd）。<=0 表示「不启用流控」。
@@ -141,7 +141,11 @@ public class TcpSession {
                 new ThreadPoolExecutor.AbortPolicy());
         e.allowCoreThreadTimeOut(true);
         this.serial = e;
-        this.delay = new DelayLine("tcp-delay", 1 << 20);   // 积压超过 1MB 就回压
+        this.delay = new DelayLine("tcp-delay", 1 << 20, new DelayLine.DiscardListener() {
+            public void discarded(int dir, int bytes) {
+                WeakNet.I.recordBytes(dir == DelayLine.DIR_UP, bytes, "discarded");
+            }
+        });
         // 活跃连接计数：VPN 模式以前只加 connTotal 不减也不加 active，
         // 于是 /api/status 的 stats.active 恒 0、报告里的「当前活跃」失真。
         // 构造即活跃，close() 里成对递减（close 幂等，见 closed 守卫）。
@@ -164,7 +168,7 @@ public class TcpSession {
      * 先到期，投递顺序就乱了 —— 对 TCP 来说乱序等于重传，会被状态机直接丢掉。
      */
     private long dueDelay(boolean up) {
-        long now = System.currentTimeMillis();
+        long now = MonoClock.millis();
         long want = now + DelayLine.delayMs(up);
         if (up) {
             if (want < nextUpDue) want = nextUpDue;
@@ -273,7 +277,7 @@ public class TcpSession {
     /** 处理来自 App（tun）方向的报文 */
     synchronized void onClientPacket(int flags, long seq, long ack, byte[] payload, int payloadLen, int window) {
         if (closed) return;
-        lastActive = System.currentTimeMillis();
+        lastActive = MonoClock.millis();
 
         if ((flags & IpUtil.RST) != 0) {
             close();
@@ -343,13 +347,17 @@ public class TcpSession {
                         // 断网窗口：在真正写上游的地方等门闸。只查建连时那一次的话，
                         // 窗口内建立的连接会一路照常收发，「网络切换」等于没发生。
                         if (!WeakNet.I.awaitGate(WeakNet.GATE_WAIT_MAX_MS)) {
+                            WeakNet.I.recordBytes(true, len, "discarded");
                             close();
                             return;
                         }
                         try {
+                            WeakNet.I.upBucket.consume(len);
                             sout.write(data, 0, len);
                             sout.flush();
+                            WeakNet.I.recordWritten(true, len);
                         } catch (Exception e) {
+                            WeakNet.I.recordBytes(true, len, "write_failed");
                             close();
                         }
                     }
@@ -357,8 +365,8 @@ public class TcpSession {
                     WeakNet.I.log("loss", "上行延迟队列已满，丢弃 " + len + " 字节");
                     return;
                 }
-                WeakNet.I.upBucket.consume(payloadLen);
-                WeakNet.I.bytesUp.addAndGet(payloadLen);
+                WeakNet.I.recordBytes(true, payloadLen, "accepted");
+                WeakNet.I.recordBytes(true, payloadLen, "scheduled");
             } catch (Exception e) {
                 close();
                 return;
@@ -424,12 +432,14 @@ public class TcpSession {
                 final byte[] slot = borrowBuf();
                 int n = sin.read(slot);
                 if (n < 0) { releaseBuf(slot); break; }
-                lastActive = System.currentTimeMillis();
+                WeakNet.I.recordBytes(false, n, "accepted");
+                lastActive = MonoClock.millis();
                 Profile p = WeakNet.I.profile;
                 if (lossDown.hit(p.lossRateDown(), p.lossBurstLen, WeakNet.I.profileGen)) {
                     sleep((long) (p.stallMs * (0.5 + Math.random())));
                 }
                 if (p.disconnectPct > 0 && Math.random() * 100 < p.disconnectPct) {
+                    WeakNet.I.recordBytes(false, n, "discarded");
                     releaseBuf(slot);
                     WeakNet.I.log("disconnect", "模拟断连：" + remoteIp + ":" + remotePort);
                     sendRst();
@@ -442,7 +452,7 @@ public class TcpSession {
                 final long d = dueDelay(false);
                 final long seqAt;
                 synchronized (TcpSession.this) {
-                    if (closed) { releaseBuf(slot); break; }
+                    if (closed) { WeakNet.I.recordBytes(false, n, "discarded"); releaseBuf(slot); break; }
                     seqAt = mySeq;
                     mySeq = (mySeq + n) & 0xFFFFFFFFL;
                 }
@@ -452,25 +462,27 @@ public class TcpSession {
                 // 窗口永远等不到），表现为「一开延迟就首字节 0、整条连接假死」。
                 // 下游读线程阻塞只会暂停读上游，ACK 由 TUN 分发线程处理，不会死锁。
                 waitWindow(len);
-                if (closed) { releaseBuf(slot); break; }
+                if (closed) { WeakNet.I.recordBytes(false, n, "discarded"); releaseBuf(slot); break; }
 
                 // 延迟到期后再写回 tun；队列积压时 post 会阻塞，
                 // 于是这里停止读上游，背压自然传导到服务器，不会把内存撑爆。
                 // buildTcp 会把 slot 的前 len 字节复制进新报文，job 结束即可归还。
+                WeakNet.I.recordBytes(false, len, "scheduled");
                 delay.post(DelayLine.DIR_DOWN, d, new Runnable() {
                     public void run() {
                         try {
                             // 断网窗口：下行同样在投递处等门闸（与上行同一套语义）
                             if (!WeakNet.I.awaitGate(WeakNet.GATE_WAIT_MAX_MS)) {
+                                WeakNet.I.recordBytes(false, len, "discarded");
                                 close();
                                 return;
                             }
                             synchronized (TcpSession.this) {
-                                if (closed) return;
+                                if (closed) { WeakNet.I.recordBytes(false, len, "discarded"); return; }
                                 vpn.write(IpUtil.buildTcp(remoteIpB, remotePort,
                                         clientIpB, clientPort, seqAt, clientSeq,
                                         IpUtil.PSH | IpUtil.ACK,
-                                        slot, len, 65535, null));
+                                        slot, len, 65535, null), false);
                             }
                         } finally {
                             releaseBuf(slot);
@@ -511,10 +523,10 @@ public class TcpSession {
      * 也不要让整条连接永久停在这里。
      */
     private void waitWindow(int len) {
-        long end = System.currentTimeMillis() + 30000;
+        long end = MonoClock.millis() + 30000;
         synchronized (this) {
             while (!closed && clientWindow > 0 && unackedDown + len > clientWindow) {
-                long left = end - System.currentTimeMillis();
+                long left = end - MonoClock.millis();
                 if (left <= 0) {
                     clientWindow = 0;
                     WeakNet.I.log("loss", "下行流控等待超时，已关闭窗口控制："

@@ -20,6 +20,7 @@ import tkinter as tk
 
 sys.path.insert(0, ROOT)
 import weaknet as W          # noqa: E402
+import wn_preset as P  # noqa: E402
 
 import weaknet_gui as GUI    # noqa: E402
 
@@ -30,7 +31,7 @@ import weaknet_gui as GUI    # noqa: E402
 # 用相对定位而不是写死绝对路径，换机器/换目录也能直接跑。
 
 PFILE = pathlib.Path(tempfile.mkdtemp()) / "weaknet_presets.json"
-W._preset_files = lambda: [PFILE]
+P._preset_files = lambda: [PFILE]
 W.G.combos = None
 W.G.user_presets = None
 

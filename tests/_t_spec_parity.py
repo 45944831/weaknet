@@ -364,7 +364,9 @@ async def check_api(host, port, label):
 
 async def run_windows_api():
     tmp = tempfile.mkdtemp(prefix="wnspec_")
-    W._settings_file = lambda: Path(tmp) / "weaknet_settings.json"
+    import wn_identity as ID
+    # 符号已下沉：wn_identity 内部裸名调用 _settings_file，打门面无效
+    ID._settings_file = lambda: Path(tmp) / "weaknet_settings.json"
     W.ensure_identity()
     srv = await asyncio.start_server(W.handle_ctrl, "127.0.0.1", 0)
     port = srv.sockets[0].getsockname()[1]

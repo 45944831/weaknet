@@ -89,7 +89,7 @@ public class _TabSyncTest {
 
         // ---- C 即时刷新的接线别再掉回「只靠轮询」----
         String panels = src("src/com/weaknet/app/MainPanels.java");
-        String gui = src("../weaknet_gui.py");
+        String gui = src("../gui/presets.py");
         ck("C1 MainPanels 源码可读", panels.length() > 0);
         ck("C2 注册并注销 fireUiChange 即时回调",
                 panels.contains("addUiWatcher(tabWatcher)")

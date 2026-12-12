@@ -12,6 +12,7 @@
 import pytest
 
 import weaknet as W
+import wn_scope as SC
 from support import run_async
 
 HEAD_OK = [b"GET http://example.invalid/x HTTP/1.1\r\n", b"Host: x\r\n",
@@ -138,17 +139,17 @@ def test_oversized_headers_ignores_dead_client():
 
 def test_blackhole_that_never_ends_closes_connection():
     """黑洞注入没被打断（真等满 600s）：这条连接收尾，不能继续往上连。"""
-    real_nap = W.nap
+    real_nap = SC.nap
 
     async def instant(seconds, gen):
         return False
 
     W.G.profile["timeout_pct"] = 100
-    W.nap = instant
+    SC.nap = instant
     try:
         w = _call(FakeReader(HEAD_OK), FakeWriter())
     finally:
-        W.nap = real_nap
+        SC.nap = real_nap
     assert w.data == b"", w.data
     _assert_cleaned(w)
 

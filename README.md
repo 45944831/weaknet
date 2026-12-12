@@ -2,9 +2,9 @@
 
 把设备流量接管到本地通道，按场景施加**带宽限速、延迟抖动、丢包卡顿、随机断连、黑洞超时、DNS 故障、周期断网**等网络损伤，用来验证 App 在真实弱网下的表现。
 
-**v1.1.26** · Windows（EXE） · Android 7.0+ · [下载最新版](https://github.com/45944831/weaknet/releases/latest)
+**v1.1.27** · Windows（EXE） · Android 7.0+ · [下载最新版](https://github.com/45944831/weaknet/releases/latest)
 
-> **v1.1.26**：采集记账修复 + CI 兼容版。从零审计「报告里的数字准不准」，让已知长度的字节真穿过引擎与计数器逐项对拍，抓到并修掉 **4 个真实记账缺口**（明文 HTTP 请求头、直通连接 POST 请求体、直通下行、keep-alive 后续请求的故障计数——表现都是「真实流量发生了、报告里却是 0」），记账统一收敛到 `weaknet._count_bytes`。另修掉 Windows CI runner 屏幕只有 1024×768 时 GUI 布局断言误红的问题。规格 hash 不变（`098a0fd5`），弱网开启/控制**未增加任何访问码或鉴权**。
+> **v1.1.27**：引擎按职责拆成 27 个模块（门面 `weaknet.py` 从 6241 行降到 428 行），GUI 拆成 `gui/` 包，并补齐只有真进程启动才会走到的分支测试。补测抓到并修掉一个真实缺陷：端口传 `0` 时 CLI 横幅与 GUI ready 文件仍报 `0`，导致脚本按端口连不上；现在两端都回读系统分配的实际端口。规格 hash 不变（`098a0fd5`），弱网开启/控制**未增加任何访问码或鉴权**。
 >
 > 历次版本的变更说明与实测数据见 [Releases](https://github.com/45944831/weaknet/releases) 与[验证记录](docs/verification.md)。
 
@@ -32,10 +32,10 @@
 
 | 文件 | 平台 | 大小 | SHA-256（前 16 位，发布资产） |
 |---|---|---|---|
-| [`WeakNet.exe`](https://github.com/45944831/weaknet/releases/download/v1.1.26/WeakNet.exe) | Windows GUI，免装 Python，无 DOS 黑框 | 10.41 MB | `4f7b1d99f6d088a0` |
-| [`WeakNet.apk`](https://github.com/45944831/weaknet/releases/download/v1.1.26/WeakNet.apk) | Android 7.0+ | 237 KB | `f54878edbfa416c8` |
+| [`WeakNet.exe`](https://github.com/45944831/weaknet/releases/download/v1.1.27/WeakNet.exe) | Windows GUI，免装 Python，无 DOS 黑框 | 10.47 MB | `1f9ce3d54e3b320e` |
+| [`WeakNet.apk`](https://github.com/45944831/weaknet/releases/download/v1.1.27/WeakNet.apk) | Android 7.0+ | 245 KB | `513dd123c2db00e2` |
 
-> 上表是 **Releases v1.1.26 发布资产**的指纹，由 `tests/_t_release.py --strict` 从 Release API
+> 上表是 **Releases v1.1.27 发布资产**的指纹，由 `tests/_t_release.py --strict` 从 Release API
 > 取回字节数与 SHA-256 逐项比对。本机重打的产物与发布资产不是同一份文件，指纹必然不同
 > （每次重打都会变，见 [验证记录](docs/verification.md)）。校验下载完整性时只与 Release 页
 > 公布的值比对，不要拿本机重打值套发布资产。
@@ -46,16 +46,16 @@
 <summary>完整 SHA-256</summary>
 
 ```text
-4f7b1d99f6d088a064eeb0482dc8039c556efc9e7a286ea6d4f245f1ddde925c  WeakNet.exe
-f54878edbfa416c8872db180b0717b9caa9fc84f11aff1a5243375148fe757c7  WeakNet.apk
+1f9ce3d54e3b320e3a507e187cbb996e4f301acf3873dd0de29dadfc6d7e5d60  WeakNet.exe
+513dd123c2db00e2c3cbbd35a75e685046bb3953b3292a293b9f02aca81fc1b6  WeakNet.apk
 ```
 
-以上两项是 Releases v1.1.26 **发布资产**的完整指纹，与本机重打产物（见验证记录）不同。
+以上两项是 Releases v1.1.27 **发布资产**的完整指纹，与本机重打产物（见验证记录）不同。
 
 </details>
 
 > GitHub 下载慢时可在链接前加 `https://ghfast.top/` 走镜像，例如
-> `https://ghfast.top/https://github.com/45944831/weaknet/releases/download/v1.1.26/WeakNet.exe`。
+> `https://ghfast.top/https://github.com/45944831/weaknet/releases/download/v1.1.27/WeakNet.exe`。
 
 ## 快速开始
 
@@ -173,10 +173,37 @@ WN_SLOW_CB_MS=50 python tools/perf_profile.py record --source --slow-cb 50 -d 30
 
 ```text
 weaknet/
-├── weaknet.py          核心引擎（asyncio 本地 HTTP/HTTPS 代理 + 8899 控制接口）
-├── weaknet_gui.py      Windows GUI 主窗口（tkinter），各面板拆成 gui_*.py 的 Mixin
-├── gui_*.py            场景说明 / 接管范围 / 环境共享 / USB 面板 / 主题，以及可单测的纯逻辑层
-│                       （gui_text · gui_state · gui_perf）
+├── weaknet.py          门面：re-export 全部旧符号 + __main__（业务块已全部下沉）
+├── wn_conf.py          规格常量底座（spec.json 载入结果，零依赖）
+├── wn_base.py          Win32 底座 + 日志落盘（平台开关 / ctypes / 时钟，零依赖）
+├── wn_spec.py          规格判定（LossState / 丢包与限速判定 / 组合文档串 / 直通档）
+├── wn_state.py         全局状态 G（50 个类属性做单例容器）
+├── wn_proc.py          进程名反查（Win32 连接表 → PID → exe 名）
+├── wn_scope.py         接管范围 + 事件环（log_event / nap）
+├── wn_preset.py        组合 / 预设存储与文档串
+├── wn_data.py          数据面（令牌桶 / 延迟线 / 双向管道 / 隧道）
+├── wn_http.py          转发目标校验 + HTTP 中继
+├── wn_http_codec.py    HTTP 协议层（请求改写 / 头解析 / 响应成帧）
+├── wn_metrics.py       写出阶段指标
+├── wn_session.py       会话统计与封账快照
+├── wn_store.py         原子存储与跨进程事务锁
+├── wn_notes.py         文案与时长格式
+├── wn_ports.py         端口探测 + 本机 IP 探测
+├── wn_sysproxy.py      系统代理接管（注册表事务 / 残留还原 / 接管锁）
+├── wn_ctrl_http.py     控制口 HTTP 编解码与来源校验
+├── wn_loops.py         后台循环（抖动 / 空闲连接回收）
+├── wn_proxy.py         代理入口（CONNECT 隧道 + 普通 HTTP 转发）
+├── wn_netutil.py       网络工具（TCP_NODELAY / GC / 端口顺延）
+├── wn_identity.py      设置与身份（用户名 / PIN / 分享节流）
+├── wn_snapshot.py      状态快照（GUI /api/status 同源）
+├── wn_ctrl.py          运行时控制（场景 / 组合 / 限速 / 重启）
+├── wn_share.py         局域网共享与发现
+├── wn_ctrl_api.py      控制口路由（_route + _h_* 处理函数）
+├── wn_serve.py         入口 serve / main（CLI）
+├── weaknet_gui.py      Windows GUI 主窗口（tkinter）与 App 多继承装配
+├── gui/                GUI 视图层包：各面板 Mixin + 主题/文本/视图模型/快捷键/帧统计
+│                       （面板 actionbar·comboeditor·header·leftcol·notes·presets·scope·share·usb；
+│                        底座 theme·text·state·keys·perf）
 ├── usb_phone.py        USB 手机弱网（adb reverse / 系统代理 / 拔线守护）
 ├── report_gen.py       测试报告生成（纯函数：状态快照 → Markdown）
 ├── update_check.py     GitHub 新版本检查（后台线程 + 跳转域名白名单）
@@ -192,7 +219,7 @@ weaknet/
 ## 验证与已知限制
 
 **能自动判定的**（`python -m pytest`，不需要真机 / iperf3）：纯逻辑单测（参数夹取、spec 规则、
-场景与组合、名字限长、更新检查）；从 GUI 抽出的可注入层 `gui_text` / `gui_state` / `gui_perf`
+场景与组合、名字限长、更新检查）；从 GUI 抽出的可注入层 `gui/text` / `gui/state` / `gui/perf`
 不创建 Tk 窗口、不需要显示器，可直接喂构造状态；`report_gen.build()` 只读快照、不碰 GUI；
 跨端规格（`_t_spec_parity.py`）与版本一致性（`_t_version.py`）通过 `tests/test_golden_scripts.py`
 登记后在离线环境执行。`integration` 用例起本机真实 socket，但仍在单机内。
@@ -206,9 +233,9 @@ weaknet/
 （iperf3 外部真值）、adb 写全局代理与部分 ROM 的拒绝路径。这些没有可注入替身，CI 绿灯
 不能替代真机回归，也不代表限速精度已达标。
 
-v1.1.26 实测：pytest 全量 **1373 通过 / 2 跳过**、Java 纯 JDK **44/44**、跨端规格 **23/23**、
-API 契约 **12/12**、版本一致性 **16/16**（含产物新鲜度）、期望来源 **72 模块 / 2920 断言**、
-定点变异得分 **88.3%**（本轮新增 4 个变异体全部 KILLED）。各历史版本的实测数字、产物指纹与
+v1.1.27 实测：pytest 全量 **1426 通过 / 2 跳过 / 24 选测跳过**，覆盖率 **93%**；Java 纯 JDK **44/44**、
+真机 device 套件 **18/18**、APK 数据面与边界探针全绿；版本一致性 **18/18**（含产物新鲜度）、
+期望来源 **104 模块 / 2992 断言 / 22 镜像**、114 个变异体门禁通过。各历史版本的实测数字、产物指纹与
 已修缺陷清单见[验证记录](docs/verification.md)。
 
 已知限制：
@@ -236,8 +263,9 @@ API 契约 **12/12**、版本一致性 **16/16**（含产物新鲜度）、期�
 - [使用说明](docs/guide.md)：Windows / Android / USB 全功能操作、17 支场景与 17 项参数说明
 - [构建与测试](docs/build.md)：两端构建、版本号约束、pytest 回归
 - [精度声明](docs/precision.md)：模拟层次、各参数真实语义、已知偏差与校准方法
-- [验证记录](docs/verification.md)：v1.1.0 – v1.1.26 实测与已修缺陷
+- [验证记录](docs/verification.md)：v1.1.0 – v1.1.27 实测与已修缺陷
 - [测试入口](docs/testing.md)：四层测试怎么跑、真机脚本选哪个、历史脚本约定
+- [引擎架构与职责地图](docs/architecture.md)：`weaknet.py` 16 个职责块的边界、依赖方向，以及拆分要付的门禁与打桩成本
 - [操作序列矩阵](docs/op-matrix.md)：12 个有副作用操作的共享资源与两两组合结论
 - [资源所有权四问](docs/ownership.md)：系统代理 / ADB 映射 / TUN 路由 / 监听端口的所有权判定
 - [平台默认值清单](docs/platform-defaults.md)：Android SDK / HTTP / DNS 不显式设置时的真实默认值，以及被默认值坑到的 9 处

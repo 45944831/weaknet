@@ -8,6 +8,7 @@
 import json
 
 import weaknet as W
+import wn_base as B
 
 
 # ---------------------------------------------------------------- 说明文案拆分
@@ -152,16 +153,26 @@ def test_load_combos_dedups_names(tmp_store):
 # ---------------------------------------------------------------- 进程列表
 
 def test_list_procs_empty_on_non_windows(monkeypatch):
-    """非 Windows：只能「接管全部」，列表为空而不是报错。"""
+    """非 Windows：只能「接管全部」，列表为空而不是报错。
+
+    打的是 `wn_base.IS_WIN` 而不是 `W.IS_WIN`：`list_procs` 定义在 `wn_proc`，
+    它读的是 `wn_base.__dict__` 里的名字（`LOAD_GLOBAL` 查函数定义所在模块），
+    打门面改不到它 —— 这是拆分后必须跟着搬的打桩点。门面那份也一并打，
+    免得 `weaknet.py` 里同名的分支仍按 Windows 走。
+    """
+    monkeypatch.setattr(B, "IS_WIN", False)
     monkeypatch.setattr(W, "IS_WIN", False)
     assert W.list_procs() == []
 
 
 def test_list_procs_swallows_errors(monkeypatch):
-    """系统表读不到（权限 / API 变化）：返回空列表，界面照常能开。"""
+    """系统表读不到（权限 / API 变化）：返回空列表，界面照常能开。
+
+    同上，`_tcp_rows` 的定义与调用点都在 `wn_base` / `wn_proc`。
+    """
     def boom():
         raise OSError("GetExtendedTcpTable 失败")
-    monkeypatch.setattr(W, "_tcp_rows", boom)
+    monkeypatch.setattr(B, "_tcp_rows", boom)
     assert W.list_procs() == []
 
 

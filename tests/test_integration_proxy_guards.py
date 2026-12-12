@@ -15,6 +15,7 @@ import socket
 import time
 
 import weaknet as W
+import wn_proc
 
 
 def _open(engine, timeout=15):
@@ -253,7 +254,7 @@ def test_unidentified_peer_is_counted(engine, monkeypatch):
     """
     async def nothing(peer_port, local_port):
         return None
-    monkeypatch.setattr(W, "_proc_name_of_peer_async", nothing)
+    monkeypatch.setattr(wn_proc, "_proc_name_of_peer_async", nothing)
     W.G.scope_seen.clear()
     s = _open(engine)
     try:
@@ -269,7 +270,7 @@ def test_proc_lookup_error_is_swallowed(engine, monkeypatch):
     """反查抛异常：按「未识别」继续处理，不能让整条连接失败。"""
     async def boom(peer_port, local_port):
         raise OSError("GetExtendedTcpTable 失败")
-    monkeypatch.setattr(W, "_proc_name_of_peer_async", boom)
+    monkeypatch.setattr(wn_proc, "_proc_name_of_peer_async", boom)
     W.G.scope_seen.clear()
     s = _open(engine)
     try:

@@ -14,6 +14,16 @@ ignore = [
 [lint.per-file-ignores]
 # 单测/夹具里「赋值但没用」多为构造 payload 的可读写法，不算缺陷
 "tests/*" = ["F841"]
+# 系统代理用例拆成 3 个兄弟文件后，`env` 夹具从 _sysproxy_fakes.py import 进来，
+# 70 条用例的 env 形参会被 pyflakes 当成「覆盖未使用的导入」（F811）。pytest 的
+# fixture 发现机制与模块级 import 是两回事，这里是误报，只对这 3 个文件豁免。
+"tests/test_unit_sysproxy*.py" = ["F811"]
+# 同理：usb_phone 的 47 条用例拆成 3 个兄弟文件后，fake/fake_rom/fake_exe
+# 从 _usb_fakes.py import，形参会被误判为 F811。
+"tests/test_unit_usb_phone*.py" = ["F811"]
+# 同理：usb_takeover 拆成 3 个兄弟文件后，dev 夹具从 _usb_takeover_support.py
+# import 进来，形参会被误判为 F811。
+"tests/test_unit_usb_takeover*.py" = ["F811"]
 # 手工真机/探针脚本（tests/_*.py）：大量重定义、单行多语句是探针式写法，
 # 不做风格门禁；F821（未定义名）仍然保留——那是真会跑崩的错。
 "tests/_*.py" = ["F401", "F811", "F841", "E401", "E701", "E702", "E712", "E741"]

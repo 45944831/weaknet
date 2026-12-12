@@ -55,7 +55,8 @@ public final class ReportGen {
         "丢包由停顿（`stall_ms`）实现，**不是 TCP 重传语义**——别按重传模型去推断吞吐。开了「丢包突发」时，突发内每块各停一次，总停顿约等于突发块数 × 卡顿时长。",
         "「乱序率」是把块排到下一块之后（相邻交换），与「抖动」不是一回事：抖动只会把块往后推，产生不了乱序。注意：交换在字节块层、不经过 TCP 重组，HTTP 头与正文分块时可能打乱消息格式；测 Web 应用请设 0，真实 TCP 乱序请用 tc/netem。",
         "丢包可分开配上下行：方向项 > 0 时覆盖总丢包率，= 0 时沿用总丢包率。Android 的 UDP 只有上行会注入停顿，下行不注入，「下行丢包」只对 TCP 生效。",
-        "上下行字节是引擎对**已接管连接**的计数，不含直通（未接管）流量；有会话基线时只统计本次测试的增量。",
+        "新快照的上下行字节为本地 write/drain 或 write/flush 成功量，不代表对端应用已接收；计入负载与改写后的 HTTP 头，不含直通流量及 IP/TCP 头。旧快照沿用其原采集口径。",
+        "会话在停止瞬间封账；停止后的直通流量及队列后续写出不再计入旧会话。accepted、scheduled、write_succeeded、write_failed 为不同阶段，不能相加当作业务流量；差额可能仍在排队、被取消或丢弃。",
         "五类故障（断连 / DNS / 超时 / 拒连 / 网络切换）取**累计计数**，不受 300 条事件环形缓冲影响；其余事件仍是最新 300 条的快照。",
         "运行时长是**引擎本次启动**至今的时间；「测试会话」的已运行时间才是本次测试的时长。",
         "Windows 明文 HTTP 代理由此进：请求头与请求体只吃上行延迟 + 带宽，不吃丢包 / 方向丢包 / 乱序（会写坏分块边界）。HTTPS 隧道、Android 端与响应方向不受此限。"
@@ -145,6 +146,14 @@ public final class ReportGen {
 
     /** 本次真正测过的场景参数：优先 last_profile（停止限速后 profile 会回直连） */
     static Map<String, Object> testedProfile(Map<String, Object> status) {
+        Map<String, Object> session = sessionOf(status);
+        if (session != null && session.containsKey("scenes")) {
+            List<Object> scenes = asList(session.get("scenes"));
+            if (scenes != null && !scenes.isEmpty())
+                return asMap(asMap(scenes.get(scenes.size()-1)).get("profile"));
+            Map<String, Object> current = asMap(status.get("profile"));
+            return current == null ? new LinkedHashMap<String, Object>() : current;
+        }
         Map<String, Object> last = asMap(status == null ? null : status.get("last_profile"));
         if (last != null && !last.isEmpty()) return last;
         Map<String, Object> cur = asMap(status == null ? null : status.get("profile"));
@@ -186,13 +195,22 @@ public final class ReportGen {
      *  /api/status 的 events 是「最新在前」，这里翻回正序。 */
     static List<String> sceneSequence(Map<String, Object> status) {
         List<String> names = new ArrayList<String>();
+        Map<String, Object> session = sessionOf(status);
+        if (session != null && session.containsKey("scenes")) {
+            List<Object> scenes = asList(session.get("scenes"));
+            if (scenes != null) for (Object item : scenes) {
+                String name = s(asMap(item), "name", "");
+                if (name.length() > 0 && (names.isEmpty() || !name.equals(names.get(names.size()-1)))) names.add(name);
+            }
+            return names;
+        }
         List<Object> evs = asList(status == null ? null : status.get("events"));
         if (evs == null) return names;
         for (int i = evs.size() - 1; i >= 0; i--) {
             Map<String, Object> e = asMap(evs.get(i));
             if (e == null) continue;
             String name = sceneName(s(e, "msg", ""));
-            if (name.length() > 0 && !names.contains(name)) names.add(name);
+            if (name.length() > 0 && (names.isEmpty() || !name.equals(names.get(names.size()-1)))) names.add(name);
         }
         return names;
     }
@@ -267,10 +285,22 @@ public final class ReportGen {
         out.put("up", Long.valueOf(l(s, "up")));
         out.put("down", Long.valueOf(l(s, "down")));
         out.put("bypass", Long.valueOf(l(s, "bypass")));
-        out.put("active", Long.valueOf(raw == null ? 0L : l(raw, "active")));
+        out.put("active", Long.valueOf(s.containsKey("active") ? l(s, "active") : raw == null ? 0L : l(raw, "active")));
         // 引擎运行时长保持原值；测试会话时长单独在「测试会话」一行展示。
         out.put("uptime", Long.valueOf(raw == null ? 0L : l(raw, "uptime")));
         return out;
+    }
+
+    static boolean hasControlledSample(Map<String, Object> status) {
+        Map<String, Object> stats = sessionOf(status);
+        if (stats == null) stats = asMap(status.get("stats"));
+        if (l(stats, "up") + l(stats, "down") > 0) return true;
+        Map<String, Object> metrics = stats == null ? null : asMap(stats.get("metrics"));
+        Map<String, Object> accepted = metrics == null ? null : asMap(metrics.get("accepted"));
+        if (l(accepted, "up") + l(accepted, "down") > 0) return true;
+        Map<String, Object> faults = stats == null ? null : asMap(stats.get("faults"));
+        if (faults != null) for (String type : FAULT_TYPES) if (l(faults, type) > 0) return true;
+        return !status.containsKey("metrics_contract") && l(stats, "total") > 0;
     }
 
     static String labelOf(String type) {
@@ -307,8 +337,11 @@ public final class ReportGen {
             head = "当前**未开启限速（直连）**，";
         }
 
-        if (total <= 0)
+        if (!hasControlledSample(status))
             return head + "本次尚未捕获到经过代理的连接，报告仅含配置与状态快照。";
+        if (total == 0)
+            return head + "存量连接参与本次测试（本次新建 0 条），下行 "
+                    + humanBytes(l(stats, "down")) + " / 上行 " + humanBytes(l(stats, "up")) + "。";
         return head + "共捕获 " + total + " 条连接（活跃 " + active + " 条），下行 " +
                humanBytes(l(stats, "down")) + " / 上行 " + humanBytes(l(stats, "up")) +
                "，引擎运行 " + humanDuration(l(stats, "uptime")) + "。";
@@ -362,7 +395,8 @@ public final class ReportGen {
 
         // 1. 有效性判定
         String verdict;
-        if (total <= 0) {
+        String sample = total == 0 ? "存量连接参与（本次新建 0 条）" : "捕获 " + total + " 条连接";
+        if (!hasControlledSample(status)) {
             verdict = "empty";
             lines.add("**数据有效性**：本次未捕获到经过代理的连接，报告仅含配置与状态快照，"
                     + "**不能用于评估弱网效果**——需让被测 App 的流量真正经过代理后再导出。");
@@ -376,11 +410,11 @@ public final class ReportGen {
             }
         } else if (!hasWeaknet) {
             verdict = "direct";
-            lines.add("**数据有效性**：捕获 " + total + " 条连接，但未识别到弱网场景或故障注入，"
+            lines.add("**数据有效性**：" + sample + "，但未识别到弱网场景或故障注入，"
                     + "可能全程直连；请确认已施加非默认场景后再测。");
         } else {
             verdict = "valid";
-            lines.add("**数据有效性**：**有效**——捕获 " + total + " 条连接"
+            lines.add("**数据有效性**：**有效**——" + sample
                     + (injected.isEmpty() ? "" : "，注入 " + join(injected, "、"))
                     + "，可用于评估该场景下的表现。");
         }
@@ -430,7 +464,7 @@ public final class ReportGen {
     /** 把状态快照渲染成 Markdown 报告。任何字段缺失都容错，不抛异常。 */
     public static String build(Map<String, Object> status) {
         if (status == null) status = new LinkedHashMap<String, Object>();
-        Map<String, Object> stats = asMap(status.get("stats"));
+        Map<String, Object> stats = countedStats(status);
         Map<String, Object> scope = asMap(status.get("scope"));
         Map<String, Object> listen = asMap(status.get("listen"));
         Map<String, Object> prof = testedProfile(status);
@@ -508,6 +542,17 @@ public final class ReportGen {
          .append("（").append(l(stats, "bypass")).append(" B） |\n");
         if (sess != null) {
             Map<String, Object> raw = asMap(status.get("stats"));
+            o.append("| 会话状态 | ").append(cell(s(sess, "state", "旧快照")))
+             .append("（停止瞬间封账） |\n");
+            Map<String, Object> stages = asMap(sess.get("metrics"));
+            String[] keys = {"accepted", "scheduled", "write_succeeded", "write_failed", "discarded"};
+            String[] labels = {"接受进入转发", "提交投递", "本地写出成功", "本地写出失败", "明确丢弃"};
+            for (int i = 0; i < keys.length; i++) {
+                Map<String, Object> stageCounts = asMap(stages == null ? null : stages.get(keys[i]));
+                if (stageCounts != null && !stageCounts.isEmpty())
+                    o.append("| ").append(labels[i]).append("（上/下） | ")
+                     .append(l(stageCounts, "up")).append(" / ").append(l(stageCounts, "down")).append(" B |\n");
+            }
             o.append("| 引擎累计连接（参考） | ").append(l(raw, "total")).append(" |\n");
             o.append("| 引擎累计下行（参考） | ").append(humanBytes(l(raw, "down")))
              .append("（").append(l(raw, "down")).append(" B） |\n");
@@ -742,27 +787,7 @@ public final class ReportGen {
 
     /** Profile -> 以 spec key 为键的 Map（报告/快照用；字段名是驼峰，需显式映射）。 */
     static Map<String, Object> profileMap(Profile p) {
-        Map<String, Object> m = new LinkedHashMap<String, Object>();
-        if (p == null) return m;
-        m.put("name", p.name);
-        m.put("latency_down_ms", p.latencyDownMs);
-        m.put("latency_up_ms", p.latencyUpMs);
-        m.put("jitter_ms", p.jitterMs);
-        m.put("reorder_pct", p.reorderPct);
-        m.put("down_kbps", p.downKbps);
-        m.put("up_kbps", p.upKbps);
-        m.put("loss_pct", p.lossPct);
-        m.put("loss_up_pct", p.lossUpPct);
-        m.put("loss_down_pct", p.lossDownPct);
-        m.put("loss_burst_len", p.lossBurstLen);
-        m.put("stall_ms", p.stallMs);
-        m.put("disconnect_pct", p.disconnectPct);
-        m.put("timeout_pct", p.timeoutPct);
-        m.put("dns_fail_pct", p.dnsFailPct);
-        m.put("reject_pct", p.rejectPct);
-        m.put("flap_sec", p.flapSec);
-        m.put("flap_blackout_sec", p.flapBlackoutSec);
-        return m;
+        return ProfileSnapshot.of(p);
     }
 
     /** 组装报告快照。version/build 由 UI 层从 PackageManager 取得后传入，
@@ -770,64 +795,6 @@ public final class ReportGen {
      *  frameSnapshot 可为 null。 */
     public static Map<String, Object> collect(String version, int build,
                                               Map<String, Object> frames) {
-        Map<String, Object> m = new LinkedHashMap<String, Object>();
-        m.put("version", version == null ? "?" : version);
-        m.put("build", build);
-        m.put("spec_hash", SpecGen.SPEC_HASH);
-        // 接管范围（本端口径）：与桌面端同源、内容按平台不同
-        m.put("scope_note", SpecGen.SCOPE_NOTE);
-        m.put("profile", profileMap(WeakNet.I.profile));
-        m.put("last_profile", WeakNet.I.lastProfile == null ? null
-                : profileMap(WeakNet.I.lastProfile));
-        m.put("preset_key", WeakNet.I.presetKey);
-        m.put("limit_on", WeakNet.I.limitOn);
-        m.put("gate_open", WeakNet.I.gateOpen);
-        m.put("vpn_active", VpnNetService.active);
-        Map<String, Object> listen = new LinkedHashMap<String, Object>();
-        listen.put("host", "127.0.0.1");
-        listen.put("port", NetService.PROXY_PORT);
-        m.put("listen", listen);
-        Map<String, Object> scope = new LinkedHashMap<String, Object>();
-        scope.put("mode", WeakNet.I.scopeMode);
-        scope.put("list", new ArrayList<Object>(WeakNet.I.scopePkgs));
-        scope.put("effective_note", VpnNetService.scopeNote());
-        m.put("scope", scope);
-        Map<String, Object> stats = new LinkedHashMap<String, Object>();
-        stats.put("total", WeakNet.I.connTotal.get());
-        stats.put("active", WeakNet.I.connActive.get());
-        stats.put("up", WeakNet.I.bytesUp.get());
-        stats.put("down", WeakNet.I.bytesDown.get());
-        stats.put("uptime", (System.currentTimeMillis() - WeakNet.I.startedAt) / 1000);
-        m.put("stats", stats);
-        // 本次测试增量：报告优先按它判定有效性。没有会话（还没开始过测试）时
-        // 写 null，老逻辑按 stats 累计口径兜底。
-        m.put("session", WeakNet.I.sessionMap());
-        // 与 /api/status.fault_counts_full 同语义：全量事件按 type 聚合，
-        // 报告不再因为界面只留最近 60 条而漏算故障次数。
-        Map<String, Object> full = new LinkedHashMap<String, Object>();
-        synchronized (WeakNet.I.events) {
-            for (String[] e : WeakNet.I.events) {
-                String type = e[1];
-                Object old = full.get(type);
-                full.put(type, old == null ? Integer.valueOf(1)
-                        : Integer.valueOf(((Integer) old).intValue() + 1));
-            }
-        }
-        m.put("fault_counts_full", full);
-        List<Object> evs = new ArrayList<Object>();
-        synchronized (WeakNet.I.events) {
-            List<String[]> src = WeakNet.I.events;
-            int from = Math.max(0, src.size() - 60);
-            for (int i = src.size() - 1; i >= from; i--) {
-                String[] e = src.get(i);
-                Map<String, Object> j = new LinkedHashMap<String, Object>();
-                j.put("t", e[0]); j.put("type", e[1]); j.put("msg", e[2]);
-                evs.add(j);
-            }
-        }
-        m.put("events", evs);
-        if (frames != null) m.put("frames", frames);
-        m.put("generated_at", java.text.DateFormat.getDateTimeInstance().format(new java.util.Date()));
-        return m;
+        return StatusSnapshot.collect(version, build, frames);
     }
 }

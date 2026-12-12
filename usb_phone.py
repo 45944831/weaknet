@@ -31,12 +31,12 @@ USB 手机弱网 —— 让电脑上的 WeakNet 代理通过 USB 线接管手机
     - 所有调用带超时，全部异常在调用方可见（本模块抛 AdbError）
 """
 
-import json
+import usb_journal as journal
 import os
-import shutil
-import subprocess
 import tempfile
 import time
+from usb_transport import (AdbError, exe_name, _decode, candidate_paths, find_adb, run)  # noqa: F401
+from wn_store import file_transaction, serialized
 
 ADB_TIMEOUT = 20                  # 单条 adb 命令的超时（秒）
 CREATE_NO_WINDOW = 0x08000000     # Windows：不为子进程创建控制台窗口
@@ -114,25 +114,10 @@ rm -f "$PIDF"
 """ % (WATCH_PID, WATCH_LOG)
 
 
-class AdbError(Exception):
-    """adb 不可用 / 执行失败 / 超时。消息直接给用户看，要能说明白是哪一步。"""
 
 
-def exe_name():
-    return "adb.exe" if os.name == "nt" else "adb"
 
 
-def _decode(b):
-    if b is None:
-        return ""
-    if isinstance(b, str):
-        return b.strip()
-    for enc in ("utf-8", "gbk"):
-        try:
-            return b.decode(enc).strip()
-        except Exception:
-            continue
-    return b.decode("utf-8", "replace").strip()
 
 
 def cleared(value):
@@ -166,35 +151,11 @@ def _state_file():
 
 
 def load_state():
-    """读全部接管记录；不存在 / 损坏 / 版本不认 一律当空。"""
-    try:
-        with open(_state_file(), "r", encoding="utf-8") as f:
-            st = json.load(f)
-    except Exception:
-        return {"version": STATE_VERSION, "devices": {}}
-    if not isinstance(st, dict) or st.get("version") != STATE_VERSION:
-        return {"version": STATE_VERSION, "devices": {}}
-    if not isinstance(st.get("devices"), dict):
-        st["devices"] = {}
-    return st
+    return journal.load(_state_file(), STATE_VERSION)
 
 
 def save_state(st):
-    """原子写接管记录；返回是否成功。"""
-    p = _state_file()
-    try:
-        d = os.path.dirname(p)
-        if d and not os.path.isdir(d):
-            os.makedirs(d, exist_ok=True)
-        tmp = p + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(st, f, ensure_ascii=False)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, p)
-        return True
-    except Exception:
-        return False
+    return journal.save(_state_file(), st)
 
 
 def record_for(serial):
@@ -264,20 +225,29 @@ def stale_serials():
 
 
 def forget(serial):
-    st = load_state()
-    devs = st.get("devices") or {}
-    if str(serial) in devs:
-        devs.pop(str(serial), None)
-        st["devices"] = devs
-        save_state(st)
+    try:
+        with file_transaction(_state_file() + ".lock"):
+            st = load_state()
+            devs = st.get("devices") or {}
+            if str(serial) in devs:
+                devs.pop(str(serial), None)
+                st["devices"] = devs
+                return save_state(st)
+    except (OSError, TimeoutError):
+        return False
+    return True
 
 
 def _remember(serial, rec):
-    st = load_state()
-    devs = st.get("devices") or {}
-    devs[str(serial)] = rec
-    st["devices"] = devs
-    return save_state(st)
+    try:
+        with file_transaction(_state_file() + ".lock"):
+            st = load_state()
+            devs = st.get("devices") or {}
+            devs[str(serial)] = rec
+            st["devices"] = devs
+            return save_state(st)
+    except (OSError, TimeoutError):
+        return False
 
 
 def _restore_record(serial, old):
@@ -295,75 +265,10 @@ def _restore_record(serial, old):
 
 # ---------------------------------------------------------------- adb 基础
 
-def candidate_paths(saved=None):
-    """adb.exe 的候选位置，按优先级从高到低。
-
-    用户自己选过的路径排第一（他要是用默认位置能跑，根本不会去选），
-    其次是环境变量和 PATH，最后才是几个常见安装目录。
-    """
-    cands = []
-
-    def add(p):
-        if p:
-            cands.append(str(p))
-
-    add(saved)
-    for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
-        v = os.environ.get(key)
-        if v:
-            add(os.path.join(v, "platform-tools", exe_name()))
-    w = shutil.which("adb")
-    add(w)
-
-    home = os.path.expanduser("~")
-    local = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
-    add(os.path.join(local, "Android", "Sdk", "platform-tools", exe_name()))
-    add(os.path.join(home, "AppData", "Local", "Android", "Sdk", "platform-tools", exe_name()))
-    add(os.path.join(home, "Android", "Sdk", "platform-tools", exe_name()))
-    for base in ("C:/Program Files (x86)/Android/android-sdk",
-                 "C:/Program Files/Android/android-sdk",
-                 "C:/Android/android-sdk",
-                 "C:/platform-tools"):
-        add(os.path.join(base, "platform-tools" if "sdk" in base else "", exe_name()))
-    return cands
 
 
-def find_adb(saved=None):
-    """返回第一个真实存在的 adb 路径；都找不到返回 None。
-
-    只检查文件存在，不真的跑 `adb version` —— 每次刷新设备都多起一个进程没必要，
-    真跑不起来会在后面第一条命令上如实报错。
-    """
-    seen = set()
-    for c in candidate_paths(saved):
-        if not c or c in seen:
-            continue
-        seen.add(c)
-        try:
-            if os.path.isfile(c):
-                return c
-        except Exception:
-            continue
-    return None
 
 
-def run(adb, args, timeout=ADB_TIMEOUT):
-    """执行一条 adb 命令，返回 (returncode, stdout, stderr)。失败抛 AdbError。"""
-    if not adb or not os.path.isfile(adb):
-        raise AdbError("adb 不存在：%s" % (adb or "(未配置)"))
-    cmd = [adb] + [str(a) for a in args]
-    kw = {}
-    if os.name == "nt":
-        kw["creationflags"] = CREATE_NO_WINDOW
-    try:
-        p = subprocess.run(cmd, capture_output=True, timeout=timeout, **kw)
-    except subprocess.TimeoutExpired:
-        raise AdbError("adb 命令超时（>%ss）：%s" % (timeout, " ".join(cmd)))
-    except FileNotFoundError:
-        raise AdbError("adb 无法执行：%s" % adb)
-    except OSError as e:
-        raise AdbError("adb 调用失败：%s" % e)
-    return p.returncode, _decode(p.stdout), _decode(p.stderr)
 
 
 def version(adb):
@@ -608,6 +513,7 @@ def _rollback(adb, serial, rec, timeout=ADB_TIMEOUT):
     return notes
 
 
+@serialized(lambda: _state_file())
 def connect(adb, serial, port, timeout=ADB_TIMEOUT):
     """把一台手机接到 WeakNet 代理上。
 
@@ -780,6 +686,7 @@ def connect(adb, serial, port, timeout=ADB_TIMEOUT):
             "persisted": True}
 
 
+@serialized(lambda: _state_file())
 def disconnect(adb, serial, port=None, timeout=ADB_TIMEOUT):
     """断开手机代理，恢复接管前的状态。每一步都尽力做完，失败也继续往下清。
 

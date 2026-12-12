@@ -84,7 +84,7 @@ public class _ComboCardTest {
         // ---- C 布局：与「自定义场景」同一套网格 ----
         String sheet = src("src/com/weaknet/app/ComboSheet.java");
         String panels = src("src/com/weaknet/app/MainPanels.java");
-        String gui = src("../weaknet_gui.py");
+        String gui = src("../gui/comboeditor.py");
         ck("C1 组合列表源码可读", sheet.length() > 0, "ComboSheet.java");
         String shuffle = "\uD83D\uDD00";   // 🔀
         ck("C2 组合列表不再用「🔀 名字」的居中 Button",

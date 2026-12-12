@@ -200,6 +200,33 @@ def check_port_collision(exe, tmp):
         holder.close()
 
 
+def check_zero_ports(exe, tmp):
+    """产物级：--proxy-port 0 --ctrl-port 0 时 ready 文件必须报回读后的真端口。
+
+    GUI 入口与 CLI 入口是两条独立启动路径：源码 CLI 回读了 G.ctrl_port，
+    GUI 的 main() 还留着局部变量 0，ready 文件就会把 0 报给宿主进程，
+    宿主按 0 去连必然失败。这里直接跑 EXE 验证用户手里的那条路径。
+    """
+    proc, ready = launch(exe, tmp, 0, 0, "readyzero.json")
+    try:
+        info = wait_ready_file(ready)
+        if not info or info.get("status") != "ready":
+            rec("产物-零端口回读真端口", False, "EXE 未就绪: %r" % info)
+            return
+        try:
+            proxy = int(info.get("proxy_port", -1))
+            ctrl = int(info.get("ctrl_port", -1))
+        except (TypeError, ValueError):
+            proxy = ctrl = -1
+        ok = (proxy > 0 and ctrl > 0 and proxy != ctrl
+              and can_connect(proxy) and can_connect(ctrl))
+        rec("产物-零端口回读真端口", ok,
+            "ready=%r proxy可连=%s ctrl可连=%s"
+            % (info, can_connect(proxy), can_connect(ctrl)))
+    finally:
+        kill_tree(proc)
+
+
 def check_double_start(exe, tmp):
     """修复 3：双开同端口时第二个让路（报 ALREADY），不抢端口、不破坏第一个。"""
     ctrl = free_port()
@@ -238,6 +265,7 @@ def main():
         shutil.copy2(exe, isolated)
         check_fast_400(isolated, tmp)
         check_port_collision(isolated, tmp)
+        check_zero_ports(isolated, tmp)
         check_double_start(isolated, tmp)
 
     print("\n%d 通过 / %d 失败" % (_ok, _fail), flush=True)

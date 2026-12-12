@@ -11,6 +11,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /** 控制 HTTP 服务：只提供 /api/*（界面改为 App 原生 MainActivity） */
 public class CtrlServer implements Runnable {
@@ -976,13 +977,14 @@ public class CtrlServer implements Runnable {
         }
 
         private JSONObject statusJsonInner() throws Exception {
-            JSONObject o = new JSONObject();
-            // 版本与身份：与 Windows /api/status 同构。缺这三个键时，按 status.version
-            // 做兼容判断的脚本在 Android 上只能拿到 undefined，双端「同构」名不副实。
+            synchronized (WeakNet.I) { return statusJsonLocked(); }
+        }
+
+        private JSONObject statusJsonLocked() throws Exception {
             android.content.pm.PackageInfo pi = ctx.getPackageManager()
                     .getPackageInfo(ctx.getPackageName(), 0);
-            o.put("version", pi.versionName);
-            o.put("build", pi.versionCode);
+            Map<String, Object> snapshot = StatusSnapshot.collect(pi.versionName, pi.versionCode, null);
+            JSONObject o = new JSONObject(snapshot);
             o.put("me", meJson());
             o.put("spec_hash", SpecGen.SPEC_HASH);
             o.put("profile", WeakNet.I.profile.toJson());
@@ -1026,41 +1028,6 @@ public class CtrlServer implements Runnable {
             fw.put("shown", FloatWindow.isShown());
             fw.put("can_overlay", FloatWindow.canOverlay(ctx));
             o.put("float", fw);
-            JSONObject st = new JSONObject();
-            st.put("total", WeakNet.I.connTotal.get());
-            st.put("active", WeakNet.I.connActive.get());
-            st.put("up", WeakNet.I.bytesUp.get());
-            st.put("down", WeakNet.I.bytesDown.get());
-            st.put("uptime", (System.currentTimeMillis() - WeakNet.I.startedAt) / 1000);
-            o.put("stats", st);
-
-            // C4 配合：events 只给最近 60 条，报告里的故障次数不能因此被截断。
-            // 与 Windows 端同名字段 fault_counts_full：从全量（上限 300 条）事件
-            // 按 type 聚合，ReportGen 优先用它，缺失时回退到 events 统计。
-            JSONObject fullCounts = new JSONObject();
-            List<String[]> events = WeakNet.I.events;
-            synchronized (events) {
-                for (String[] e : events) {
-                    String type = e[1];
-                    fullCounts.put(type, fullCounts.optInt(type, 0) + 1);
-                }
-            }
-            o.put("fault_counts_full", fullCounts);
-
-            JSONArray evs = new JSONArray();
-            synchronized (events) {
-                int n = events.size();
-                int from = Math.max(0, n - 60);
-                for (int i = n - 1; i >= from; i--) {
-                    String[] e = events.get(i);
-                    JSONObject j = new JSONObject();
-                    j.put("t", e[0]);
-                    j.put("type", e[1]);
-                    j.put("msg", e[2]);
-                    evs.put(j);
-                }
-            }
-            o.put("events", evs);
             return o;
         }
 

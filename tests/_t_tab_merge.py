@@ -64,10 +64,12 @@ def test_windows():
     import tkinter as tk
 
     import weaknet as W
+
+    import wn_preset as P
     import weaknet_gui as GUI
 
     pfile = pathlib.Path(tempfile.mkdtemp()) / "weaknet_presets.json"
-    W._preset_files = lambda: [pfile]
+    P._preset_files = lambda: [pfile]
     W.G.combos = None
     W.G.user_presets = None
 

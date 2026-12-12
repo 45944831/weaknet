@@ -7,7 +7,7 @@
 import pytest
 
 import weaknet_gui as G
-from gui_keys import SHORTCUTS, actions, is_text_widget, shortcut_rows
+from gui.keys import SHORTCUTS, actions, is_text_widget, shortcut_rows
 
 pytestmark = pytest.mark.unit
 
