@@ -486,6 +486,38 @@ def set_sysproxy(enable):
             pass
 
 
+def _stale_restore_fields(cur, st, keys):
+    """按接管记录挑出仍属于本项目、需要还原的注册表字段。
+
+    崩溃可能停在任意两次写之间，现场是「我们的值 / 原值 / 第三方值」的混合。
+    只还原仍等于写入值的字段；ProxyServer 被第三方换掉时，不再动路由三字段。
+    """
+    written = st.get("written") or {}
+    prev = st.get("prev") or {}
+    restore = [n for n in keys if _reg_same(cur, written, n)]
+    server_foreign = (not _reg_same(cur, written, "ProxyServer")
+                      and not _reg_same(cur, prev, "ProxyServer"))
+    if server_foreign:
+        restore = [n for n in restore if n not in SYSPROXY_ROUTE_REGS]
+    return restore, prev
+
+
+def _stale_fallback_release(cur, port):
+    """无接管记录时的退化路径：只在 ProxyServer 精确等于本程序端口时关闭。"""
+    enabled = cur.get("ProxyEnable")
+    server = cur.get("ProxyServer")
+    if not enabled or not server:
+        return False
+    if str(server[0] or "") != "127.0.0.1:%d" % port:
+        return False
+    if not can_bind(port, "127.0.0.1"):
+        return False
+    ok = _sysproxy_disable_only()
+    log("[WeakNet] 检测到上次异常退出残留的系统代理（%s，无接管记录），已关闭" % (server[0],))
+    log_event("config", "检测到上次异常退出残留的系统代理，已还原")
+    return ok
+
+
 def release_stale_sysproxy(proxy_port=None):
     """启动时清掉「上次崩溃 / 被 taskkill 留下的系统代理」。
 
@@ -516,7 +548,6 @@ def release_stale_sysproxy(proxy_port=None):
     st = _sysproxy_state_read()
     if st:
         written = st.get("written") or {}
-        prev = st.get("prev") or {}
         # 旧版记账只有 3 个字段：只比对它记过的，缺的视为「当初没动过」。
         # 按新全集硬比对会把旧记录一律判失效，上次强杀留下的代理就再也清不掉了。
         keys = [n for n in SYSPROXY_REGS if n in written]
@@ -534,23 +565,9 @@ def release_stale_sysproxy(proxy_port=None):
             rec_port = port
         if not can_bind(rec_port, "127.0.0.1"):
             return False
-        # 逐字段判归属。崩溃可能停在任意两次写之间，现场一定是三种混合：
-        #   还是我们写的 / 已回到原值 / 被用户或别的程序改成了第三个值。
-        # 老实现要求「全部等于写入值」才还原，部分写入过不了这道门，于是
-        # 删掉记录就走 —— ProxyEnable 留在 1、ProxyServer 指向已退出的端口，
-        # 用户表现为整机断网，而且记录已经被删，再启动也救不回来。
-        restore = []
-        for n in keys:
-            if _reg_same(cur, written, n):
-                restore.append(n)
-        # 代理地址已经不是我们的、也不是原值（被用户或别的程序换成了第三个值）：
-        # 那份配置是别人在用的活配置，路由三字段（开关 / PAC / 自动检测）不能再动，
-        # 否则会关掉别人刚设好的代理。注意「等于原值」不算易主 —— 部分接管时
-        # ProxyServer 还没写到，仍是原值，此时必须把已经写进去的开关收回来。
-        server_foreign = (not _reg_same(cur, written, "ProxyServer")
-                          and not _reg_same(cur, prev, "ProxyServer"))
-        if server_foreign:
-            restore = [n for n in restore if n not in SYSPROXY_ROUTE_REGS]
+        # 逐字段判归属；旧实现要求「全部等于写入值」才还原，部分写入会留下
+        # 整机断网且记录已被删的残局。判据细节见 _stale_restore_fields。
+        restore, prev = _stale_restore_fields(cur, st, keys)
         if not restore:
             # 要么已经全部还原（记录没来得及删），要么没有任何字段还属于我们
             _sysproxy_state_clear()
@@ -588,17 +605,6 @@ def release_stale_sysproxy(proxy_port=None):
         return True
 
     # —— 退化路径：没有记账，只能按端口认领 ——
-    enabled = cur.get("ProxyEnable")
-    server = cur.get("ProxyServer")
-    if not enabled or not server:
-        return False
-    if str(server[0] or "") != "127.0.0.1:%d" % port:
-        return False
-    if not can_bind(port, "127.0.0.1"):
-        return False
-    ok = _sysproxy_disable_only()
-    log("[WeakNet] 检测到上次异常退出残留的系统代理（%s，无接管记录），已关闭" % (server[0],))
-    log_event("config", "检测到上次异常退出残留的系统代理，已还原")
-    return ok
+    return _stale_fallback_release(cur, port)
 
 

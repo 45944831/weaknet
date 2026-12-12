@@ -1,0 +1,318 @@
+# -*- coding: utf-8 -*-
+"""全量门禁的统一编排入口：把「全量」从一个口头约定变成可执行的分层清单。
+
+为什么需要它
+------------
+过去把 `pytest` 默认套件叫作「全量」，结果推送后才在产物、契约、线上环节
+发现新问题 —— 不是那些没测，而是它们根本不在 `pytest` 的收集范围里：
+
+* `pytest.ini` 的 `python_files = test_*.py` 不收集 `tests/_t_*.py` 门禁脚本；
+* 产物门禁要重打 EXE/APK 才能跑，CI 检出里通常没有产物；
+* strict release 要联网 + token；真机 / USB / 24h 浸泡要设备或人工。
+
+所以「全量」必须分层，每层说清「跑什么、要不要外部条件、跳过算不算失败」。
+本脚本把分层固化下来，任何一层都可单独跑，默认跑本地确定性全门禁。
+
+分层（用 --list 看完整命令）
+--------------------------
+* local      本地确定性全门禁：EOL + Python 3.8 语法 + ruff + bandit + 期望来源
+              + 版本/规格/API 契约 + 职责块/运行时打桩 + 崩溃一致性
+              + 全量 pytest（带覆盖率与 90% 门槛）。无设备、无网络、无产物，
+              这是日常改动的「全量」，CI 必过。2026-12-12 补齐了原先漏编排的
+              Python 3.8 语法、崩溃一致性探针、覆盖率门槛三项。
+* java       Java 纯 JDK 单测（44 项）：CI lint-and-java 必过，本地用 tools/check_java.py
+              包装（WN_JW_OUT 指向专用空目录绕开沙箱删除拦截）。需 JDK + android.jar。
+* artifact   产物门禁：版本号 --require-artifacts + EXE 行为 + EXE 语义新鲜度 + EXE 冒烟。
+              **需先按 docs/build.md 重打 EXE**（源码改了不重打必然红）。
+* mutation   变异测试：验证测试会因实现改坏而变红，约 6~7 分钟，门槛 85。
+* perf       性能门禁：相对 runner 基线的带宽/时延判定，受机器噪声影响且需基线文件，
+              CI 都不做 PR 阻断；显式 --layer perf 才跑，不进 all。
+* release    线上发布真值：离线 R+L + 联网 A + strict（需 GITHUB_TOKEN 联网）。
+              默认跳过联网/strict，加 --online/--strict 才跑（见 --help）。
+* device     真机 / USB / 固定源站 / 浸泡 / 真休眠：需 ANDROID_SERIAL 与人工，
+              本脚本只列出命令并按门控跳过，不假装跑过。
+
+用法
+----
+    py -3 tools/check_all.py                      # 默认 = local 层
+    py -3 tools/check_all.py --layer local,artifact,mutation
+    py -3 tools/check_all.py --layer all --skip-mutation   # 全部可自动层
+    py -3 tools/check_all.py --list                # 只打印分层命令，不执行
+    py -3 tools/check_all.py --layer release --strict --no-proxy
+
+环境固定
+--------
+用 `sys.executable`（即启动本脚本的解释器）跑所有子进程，避免多解释器混用；
+TMPDIR/TEMP/TMP 统一指向项目内 `_tmp/pytest_env`，绕开系统 temp 被安全钩子
+污染导致的 `counter.json.lock` PermissionError；PYTHONIOENCODING=utf-8 防止
+中文用例名在 CI 的 cp1252 控制台崩溃。
+
+退出码：任一执行层失败即 1；被显式跳过的层不影响结果。
+"""
+import argparse
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# 注意：这里**不要** reconfigure 本进程的 stdout。
+# 本脚本的子门禁是直接继承 fd 输出的（run_one 不 capture），一旦父进程把
+# stdout 改成 UTF-8 文本模式，子进程（run.sh / javac）的 GBK 字节会在继承的
+# fd 上被错误解释，中文变「浣跨敤」这类乱码。子脚本各自 reconfigure 即可，
+# 本脚本自身的中文在默认控制台编码下本来就能正常显示。
+
+# 每层是一串 (说明, argv)。argv 第一项是相对仓库根的可执行脚本或 "-m" 模块。
+# 用 sys.executable 作为解释器在 run() 里统一加。
+LAYERS = {
+    "local": [
+        ("行尾一致性 LF", ["tools/check_eol.py"]),
+        ("Python 3.8 语法兼容", ["tools/check_py38.py"]),
+        ("ruff 静态检查", ["-m", "ruff", "check", "."]),
+        ("bandit 安全扫描", ["-m", "bandit", "-c", "bandit.yaml", "-r", ".", "-q"]),
+        ("期望来源登记", ["tests/_t_expect.py", "--list"]),
+        ("版本四处真值", ["tests/_t_version.py"]),
+        ("双端规格一致", ["tests/_t_spec_parity.py"]),
+        ("双端 API 契约", ["tests/_t_api_parity.py"]),
+        ("职责块/打桩归属", ["tests/_t_split_ready.py"]),
+        ("职责块门禁自检", ["tests/_t_split_ready.py", "--self"]),
+        ("运行时打桩一致", ["tests/_t_patch_runtime.py"]),
+        ("崩溃一致性（20 场景）", ["tests/_probe_crash.py"]),
+        ("全量 pytest + 覆盖率（门槛 90）",
+         ["-m", "pytest", "--cov", "--cov-report=term-missing", "--cov-fail-under=90"]),
+    ],
+    "java": [
+        ("Java 纯 JDK 单测（44 项）", ["tools/check_java.py"]),
+    ],
+    "artifact": [
+        ("产物版本真值", ["tests/_t_version.py", "--require-artifacts"]),
+        ("EXE 产物行为", ["tests/_t_exe_behavior.py"]),
+        ("EXE 语义新鲜度", ["tests/_t_exe_fresh.py"]),
+        ("EXE 冒烟（无控制台/GUI/控制口）", ["tests/_t_exe_smoke.py"]),
+    ],
+    "mutation": [
+        ("变异测试（门槛 85）", ["tests/_t_mutation.py", "--min-score", "85"]),
+    ],
+    "perf": [
+        # 需基线文件 + 受机器噪声影响，CI 都不做 PR 阻断，故意不进 all。
+        ("性能门禁（相对基线）", ["-m", "pytest", "-m", "perf", "-q"]),
+    ],
+    "release": [
+        ("发布真值离线 R+L", ["tests/_t_release.py"]),
+    ],
+    "device": [],  # 只列出，不自动跑（见 DEVICE_MANUAL）
+}
+
+# 需外部条件的命令：only_if 满足才跑，否则记为 SKIP 并说明原因。
+CONDITIONAL = {
+    "release": [
+        ("发布真值联网 A", ["tests/_t_release.py", "--online"], "online",
+         "需 GITHUB_TOKEN 与网络；加 --online 启用"),
+        ("发布真值 strict", ["tests/_t_release.py", "--strict"], "strict",
+         "需先发版 + GITHUB_TOKEN；加 --strict 启用"),
+    ],
+}
+
+# 真机 / 长时 / 人工项目：本脚本永远只列出，不执行（防止「假装在跑」）。
+# 每条 (说明, 命令, 条件)。
+DEVICE_MANUAL = [
+    ("APK TUN 数据面", "py -3 tests/_t_apk_tun_real.py", "ANDROID_SERIAL + adb"),
+    ("手机代理 E2E", "py -3 tests/_t_phone_proxy_e2e.py", "ANDROID_SERIAL + adb"),
+    ("控制接口真机", 'py -3 -m pytest -m device tests/test_device_api.py -q', "ANDROID_SERIAL + adb"),
+    ("USB 接管真机", 'py -3 -m pytest -m device tests/test_device_usb.py -q', "ANDROID_SERIAL + adb"),
+    ("参数采集七相位", "py -3 tests/_t_20261116_param.py all --rounds 3", "ANDROID_SERIAL + 外网"),
+    ("真实客户端穿代理", "py -3 tests/_t_real_client.py --browser", "系统 curl.exe + Edge"),
+    ("浸泡 20 分钟", "py -3 tests/perf/soak.py --minutes 20 --interval 15", "需长时，夜间 job"),
+    ("浸泡 24 小时", "py -3 tests/perf/soak.py --preset 24h", "需长时 + 人工"),
+    ("休眠/唤醒恢复", "py -3 tests/_t_suspend_resume.py --real", "需人工合盖"),
+]
+
+AUTO_LAYERS = ("local", "java", "artifact", "mutation", "release")
+ALL_ORDER = ("local", "java", "artifact", "mutation", "perf", "release", "device")
+
+
+def build_env():
+    """固定解释器输出编码与临时目录，消除系统与副本 Python 的环境差异。"""
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    tmp = ROOT / "_tmp" / "pytest_env"
+    tmp.mkdir(parents=True, exist_ok=True)
+    env["TMPDIR"] = env["TEMP"] = env["TMP"] = str(tmp)
+    return env
+
+
+def fmt(argv):
+    return " ".join(["<py>"] + argv)
+
+
+def _with_basetemp(argv):
+    """给 pytest 调用追加唯一的 --basetemp，绕开沙箱的批量删除拦截。
+
+    pytest 结束时默认清理 `%TEMP%/pytest-of-<user>/` 下的临时目录；用例多时
+    一次删几百个文件，会触发本机安全钩子的「批量删除确认」，把退出码从 0 改成 1
+    —— 测试明明全过却判 FAIL（perf 层实测踩到：6 passed 但 rc=1）。
+    pytest 对**显式指定**的 basetemp 不在结束时删除，因此传一个每次唯一的目录即可。
+    残留落在 `_tmp/pytest_env/basetemp_*`，由用户/CI 统一清 `_tmp`。
+    """
+    if "-m" not in argv or "pytest" not in argv:
+        return argv
+    if any(a.startswith("--basetemp") for a in argv):
+        return argv
+    bt = ROOT / "_tmp" / "pytest_env" / ("basetemp_%d_%d" % (os.getpid(), int(time.time())))
+    return list(argv) + ["--basetemp=%s" % bt]
+
+
+def run_one(name, argv, env, results):
+    """执行一条门禁，记录 (层, 名称, 状态, 耗时秒)。"""
+    argv = _with_basetemp(argv)
+    print("\n  >>> %s" % name)
+    print("      $ %s" % fmt(argv))
+    t0 = time.monotonic()
+    try:
+        proc = subprocess.run([sys.executable] + argv, cwd=str(ROOT), env=env)
+        rc = proc.returncode
+    except FileNotFoundError as exc:
+        print("      FAIL 无法启动：%s" % exc)
+        rc = 1
+    secs = time.monotonic() - t0
+    status = "PASS" if rc == 0 else "FAIL"
+    print("      %s (%.1fs, rc=%d)" % (status, secs, rc))
+    results.append((name, status, secs))
+    return rc == 0
+
+
+def print_list():
+    print("全量门禁分层清单（仓库根 %s）\n" % ROOT)
+    for layer in ALL_ORDER:
+        print("[%s]" % layer)
+        for name, argv in LAYERS.get(layer, []):
+            print("  - %-22s %s" % (name, fmt(argv)))
+        for name, argv, _, reason in CONDITIONAL.get(layer, []):
+            print("  - %-22s %s   （条件：%s）" % (name, fmt(argv), reason))
+        if layer == "device":
+            for name, cmd, cond in DEVICE_MANUAL:
+                print("  - %-22s %s   （%s）" % (name, cmd, cond))
+        print()
+    print("默认层：local。--layer 可逗号分隔或写 all（= %s）。"
+          % ", ".join(AUTO_LAYERS))
+    print("perf 需基线、device 需真机/人工，两者都不进 all；用 --layer perf/device 单独跑。")
+
+
+def main():
+    ap = argparse.ArgumentParser(
+        description="WeakNet 全量门禁编排（分层：%s）" % ", ".join(ALL_ORDER))
+    ap.add_argument("--layer", default="local",
+                    help="要跑的层，逗号分隔；all = %s（默认 local）" % ", ".join(AUTO_LAYERS))
+    ap.add_argument("--list", action="store_true", help="只打印分层命令，不执行")
+    ap.add_argument("--online", action="store_true", help="release 层追加联网 A 段")
+    ap.add_argument("--strict", action="store_true", help="release 层追加 strict 校验")
+    ap.add_argument("--no-proxy", action="store_true",
+                    help="strict 联网直连（代理证书问题时不关校验，只绕代理）")
+    ap.add_argument("--skip-mutation", action="store_true", help="即使选了 mutation 也跳过")
+    args = ap.parse_args()
+
+    if args.list:
+        print_list()
+        return 0
+
+    raw = [x.strip() for x in args.layer.split(",") if x.strip()]
+    layers = []
+    for x in raw:
+        selected = AUTO_LAYERS if x == "all" else [x]
+        for s in selected:
+            if s not in ALL_ORDER and s not in layers:
+                print("未知层：%s（可选 %s）" % (s, ", ".join(ALL_ORDER)))
+                return 2
+            if s not in layers:
+                layers.append(s)
+    if not layers:
+        print("没有指定要跑的层")
+        return 2
+
+    env = build_env()
+    print("=" * 68)
+    print("全量门禁 起始 | 解释器 %s | 层 %s" % (sys.executable, ", ".join(layers)))
+    print("临时目录 %s" % env["TMPDIR"])
+    print("=" * 68)
+
+    results = []
+    skipped = []
+    t_start = time.monotonic()
+    failed = []
+
+    if "artifact" in layers:
+        exe = ROOT / "WeakNet.exe"
+        if not exe.is_file():
+            print("\n[artifact] SKIP：仓库根没有 WeakNet.exe；按 docs/build.md 重打后再跑本层")
+            skipped.append("artifact（缺 WeakNet.exe）")
+        else:
+            print("\n[artifact] 产物门禁（EXE 存在，%d 项）" % len(LAYERS["artifact"]))
+
+    if "java" in layers:
+        jar = ROOT / "android" / "sdk" / "platforms" / "android-34" / "android.jar"
+        if not jar.is_file():
+            print("\n[java] SKIP：缺 android.jar（需先按 CI 方式下载 API 34 平台包）；"
+                  "这是环境限制，不算失败")
+            skipped.append("java（缺 android.jar）")
+        else:
+            print("\n[java] Java 纯 JDK 单测（android.jar 就位）")
+
+    if "perf" in layers:
+        print("\n[perf] 性能门禁：需 runner 专属基线文件；首次运行只生成基线不判定，"
+              "受机器噪声影响不进 PR 阻断")
+
+    for layer in layers:
+        if layer == "device":
+            print("\n[device] SKIP：真机层按 ANDROID_SERIAL 门控，本脚本只列命令，用 --list 查看")
+            skipped.append("device（需真机/人工）")
+            continue
+        if layer == "mutation" and args.skip_mutation:
+            print("\n[mutation] SKIP：--skip-mutation 指定跳过")
+            skipped.append("mutation（显式跳过）")
+            continue
+        if layer == "artifact" and not (ROOT / "WeakNet.exe").is_file():
+            continue
+        if layer == "java" and not (
+                ROOT / "android" / "sdk" / "platforms" / "android-34" / "android.jar").is_file():
+            continue
+
+        steps = list(LAYERS.get(layer, []))
+        for name, argv, flag, reason in CONDITIONAL.get(layer, []):
+            if flag == "online" and args.online:
+                steps.append((name, argv))
+            elif flag == "strict" and args.strict:
+                if args.no_proxy:
+                    argv = list(argv) + ["--no-proxy"]
+                steps.append((name, argv))
+            else:
+                print("\n  --- %s SKIP：%s" % (name, reason))
+                skipped.append(name)
+
+        print("\n[%s] %d 项" % (layer, len(steps)))
+        for name, argv in steps:
+            ok = run_one(name, argv, env, results)
+            if not ok:
+                failed.append("%s / %s" % (layer, name))
+
+    total = time.monotonic() - t_start
+    n_pass = sum(1 for _, s, _ in results if s == "PASS")
+    print("\n" + "=" * 68)
+    print("全量门禁结束 | 耗时 %.1fs | PASS %d / FAIL %d / SKIP %d"
+          % (total, n_pass, len(failed), len(skipped)))
+    if failed:
+        print("失败项：")
+        for f in failed:
+            print("  - %s" % f)
+    if skipped:
+        print("跳过项（不算失败，但说明「全量」未覆盖）：")
+        for s in skipped:
+            print("  - %s" % s)
+    print("提示：pytest 默认套件只是 local 层的一部分；产物/线上/真机层见 --list。")
+    print("=" * 68)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

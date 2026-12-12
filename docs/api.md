@@ -1,0 +1,90 @@
+# 控制接口
+
+WeakNet 的 HTTP 控制口给 GUI、脚本和 Android 端共用。它**不是**弱网代理口：
+
+| 端口 | 默认 | 用途 |
+|---|---:|---|
+| 代理口 | `8888` | 浏览器/手机流量进入，`--proxy-port` 可改，传 `0` 时系统分配并回读 |
+| 控制口 | `8899` | 本机 / ADB 反向映射后的 HTTP API，`--ctrl-port` 可改，传 `0` 时同样回读 |
+
+端口传 `0` 时，启动横幅、GUI ready 文件和 `/api/status` 都使用**回读后的实际端口**，不要按命令行的 `0` 去连。
+
+## 访问规则（产品红线）
+
+- 控制口只接受回环 `Host`（`127.0.0.1` / `localhost` / `[::1]`），Android 通过 `adb reverse` 映射后也属于本机访问。
+- 非空 `Origin` 会被拒绝；浏览器跨站脚本不能调用，`curl` / `adb shell` 的无 Origin 请求直接可用。
+- **没有 token、访问码、配对码或登录步骤**。不要为控制口增加鉴权；这是产品红线，不是遗漏。
+- 请求解析限制：头最多 16 KB / 100 行，控制口 body 最多 1 MB，不支持 `chunked`；超限返回 431 / 413 / 400。
+
+```bash
+curl http://127.0.0.1:8899/api/status
+
+adb reverse tcp:8899 tcp:8899
+# 设备侧用可用的 HTTP 客户端访问 http://127.0.0.1:8899/api/status
+```
+
+## 响应约定
+
+成功与失败都返回 JSON（`Content-Type: application/json; charset=utf-8`）。常见状态码：
+
+| 码 | 含义 |
+|---:|---|
+| 200 | 成功，`ok: true` 或查询数据 |
+| 400 | 请求体/字段非法 |
+| 403 | 来源/Host 校验不通过 |
+| 404 | 未注册的 `/api/*` 路径 |
+| 405 | 方法不允许，带 `Allow` 头 |
+| 408 / 413 / 431 | 超时 / body 过大 / 头过大 |
+| 409 / 501 | 状态冲突 / 平台不支持 |
+
+布尔字段必须传真正的 JSON `true` / `false`；`"false"` 和 `1` 会被判为非法，避免把「停止」误执行成「开启」。
+
+## 端点
+
+路由真源：Windows 是 `wn_ctrl_api.py` 的 `_CTRL_ROUTES`，Android 是 `android/src/com/weaknet/app/CtrlServer.java`。`*` 表示不限方法。双端公共子集由 `tests/_t_api_parity.py` 校验；Android-only 项需连接设备后加 `--android`。
+
+### 查询
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `*` | `/api/status` | 当前参数、开关、会话与统计快照（与 GUI 同源） |
+| `*` | `/api/params` | `spec.json` 派生参数规格与 `spec_hash` |
+| `*` | `/api/presets` | 内置场景列表（取 `key` 给 `/api/preset`） |
+| `*` | `/api/upresets` | 用户自定义场景 |
+| `*` | `/api/combos` | 时间轴组合列表 |
+| `*` | `/api/share/status` | 局域网共享状态；Android 也接受旧路径 `/api/share` |
+| `*` | `/api/share/pin` | 局域网分享 PIN 状态（用于共享，不是控制口鉴权） |
+| `*` | `/api/peers` | 已发现的对端 |
+| `*` | `/api/inbox` | 收件箱；Android 也接受 `/api/share/inbox` |
+| `*` | `/api/me` | 本机身份名 |
+| `*` | `/api/targets` | 当前接管范围 |
+| `*` | `/api/scope` | GET 查询范围，POST 更新 |
+| `*` | `/api/run` | GET 查询限速开关；POST `{"enable": true/false}` 切换 |
+
+### 配置与动作
+
+| 方法 | 路径 | 请求体 |
+|---|---|---|
+| POST | `/api/preset` | `{"key": "<内置场景 key 或 c:<组合 id>>"}`；只选中，不替用户偷偷开启限速 |
+| POST | `/api/profile` | 自定义参数 JSON；按规格夹上限、忽略未知键，返回 `{"ok":true}` |
+| POST | `/api/combo` | `{"name","loop","steps":[{"key","minutes","seconds"}]}`；引用不存在的场景会 400 |
+| POST | `/api/combo/delete` | `{"id":"..."}`；删当前组合会一起停播并回直连 |
+| POST | `/api/upreset` | `{"name","profile","id?"}`；带 id 为更新，否则新建 |
+| POST | `/api/upreset/del` | `{"id":"..."}` |
+| POST | `/api/stop` | 无 body 也可；停止限速、恢复直连、保留选中场景 |
+| POST | `/api/sysproxy` | `{"enable": true/false}`；Windows 接管系统代理 |
+| POST | `/api/listen` | 共享监听开关参数（字段以当前端实现为准） |
+| POST | `/api/push` | 向对端推送共享载荷；Android 也接受 `/api/share/push` |
+| POST | `/api/inbox/resolve` | 处理收件箱条目；Android 也接受 `/api/share/inbox` 的 POST |
+| POST | `/api/share/name` | Android-only：修改共享身份名 |
+
+### 平台差异
+
+| 路径 | Windows | Android |
+|---|---|---|
+| `/api/vpn` | 501（由 GUI 管理 TUN/VPN） | POST 控制 VPN 接管 |
+| `/api/float`、`/api/float/show` | 501 | 悬浮窗状态 / 显示 |
+| `/api/sysproxy` | 接管系统代理 | 兼容入口，具体行为以设备实现为准 |
+| `/`、`/index.html` | 返回纯文本说明（网页控制台已下线） | 无此路径 |
+
+控制口是「本机管理面」，不是公网服务。把端口映射到局域网或公网不会自动加上鉴权，反而会绕过 Host 校验的语义；不要这样做。

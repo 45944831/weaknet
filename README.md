@@ -2,9 +2,13 @@
 
 把设备流量接管到本地通道，按场景施加**带宽限速、延迟抖动、丢包卡顿、随机断连、黑洞超时、DNS 故障、周期断网**等网络损伤，用来验证 App 在真实弱网下的表现。
 
-**v1.1.27** · Windows（EXE） · Android 7.0+ · [下载最新版](https://github.com/45944831/weaknet/releases/latest)
+**v1.1.28** · Windows（EXE） · Android 7.0+ · [下载最新版](https://github.com/45944831/weaknet/releases/latest)
 
-> **v1.1.27**：引擎按职责拆成 27 个模块（门面 `weaknet.py` 从 6241 行降到 428 行），GUI 拆成 `gui/` 包，并补齐只有真进程启动才会走到的分支测试。补测抓到并修掉一个真实缺陷：端口传 `0` 时 CLI 横幅与 GUI ready 文件仍报 `0`，导致脚本按端口连不上；现在两端都回读系统分配的实际端口。规格 hash 不变（`098a0fd5`），弱网开启/控制**未增加任何访问码或鉴权**。
+> **v1.1.28**：工程化与测试可信度版本，**产品行为不变**。新增分层「全量」门禁入口 `tools/check_all.py`
+> （local / java / artifact / mutation / perf / release / device 七层，`--list` 是唯一可执行清单），
+> 补齐原先「CI 在跑、本地全量不跑」的 5 类门禁：Python 3.8 语法兼容、崩溃一致性探针、
+> 覆盖率门槛 90%、Java 纯 JDK 44 项、性能门禁。修复 perf 测试每次重写已跟踪归档并写成 CRLF
+> 的仓库污染问题。规格 hash 不变（`098a0fd5`），弱网开启/控制**未增加任何访问码或鉴权**。
 >
 > 历次版本的变更说明与实测数据见 [Releases](https://github.com/45944831/weaknet/releases) 与[验证记录](docs/verification.md)。
 
@@ -32,13 +36,13 @@
 
 | 文件 | 平台 | 大小 | SHA-256（前 16 位，发布资产） |
 |---|---|---|---|
-| [`WeakNet.exe`](https://github.com/45944831/weaknet/releases/download/v1.1.27/WeakNet.exe) | Windows GUI，免装 Python，无 DOS 黑框 | 10.47 MB | `1f9ce3d54e3b320e` |
-| [`WeakNet.apk`](https://github.com/45944831/weaknet/releases/download/v1.1.27/WeakNet.apk) | Android 7.0+ | 245 KB | `513dd123c2db00e2` |
+| [`WeakNet.exe`](https://github.com/45944831/weaknet/releases/download/v1.1.28/WeakNet.exe) | Windows GUI，免装 Python，无 DOS 黑框 | 10.48 MB | `8c3c6c9acfbda749` |
+| [`WeakNet.apk`](https://github.com/45944831/weaknet/releases/download/v1.1.28/WeakNet.apk) | Android 7.0+ | 245 KB | `2fa4c91710dbc185` |
 
-> 上表是 **Releases v1.1.27 发布资产**的指纹，由 `tests/_t_release.py --strict` 从 Release API
-> 取回字节数与 SHA-256 逐项比对。本机重打的产物与发布资产不是同一份文件，指纹必然不同
+> 上表是 **Releases v1.1.28 发布资产**的指纹，由 `tests/_t_release.py --strict` 从 Release API
+> 取回字节数与 SHA-256 逐项比对。发布资产即本次本机构建并过了产物层的同一份文件，字节一致
 > （每次重打都会变，见 [验证记录](docs/verification.md)）。校验下载完整性时只与 Release 页
-> 公布的值比对，不要拿本机重打值套发布资产。
+> 公布的值比对，不要拿后来重打的值套发布资产。
 
 发布页：<https://github.com/45944831/weaknet/releases/latest>
 
@@ -46,16 +50,16 @@
 <summary>完整 SHA-256</summary>
 
 ```text
-1f9ce3d54e3b320e3a507e187cbb996e4f301acf3873dd0de29dadfc6d7e5d60  WeakNet.exe
-513dd123c2db00e2c3cbbd35a75e685046bb3953b3292a293b9f02aca81fc1b6  WeakNet.apk
+8c3c6c9acfbda749be2e3553ea4476832a2059ff7a6cf3a17618cfd1a23f49e4  WeakNet.exe
+2fa4c91710dbc1856f71c247beb1235d0fc8a97d7a588fde965c386cc37929a9  WeakNet.apk
 ```
 
-以上两项是 Releases v1.1.27 **发布资产**的完整指纹，与本机重打产物（见验证记录）不同。
+以上两项是 Releases v1.1.28 **发布资产**的完整指纹，与本机重打产物（见验证记录）不同。
 
 </details>
 
 > GitHub 下载慢时可在链接前加 `https://ghfast.top/` 走镜像，例如
-> `https://ghfast.top/https://github.com/45944831/weaknet/releases/download/v1.1.27/WeakNet.exe`。
+> `https://ghfast.top/https://github.com/45944831/weaknet/releases/download/v1.1.28/WeakNet.exe`。
 
 ## 快速开始
 
@@ -131,7 +135,16 @@ python -m PyInstaller --clean --noconfirm --distpath . --workpath _build_gui _bu
 python -m pytest
 python -m pytest -m perf              # 性能门禁：同机指纹 + 相对基线
 python -m pytest -m device            # 需先设置 ANDROID_SERIAL
+
+# 分层全量门禁（pytest 只是其中一层，不等于全量）
+python tools/check_all.py --list                       # 打印全部分层与命令
+python tools/check_all.py                              # 本地确定性全门禁（默认）
+python tools/check_all.py --layer local,java,artifact  # 加 Java 单测与产物层（需 JDK/已重打）
 ```
+
+「全量」是分层的（local / java / artifact / mutation / perf / release / device），每层的条件与跳过语义见
+[测试入口](docs/testing.md#全量的统一口径先读这一节)与[参与贡献](CONTRIBUTING.md#全量是分层的不是一句-pytest)；
+产物层要重打 EXE、Java 层要 JDK+android.jar、线上层要 token、真机层要设备，它们不在 pytest 里，别把默认套件当全部。
 
 性能门禁默认**只比较不写入**：同机指纹才判定（warn 5% / fail 15%，每项 7 次取中位数与 p95），
 确认要换基线时才置 `WN_PERF_UPDATE_BASELINE=1`。依赖、版本号约束、签名口令与测试夹具说明见
@@ -261,16 +274,19 @@ v1.1.27 实测：pytest 全量 **1426 通过 / 2 跳过 / 24 选测跳过**，�
 ## 文档
 
 - [使用说明](docs/guide.md)：Windows / Android / USB 全功能操作、17 支场景与 17 项参数说明
+- [控制接口](docs/api.md)：控制口访问规则、端点清单与双端差异
+- [参与贡献](CONTRIBUTING.md)：产品红线、本地门禁、PR 与 issue 约定
+- [更新记录](CHANGELOG.md)：当前版本与最近发行版的用户可见变化
 - [构建与测试](docs/build.md)：两端构建、版本号约束、pytest 回归
 - [精度声明](docs/precision.md)：模拟层次、各参数真实语义、已知偏差与校准方法
 - [验证记录](docs/verification.md)：v1.1.0 – v1.1.27 实测与已修缺陷
 - [测试入口](docs/testing.md)：四层测试怎么跑、真机脚本选哪个、历史脚本约定
-- [引擎架构与职责地图](docs/architecture.md)：`weaknet.py` 16 个职责块的边界、依赖方向，以及拆分要付的门禁与打桩成本
+- [引擎架构与职责地图](docs/architecture.md)：27 个引擎模块 / 28 个职责块的边界、依赖方向、模块别名，以及拆分要付的门禁与打桩成本
 - [操作序列矩阵](docs/op-matrix.md)：12 个有副作用操作的共享资源与两两组合结论
 - [资源所有权四问](docs/ownership.md)：系统代理 / ADB 映射 / TUN 路由 / 监听端口的所有权判定
 - [平台默认值清单](docs/platform-defaults.md)：Android SDK / HTTP / DNS 不显式设置时的真实默认值，以及被默认值坑到的 9 处
 - [测试期望的来源](docs/test-truth.md)：全绿 ≠ 正确 —— 哪些期望是从实现抄来的，以及每条期望由谁保证
-- [变异测试](docs/mutation.md)：把实现改坏 99 次，测试抓住 89 次；剩下 10 个为什么可以放过
+- [变异测试](docs/mutation.md)：把实现改坏 114 次，测试抓住 99 次；剩下 15 个为什么可以放过
 - [崩溃一致性](docs/crash.md)：进程在写注册表途中被杀，原配置会不会永久丢失
 
 问题与建议请提 [Issue](https://github.com/45944831/weaknet/issues)。

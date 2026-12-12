@@ -16,8 +16,8 @@
 
 边界
 ----
-依赖方向：`wn_conf / wn_spec / wn_state / wn_scope / wn_data → wn_http → weaknet`。
-本文件**不 import `weaknet`**；代理入口 `handle_proxy` 留在门面并从本模块导入。
+依赖方向：`wn_conf / wn_spec / wn_state / wn_scope / wn_data → wn_http → wn_proxy`。
+本文件**不 import `weaknet`**；代理入口 `handle_proxy` 在 `wn_proxy.py`，门面只 re-export。
 
 搬出前的打桩语义
 --------------
@@ -237,6 +237,117 @@ async def _forward_req_body(c_reader, s_writer, headers, ctx):
         remain -= len(blk)
 
 
+def _keepalive_request_framing(headers, req_version):
+    """解析请求定界，返回 (错误原因, TE+CL 并存, 有请求体, 期待 100-continue)。"""
+    framing_bad = _req_framing_error(headers)
+    if framing_bad:
+        return framing_bad, False, False, False
+    te_tokens = _hdr_tokens(headers, b"transfer-encoding")
+    cl = _hdr_get(headers, b"content-length")
+    framing_ambiguous = bool(te_tokens) and cl is not None
+    req_has_body = bool(te_tokens)
+    if not req_has_body and cl is not None:
+        try:
+            req_has_body = int(cl.split(b",")[0]) > 0
+        except ValueError:
+            req_has_body = True      # 已被上面的校验挡掉，这里只做兜底
+    expect_continue = (req_has_body
+                       and b"100-continue" in _hdr_tokens(headers, b"expect")
+                       and not str(req_version).upper().startswith("HTTP/1.0"))
+    return None, framing_ambiguous, req_has_body, expect_continue
+
+
+async def _keepalive_final_head(head, s_reader, send_down, method):
+    """跳过 1xx 临时响应，返回最终响应的报文信息；上游关闭则返回 None。"""
+    upgrade = False
+    while True:
+        try:
+            status = int(head[0].split(b" ", 2)[1])
+        except Exception:
+            status = 0
+        resp_headers = [h for h in head[1:] if h.strip()]
+        mode, length = _resp_frame(status, resp_headers, method)
+        if mode == "interim":
+            # 1xx 只是过渡：原样转发后继续读最终响应；HEAD 的 103 也一样。
+            await send_down(b"".join(head))
+            head = await _read_msg_head(s_reader, 60)
+            if not head:
+                return None
+            continue
+        if status == 101:
+            upgrade = True
+        return head, resp_headers, mode, length, upgrade
+
+
+def _keepalive_resp_flags(head, resp_headers, mode, headers,
+                          req_version, framing_ambiguous):
+    """决定响应读完后上游与客户端连接各自的去留。"""
+    upstream_keep = _resp_keepalive(head[0], resp_headers, mode)
+    if mode == "eof":
+        # 没有长度边界：上游读完后必须关，客户端也只能靠关闭判断结束。
+        upstream_keep = False
+        client_keep = False
+    elif not _client_keepalive(headers, req_version):
+        client_keep = False
+    else:
+        client_keep = True
+    if framing_ambiguous:
+        # RFC 9112 §6.1：处理过 TE+CL 并存的请求后 MUST 关闭连接，
+        # 否则残留字节会被当成下一条请求 —— 请求走私的经典载体。
+        client_keep = False
+    return upstream_keep, client_keep
+
+
+async def _relay_response_body(mode, length, s_reader, send_down):
+    """按 Content-Length / chunked / EOF 边界转发响应正文；False 表示上游提前关闭。"""
+    if mode == "nobody":
+        return True
+    if mode == "cl":
+        remain = length
+        while remain > 0:
+            blk = await s_reader.read(min(65536, remain))
+            if not blk:
+                return False
+            await send_down(blk)
+            remain -= len(blk)
+        return True
+    if mode == "chunked":
+        while True:
+            line = await s_reader.readline()
+            if not line:
+                return False
+            await send_down(line)
+            try:
+                size = int(line.split(b";", 1)[0].strip() or b"0", 16)
+            except ValueError:
+                return False
+            if size == 0:
+                while True:                # trailer 读到空行为止
+                    trailer = await s_reader.readline()
+                    if not trailer:
+                        return False
+                    await send_down(trailer)
+                    if trailer in (b"\r\n", b"\n"):
+                        return True
+            remain = size
+            while remain > 0:
+                blk = await s_reader.read(min(65536, remain))
+                if not blk:
+                    return False
+                await send_down(blk)
+                remain -= len(blk)
+            crlf = await s_reader.readline()
+            if not crlf:
+                return False
+            await send_down(crlf)
+    # mode == "eof"：读到 EOF 为止，length 恒为 0
+    while True:
+        blk = await s_reader.read(65536)
+        if not blk:
+            return True
+        await send_down(blk)
+
+
 async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
                                prof, method, target, headers,
                                req_version="HTTP/1.1"):
@@ -380,7 +491,8 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
                         return
 
             # ---------- 请求定界校验（RFC 9112 §6.3） ----------
-            framing_bad = _req_framing_error(headers)
+            (framing_bad, framing_ambiguous, req_has_body,
+             expect_continue) = _keepalive_request_framing(headers, req_version)
             if framing_bad:
                 log_event("error", "请求定界不合法（%s），已回 400" % framing_bad)
                 try:
@@ -390,22 +502,6 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
                 except Exception:
                     pass
                 return
-
-            # 请求体边界：TE 优先于 CL（§6.3 第 3 步）。两者都有时按 TE 读、
-            # 转发前删掉 CL（见 _rewrite_origin_request），响应后关客户端连接（§6.1）。
-            te_tokens = _hdr_tokens(headers, b"transfer-encoding")
-            cl = _hdr_get(headers, b"content-length")
-            framing_ambiguous = bool(te_tokens) and cl is not None
-            req_has_body = bool(te_tokens)
-            if not req_has_body and cl is not None:
-                try:
-                    req_has_body = int(cl.split(b",")[0]) > 0
-                except ValueError:
-                    req_has_body = True      # 已被上面的校验挡掉，这里只做兜底
-            # Expect: 100-continue 要由我们应答，不能「转给上游、自己卡在读正文」。
-            expect_continue = (req_has_body
-                               and b"100-continue" in _hdr_tokens(headers, b"expect")
-                               and not str(req_version).upper().startswith("HTTP/1.0"))
 
             ctx.label = f"{cur_target[0]}:{cur_target[1]}"
 
@@ -474,38 +570,12 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
                       + _redact_url(path)[:80])
 
             # ---------- 响应头（含 1xx 临时响应） ----------
-            upgrade = False
-            while True:
-                try:
-                    status = int(head[0].split(b" ", 2)[1])
-                except Exception:
-                    status = 0
-                resp_headers = [h for h in head[1:] if h.strip()]
-                mode, length = _resp_frame(status, resp_headers, method)
-                if mode == "interim":
-                    # 1xx 只是过渡：原样转发后继续读最终响应
-                    await _send_down(b"".join(head))
-                    head = await _read_msg_head(s_reader, 60)
-                    if not head:
-                        return
-                    continue
-                if status == 101:
-                    upgrade = True
-                break
-
-            upstream_keep = _resp_keepalive(head[0], resp_headers, mode)
-            if mode == "eof":
-                # 没有长度边界：上游读完后必须关，客户端也只能靠关闭判断结束
-                upstream_keep = False
-                client_keep = False
-            elif not _client_keepalive(headers, req_version):
-                client_keep = False
-            else:
-                client_keep = True
-            if framing_ambiguous:
-                # RFC 9112 §6.1：处理过 TE+CL 并存的请求后 MUST 关闭连接，
-                # 否则残留字节会被当成下一条请求 —— 请求走私的经典载体。
-                client_keep = False
+            final = await _keepalive_final_head(head, s_reader, _send_down, method)
+            if final is None:
+                return
+            head, resp_headers, mode, length, upgrade = final
+            upstream_keep, client_keep = _keepalive_resp_flags(
+                head, resp_headers, mode, headers, req_version, framing_ambiguous)
 
             # ---------- 转发响应 ----------
             # 头必须**无条件**发出去：老实现只在「有正文」的分支里写头，
@@ -520,52 +590,8 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
                 await dl.aclose(timeout=30.0)
                 await run_tunnel(ctx, c_reader, s_writer, s_reader, c_writer, prof)
                 return
-            if mode == "cl":
-                remain = length
-                while remain > 0:
-                    blk = await s_reader.read(min(65536, remain))
-                    if not blk:
-                        return
-                    remain -= len(blk)
-                    await _send_down(blk)
-            elif mode == "chunked":
-                while True:
-                    line = await s_reader.readline()
-                    if not line:
-                        return
-                    await _send_down(line)
-                    try:
-                        sz = int(line.split(b";")[0].strip() or b"0", 16)
-                    except ValueError:
-                        return
-                    if sz == 0:
-                        # 最后一个 chunk：把 trailer 读到空行为止
-                        while True:
-                            t = await s_reader.readline()
-                            if not t:
-                                return
-                            await _send_down(t)
-                            if t in (b"\r\n", b"\n"):
-                                break
-                        break
-                    remain = sz
-                    while remain > 0:
-                        blk = await s_reader.read(min(65536, remain))
-                        if not blk:
-                            return
-                        remain -= len(blk)
-                        await _send_down(blk)
-                    crlf = await s_reader.readline()   # chunk 数据后的 CRLF
-                    if not crlf:
-                        return
-                    await _send_down(crlf)
-            elif mode == "eof":
-                while True:
-                    blk = await s_reader.read(65536)
-                    if not blk:
-                        break
-                    await _send_down(blk)
-            # mode == "nobody"：头就是全部内容，没有正文要读
+            if not await _relay_response_body(mode, length, s_reader, _send_down):
+                return
 
             # ---------- 决定连接去向 ----------
             if not upstream_keep:

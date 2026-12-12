@@ -19,8 +19,8 @@ cd "$(dirname "$0")"
 #   AndroidManifest.xml 的 android:versionCode / versionName（aapt2 的输入）
 #   下面两行的默认值（aapt2 link --replace-version 的输入）
 # 环境变量可覆盖，方便打测试包；正式包不要覆盖。
-VERSION_CODE="${VERSION_CODE:-137}"
-VERSION_NAME="${VERSION_NAME:-1.1.27}"
+VERSION_CODE="${VERSION_CODE:-138}"
+VERSION_NAME="${VERSION_NAME:-1.1.28}"
 
 # ---------- 1. 定位 JDK ----------
 if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ]; then
@@ -36,8 +36,12 @@ fi
 # ---------- 2. 定位 Android SDK ----------
 AH="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 if [ -z "$AH" ]; then
-  # set -u 下未定义的变量会直接报错，这里逐个给空默认值
-  for c in "${LOCALAPPDATA:-}/Android/Sdk" "${USERPROFILE:-}/AppData/Local/Android/Sdk" \
+  # set -u 下未定义的变量会直接报错，这里逐个给空默认值。
+  # 项目内 android/sdk 优先：它带 build-tools 34 + android-34，能识别
+  # Android 11+ 的 <queries>；系统 SDK 若只有 build-tools 29，aapt2 link 会报
+  # 「unexpected element <queries>」直接失败（2026-12-12 打包实测踩到）。
+  HERE_DIR="$(cd "$(dirname "$0")" && pwd)"
+  for c in "$HERE_DIR/sdk" "${LOCALAPPDATA:-}/Android/Sdk" "${USERPROFILE:-}/AppData/Local/Android/Sdk" \
            "${HOME:-}/AppData/Local/Android/Sdk" "${HOME:-}/Android/Sdk" "/usr/lib/android-sdk" "/opt/android-sdk"; do
     [ -d "$c" ] && AH="$c" && break
   done

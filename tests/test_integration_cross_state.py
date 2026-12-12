@@ -76,6 +76,9 @@ def test_first_start_with_all_three_states_corrupted(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "winreg", reg.namespace())
     monkeypatch.setattr(sysproxy, "_sysproxy_sidecar", lambda name: tmp_path / name)
     monkeypatch.setattr(W, "can_bind", lambda p, h: True)   # 旧端口没人在听
+    # release_stale_sysproxy 已下沉到 wn_sysproxy，其裸名 can_bind 查的是
+    # wn_sysproxy.__dict__；只打门面无效，真实端口若被占用会误判成「活实例」不还原。
+    monkeypatch.setattr(sysproxy, "can_bind", lambda p, h: True)
     monkeypatch.setattr(W, "log", lambda *a, **k: None)
     # 组合存档已下沉到 wn_preset：load_combos 里的裸名 log 查的是它自己的
     # __dict__，只打门面会让这条路径照常写日志（这里只想静音，不想漏）。

@@ -1,7 +1,7 @@
 # 引擎架构与职责地图
 
-2026-12-11 结构拆分后：**27 个引擎模块、28 个职责块**。边界以 `tests/_engine_modules.py` 为准，
-门面只剩 re-export 胶水与 `__main__`（429 行 / 全部引擎 7413 行）；下层模块不反向导入 `weaknet`，`wn_state.G` 保持唯一真值。
+2026-12-11 结构拆分后、2026-12-12 真进程补测收尾：**27 个引擎模块（门面 + 26 个 `wn_*.py`）、28 个职责块**。边界以 `tests/_engine_modules.py` 为准，
+门面只剩 re-export 胶水与 `__main__`（429 行 / 全部引擎 7416 行）；下层模块不反向导入 `weaknet`，`wn_state.G` 保持唯一真值。
 
 ## 1. 当前模块与职责
 
@@ -33,9 +33,44 @@
 | `wn_ctrl.py` | 390 | 运行时控制（场景/组合/限速/重启） |
 | `wn_share.py` | 539 | 局域网共享与发现 |
 | `wn_ctrl_api.py` | 561 | 控制路由服务（_route 与 _h_*） |
-| `wn_serve.py` | 176 | 入口 serve/main（CLI） |
+| `wn_serve.py` | 179 | 入口 serve/main（CLI） |
 
 最大职责块 703 行，上限 800 行。`python tests/_t_split_ready.py --map` 输出当前锚点和范围。
+
+### 1.1 源码里的模块别名速查
+
+引擎与测试里大量使用 `import wn_x as X`。**别名只在当前文件的 import 行有效**，
+不要跨文件套用；同名不同模块的情况确实存在，下面是当前仓库的实际用法。
+
+| 别名 | 指向 | 备注 |
+|---|---|---|
+| `W` | `weaknet` | 门面；旧调用路径 `W.xxx` 保持可用 |
+| `G` | `wn_state.G` | 状态容器**类**，不是模块别名 |
+| `B` / `WB` | `wn_base` | Win32 底座、日志层；`WB` 主要出现在测试 |
+| `S` | `wn_state` | 多数引擎模块的状态引用 |
+| `D` | `wn_data` | 桶、延迟线、管道、`run_tunnel` |
+| `H` | `wn_http` | HTTP 目标校验与中继 |
+| `P` | `wn_preset` | 多数文件如此；**例外**：`wn_proxy.py` 与部分进程反查测试里 `P = wn_proc` |
+| `PX` | `wn_proxy` | 代理 accept 侧 |
+| `SP` | `wn_spec` | 规格判定与直通档 |
+| `SC` / `L` | `wn_scope` | 接管范围、事件环、可打断睡眠 |
+| `LO` | `wn_loops` | flap / 空闲回收后台循环 |
+| `ID` / `I` | `wn_identity` | 设置、身份、分享 PIN |
+| `SH` | `wn_share` | 局域网共享与发现 |
+| `SY` | `wn_sysproxy` | 系统代理事务 |
+| `NU` / `N` | `wn_netutil` | 端口顺延、实例探测、TCP_NODELAY |
+| `WP` | `wn_ports` | 端口占用探测 |
+| `ST` | `wn_store` | 原子存储与事务锁 |
+| `SV` | `wn_serve` | CLI 入口 |
+| `SE` | `wn_session` | 会话统计与封账 |
+| `SN` | `wn_snapshot` | GUI / `/api/status` 同源快照 |
+| `CT` / `C` | `wn_ctrl` | 运行时控制、组合播放 |
+| `CH` | `wn_ctrl_http` | 控制口 HTTP 编解码与来源校验 |
+| `PR` | `wn_proc` | 进程名反查 |
+| `CF` | `wn_conf` | 规格常量 |
+| `API` | `wn_ctrl_api` | 控制路由表与 `_h_*` |
+
+打桩时必须打到**调用点所在模块**的别名（见 §3.2），不能只看符号定义处。
 
 ## 2. 状态与依赖边界
 

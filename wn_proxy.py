@@ -52,7 +52,144 @@ async def read_proxy_headers(reader, max_bytes=MAX_HEADER_BYTES,
         hs.append(h)
 
 
+async def _proxy_peer_and_scope(writer):
+    """识别来源进程并记账，返回进程名（None 表示未识别）。"""
+    pname = None
+    try:
+        peer = writer.get_extra_info("peername")
+        if peer and len(peer) >= 2:
+            # 进程名反查是阻塞的（≈94 ms/连接），必须走 async 版本，
+            # 否则会卡住事件循环里的所有其他连接。
+            pname = await P._proc_name_of_peer_async(peer[1], G.proxy_port)
+    except Exception:
+        pname = None
+    if pname:
+        G.scope_seen[pname] = G.scope_seen.get(pname, 0) + 1
+    else:
+        # 反查失败也要记账：用户看到「仅接管 A」却仍有流量放行时要有据可查。
+        G.scope_seen["<未识别>"] = G.scope_seen.get("<未识别>", 0) + 1
+    return pname
+
+
+async def _proxy_apply_faults(writer, prof, target):
+    """施加拒连 / 黑洞 / DNS 故障；返回更新后的 profile，None 表示连接已结束。"""
+    if prof["reject_pct"] and random.random() * 100 < prof["reject_pct"]:
+        writer.write(UPSTREAM_502)
+        await writer.drain()
+        log_event("reject", "模拟拒连（完全断网）：" + _redact_url(target)[:80])
+        return None
+    if prof["timeout_pct"] and random.random() * 100 < prof["timeout_pct"]:
+        log_event("timeout", "模拟黑洞（无响应）：" + _redact_url(target)[:80])
+        # 挂起期间若用户切换场景 / 点停止，立即放行，按新参数继续处理。
+        if not await SC.nap(600, G.gen):
+            return None
+        prof = G.profile
+        log_event("config", "黑洞解除，恢复处理：" + target[:40])
+    # DNS 故障只影响需要解析域名的连接；IP 字面量不经过 DNS。
+    if (prof["dns_fail_pct"] and not _is_ip_literal(_target_host(target))
+            and random.random() * 100 < prof["dns_fail_pct"]):
+        writer.write(b"HTTP/1.1 502 DNS resolution failed (simulated)"
+                     b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        await writer.drain()
+        log_event("dns", "模拟 DNS 故障：" + _redact_url(target)[:80])
+        return None
+    return prof
+
+
+async def _proxy_connect_tunnel(ctx, reader, writer, target, prof):
+    """处理 CONNECT 隧道；返回是否已完整接管这条连接。"""
+    # 方括号 IPv6 字面量（[::1]:443）按第一个冒号切分会得到 host="["。
+    host, port = _split_host_port(target, 443)
+    if not host:
+        return False
+    label = f"{host}:{port}"
+    ctx.label = label
+    if _proxy_target_blocked(host, port):
+        # 绑 0.0.0.0 时同网段任何人都能 CONNECT 到本机控制口。
+        log_event("reject", "拒绝转发到本机/控制口目标：" + label)
+        try:
+            writer.write(UPSTREAM_403)
+            await writer.drain()
+        except Exception:
+            pass
+        return False
+    try:
+        s_reader, s_writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port), timeout=15)
+    except Exception as e:
+        try:
+            writer.write(UPSTREAM_502)
+            await writer.drain()
+        except Exception:
+            pass
+        log_event("error", f"{label} 上游连接失败：{type(e).__name__}")
+        return False
+    ctx.register(writer)
+    ctx.register(s_writer)
+    log_event("connect", (label + " 直通（未接管）") if ctx.fixed
+              else ("建立隧道 " + label))
+    writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+    await writer.drain()
+    await run_tunnel(ctx, reader, s_writer, s_reader, writer, prof)
+    return True
+
+
+async def _proxy_absolute_http(ctx, reader, writer, method, target, headers,
+                               prof, req_version):
+    """处理绝对 URL 的明文 HTTP 代理；返回是否已交给 keep-alive 转发。"""
+    u = urllib.parse.urlsplit(target)
+    host = u.hostname or ""
+    port = u.port or (443 if u.scheme == "https" else 80)
+    if not host:
+        # `http://:` 的 hostname 是空串，交给 open_connection("") 会先解析空名字
+        # 再超时 4 秒；这里直接回 400（CONNECT 分支早就有同样的守卫）。
+        try:
+            writer.write(b"HTTP/1.1 400 Bad Request\r\n"
+                         b"Content-Length: 0\r\nConnection: close\r\n\r\n")
+            await writer.drain()
+        except Exception:
+            pass
+        log_event("reject", "绝对地址缺少主机：" + _redact_url(target)[:80])
+        return False
+    label = f"{host}:{port}"
+    ctx.label = label
+    if _proxy_target_blocked(host, port):
+        # 与 CONNECT 同一套判据：普通 HTTP 绝对地址同样能打到本机端口。
+        log_event("reject", "拒绝转发到本机/控制口目标：" + label)
+        try:
+            writer.write(UPSTREAM_403)
+            await writer.drain()
+        except Exception:
+            pass
+        return False
+    try:
+        s_reader, s_writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port), timeout=15)
+    except Exception as e:
+        try:
+            writer.write(UPSTREAM_502)
+            await writer.drain()
+        except Exception:
+            pass
+        log_event("error", f"{label} 上游连接失败：{type(e).__name__}")
+        return False
+    ctx.register(writer)
+    ctx.register(s_writer)
+    # Expect: 100-continue / TE 非 chunked 都交给 relay 按 RFC 处理，
+    # 不能把长度不明的报文原样放行（见 http_keepalive_relay 的说明）。
+    await http_keepalive_relay(ctx, reader, writer, s_reader,
+                               s_writer, prof, method, target, headers,
+                               req_version=req_version)
+    return True
+
+
 async def handle_proxy(reader, writer):
+    """代理 accept 入口：判定接管范围 → 读请求 → 施加故障 → 分流到隧道或 HTTP 转发。
+
+    连接级记账（总数/活跃数/ConnCtx 生命周期）留在本函数，具体分流交给
+    `_proxy_connect_tunnel` / `_proxy_absolute_http`；任何早退路径都由 finally
+    统一清理 writer 与 ConnCtx。
+    """
     _tcp_nodelay(writer)               # accept 侧默认开着 Nagle，见 _tcp_nodelay 注释
     G.conns_total += 1
     G.conns_active += 1
@@ -64,20 +201,7 @@ async def handle_proxy(reader, writer):
     ctx.register(writer)
     try:
         # ---- 识别来源进程，决定这条连接是否被接管 ----
-        pname = None
-        try:
-            peer = writer.get_extra_info("peername")
-            if peer and len(peer) >= 2:
-                # 必须走 async 版本：进程名反查是阻塞的（≈94 ms/连接），
-                # 放在事件循环里会卡住所有其他连接。
-                pname = await P._proc_name_of_peer_async(peer[1], G.proxy_port)
-        except Exception:
-            pname = None
-        if pname:
-            G.scope_seen[pname] = G.scope_seen.get(pname, 0) + 1
-        else:
-            # 反查失败也要记账：否则用户看到「仅接管 A」却仍有流量被放行时无从判断原因
-            G.scope_seen["<未识别>"] = G.scope_seen.get("<未识别>", 0) + 1
+        pname = await _proxy_peer_and_scope(writer)
         bypass = not scope_hit(pname)
         if bypass:
             ctx.fixed = True
@@ -134,120 +258,19 @@ async def handle_proxy(reader, writer):
             ctx.label = "直通·" + (pname or "未知进程")
 
         # ---- 故障模拟（每连接判定）----
-        if prof["reject_pct"] and random.random() * 100 < prof["reject_pct"]:
-            writer.write(UPSTREAM_502)
-            await writer.drain()
-            log_event("reject", "模拟拒连（完全断网）：" + _redact_url(target)[:80])
-            return
-        if prof["timeout_pct"] and random.random() * 100 < prof["timeout_pct"]:
-            log_event("timeout", "模拟黑洞（无响应）：" + _redact_url(target)[:80])
-            # 挂起期间若用户切换场景 / 点停止，立即放行，按新参数继续处理
-            gen0 = G.gen
-            if not await SC.nap(600, gen0):
-                return
-            prof = G.profile
-            log_event("config", "黑洞解除，恢复处理：" + target[:40])
-        # DNS 故障只影响「需要解析域名」的连接；IP 字面量（含 HTTPDNS / 固定 IP 的 App）
-        # 不经过 DNS，与真机上的表现保持一致，不会被误判成完全断网
-        if (prof["dns_fail_pct"] and not _is_ip_literal(_target_host(target))
-                and random.random() * 100 < prof["dns_fail_pct"]):
-            writer.write(b"HTTP/1.1 502 DNS resolution failed (simulated)"
-                         b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-            await writer.drain()
-            log_event("dns", "模拟 DNS 故障：" + _redact_url(target)[:80])
+        prof = await _proxy_apply_faults(writer, prof, target)
+        if prof is None:
             return
 
         # ---- CONNECT 隧道（HTTPS 主流量）----
         if method == "CONNECT":
-            # 支持方括号 IPv6 字面量（[::1]:443）：按第一个冒号切分会得到
-            # host="["、端口解析失败，整条 IPv6 隧道路径直接不可用
-            host, port = _split_host_port(target, 443)
-            if not host:
-                return
-            label = f"{host}:{port}"
-            ctx.label = label
-            if _proxy_target_blocked(host, port):
-                # 绑 0.0.0.0 时本端口对整个网段开放，同网段任何人发
-                # `CONNECT 127.0.0.1:8899` 都能把请求塞进只服务本机的控制口。
-                log_event("reject", "拒绝转发到本机/控制口目标：" + label)
-                try:
-                    writer.write(UPSTREAM_403)
-                    await writer.drain()
-                except Exception:
-                    pass
-                return
-            try:
-                s_reader, s_writer = await asyncio.wait_for(
-                    asyncio.open_connection(host, port), timeout=15)
-            except Exception as e:
-                try:
-                    writer.write(UPSTREAM_502)
-                    await writer.drain()
-                except Exception:
-                    pass
-                log_event("error", f"{label} 上游连接失败：{type(e).__name__}")
-                return
-            ctx.register(writer)
-            ctx.register(s_writer)
-            log_event("connect", (label + " 直通（未接管）") if ctx.fixed
-                      else ("建立隧道 " + label))
-            writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-            await writer.drain()
-            await run_tunnel(ctx, reader, s_writer, s_reader, writer, prof)
+            await _proxy_connect_tunnel(ctx, reader, writer, target, prof)
             return
 
         # ---- 普通 HTTP 绝对地址代理 ----
         if target.startswith("http://") or target.startswith("https://"):
-            u = urllib.parse.urlsplit(target)
-            host = u.hostname or ""
-            port = u.port or (443 if u.scheme == "https" else 80)
-            if not host:
-                # `http://:` 这类没有主机的绝对 URI：urlsplit().hostname 是空串。
-                # 交给 open_connection("") 会先拿空名字去解析，本机实测卡 4 秒
-                # 才回 502 —— 一条畸形请求就能把客户端挂住 4 秒。
-                # CONNECT 分支早就有同样的空主机守卫（上面 `if not host: return`），
-                # 普通绝对地址这一路漏了，这里补齐并给出明确的 400。
-                try:
-                    writer.write(b"HTTP/1.1 400 Bad Request\r\n"
-                                 b"Content-Length: 0\r\nConnection: close\r\n\r\n")
-                    await writer.drain()
-                except Exception:
-                    pass
-                log_event("reject", "绝对地址缺少主机：" + _redact_url(target)[:80])
-                return
-            label = f"{host}:{port}"
-            ctx.label = label
-            if _proxy_target_blocked(host, port):
-                # 与 CONNECT 同一套判据：普通 HTTP 绝对地址同样能打到本机端口
-                log_event("reject", "拒绝转发到本机/控制口目标：" + label)
-                try:
-                    writer.write(UPSTREAM_403)
-                    await writer.drain()
-                except Exception:
-                    pass
-                return
-            try:
-                s_reader, s_writer = await asyncio.wait_for(
-                    asyncio.open_connection(host, port), timeout=15)
-            except Exception as e:
-                try:
-                    writer.write(UPSTREAM_502)
-                    await writer.drain()
-                except Exception:
-                    pass
-                log_event("error", f"{label} 上游连接失败：{type(e).__name__}")
-                return
-            ctx.register(writer)
-            ctx.register(s_writer)
-            # 报文层能正确处理的请求全部交给 keep-alive 转发：
-            #   * Expect: 100-continue 由 relay 自己应答（RFC 9110 §10.1.1），
-            #     不再依赖「上游一定会发 100」——上游不发时，客户端等 100、
-            #     源站等正文，两边互等到超时（旧实现的裸隧道正是这个死锁）；
-            #   * TE 不以 chunked 结尾的请求由 _req_framing_error 回 400
-            #     （RFC 9112 §6.3 第 4 步），不能把长度不明的报文原样放行。
-            await http_keepalive_relay(ctx, reader, writer, s_reader,
-                                       s_writer, prof, method, target, headers,
-                                       req_version=_ver)
+            await _proxy_absolute_http(ctx, reader, writer, method, target,
+                                       headers, prof, _ver)
     except Abort:
         pass
     except (ConnectionError, OSError) as e:

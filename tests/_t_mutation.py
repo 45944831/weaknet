@@ -120,18 +120,13 @@ TARGETED = [
      '    end = time.time() + max(0, dur)\n',
      ['tests/test_unit_clock_robustness.py']),
     # ---- 空主机 400：守卫反转，还原「畸形 URI 卡 4 秒」的 bug ----
-    # old 带整段注释只为在两处 `if not host:` 中唯一定位绝对 URI 分支。
+    # 守卫随 handle_proxy 拆分移到 _proxy_absolute_http；old 带注释唯一定位该分支。
     ('空主机400守卫',
      'wn_proxy.py',
-     '            if not host:\n'
-     '                # `http://:` 这类没有主机的绝对 URI：urlsplit().hostname 是空串。\n'
-     '                # 交给 open_connection("") 会先拿空名字去解析，本机实测卡 4 秒\n'
-     '                # 才回 502 —— 一条畸形请求就能把客户端挂住 4 秒。\n'
-     '                # CONNECT 分支早就有同样的空主机守卫（上面 `if not host: return`），\n',
-     '            if host:\n'
-     '                # `http://:` 这类没有主机的绝对 URI：urlsplit().hostname 是空串。\n'
-     '                # 交给 open_connection("") 会先拿空名字去解析，本机实测卡 4 秒\n'
-     '                # 才回 502 —— 一条畸形请求就能把客户端挂住 4 秒。\n',
+     '    if not host:\n'
+     '        # `http://:` 的 hostname 是空串，交给 open_connection("") 会先解析空名字\n',
+     '    if host:\n'
+     '        # `http://:` 的 hostname 是空串，交给 open_connection("") 会先解析空名字\n',
      ['tests/test_integration_proxy_guards.py']),
     # ---- 采集记账：2026-12-09 审计的 4 个缺口，删掉记账动作还原「流量发生了、计数是 0」----
     # 注意：记账已从 `_count_bytes(ctx, dir, n)` 重构成 `write_block(...)`；

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 使用说明
+    url: https://github.com/45944831/weaknet/blob/master/docs/guide.md
+    about: 先看操作说明、场景与参数语义，再决定是否提 issue。
+  - name: 测试与验证记录
+    url: https://github.com/45944831/weaknet/blob/master/docs/verification.md
+    about: 查某个版本是否已经修过、测过，以及相关产物指纹。

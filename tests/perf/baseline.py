@@ -455,7 +455,9 @@ def save(samples, path=None, extra=None):
         buf.update(extra)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
+    # newline="\n" 必写：默认 newline=None 在 Windows 会把 \n 转成 \r\n，
+    # 重刷 _perf_baseline.json（已跟踪文件）后会让 check_eol 变红。
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         json.dump(buf, f, ensure_ascii=False, indent=2, sort_keys=True)
         f.write("\n")
     os.replace(tmp, p)

@@ -63,5 +63,5 @@ def test_soak_short_preset_produces_reviewable_baseline():
     }
     out = TMP / "soak_short_baseline.json"
     out.write_text(json.dumps(baseline, ensure_ascii=False, indent=2),
-                   encoding="utf-8")
+                   encoding="utf-8", newline="\n")
     assert out.exists() and out.stat().st_size > 50

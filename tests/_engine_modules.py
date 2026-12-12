@@ -3,13 +3,14 @@
 
 为什么需要它
 ------------
-`weaknet.py` 现在 6241 行 / 254 个 def / 17 个职责块。真要拆分时，真正的成本不在
-「搬代码」，而在**门禁与打桩**：
+拆分前 `weaknet.py` 是 6241 行 / 254 个 def / 17 个职责块；拆分后门面 429 行，
+28 个职责块分散在 27 个引擎模块（`ENGINE_MODULES` / `BLOCKS` 是当前真源）。
+当时真正的成本不在「搬代码」，而在**门禁与打桩**：
 
 * 5 个门禁把 `weaknet.py` 这个文件名写死了（`_t_expect.load_symbols`、
   `test_unit_no_proxy_auth` 的源码扫描、`_t_version` 的 C5、`_t_mutation`、
   `_t_exe_fresh`）。拆完它们要么直接红，要么**静默变弱**——后者更危险。
-* 41 个符号被 `monkeypatch.setattr(W, ...)` 打桩。符号搬进兄弟模块后，
+* 45 个符号被 `monkeypatch.setattr` / 直接赋值打桩。符号搬进兄弟模块后，
   Python 模块属性无法代理：补丁只改门面上的名字，兄弟模块内部仍调自己的全局，
   **测试会假绿**。
 
@@ -20,8 +21,9 @@
 --------
 * **块用锚点符号定义，不用行号。** 行号会随任何一次增删漂移，写死等于给自己
   埋一个必然腐化的门禁。锚点是「这一块的第一个顶层定义」，代码增删不影响它。
-* **`ENGINE_MODULES` 现在只有一个 `weaknet.py`。** 门禁按这个清单工作，而不是
-  按 `weaknet.py` 这个名字——拆分时只需在这里加一行，门禁自动跟上。
+* **拆分前 `ENGINE_MODULES` 只有一个 `weaknet.py`，现在列全 27 个引擎模块。**
+  门禁按这个清单工作，而不是按 `weaknet.py` 这个名字——新增模块时在这里加一行，
+  门禁自动跟上。
 * **不递归、不做包目录。** `_t_version` 的 C5 用 `os.listdir(ROOT)` 取源码，
   不递归；做成 `weaknet/` 包会同时踩 C5 脱管和 5 处路径硬编码。所以拆分方向
   是根目录平铺的 `wn_*.py` 兄弟模块（见 docs/architecture.md）。**这条约束只管
@@ -59,8 +61,8 @@ ENGINE_MODULES = ["weaknet.py", "wn_conf.py", "wn_base.py", "wn_spec.py",
                   "wn_data.py", "wn_http.py", "wn_http_codec.py", "wn_metrics.py",
                   "wn_session.py", "wn_store.py", "wn_notes.py", "wn_ports.py", "wn_sysproxy.py", "wn_ctrl_http.py", "wn_loops.py", "wn_proxy.py", "wn_netutil.py", "wn_identity.py", "wn_snapshot.py", "wn_ctrl.py", "wn_share.py", "wn_ctrl_api.py", "wn_serve.py"]
 
-# 门面模块：拆分后它保留 serve/main 并 re-export 全部旧符号，使 89 个
-# `import weaknet` 的测试文件和 5 个 `import weaknet as W` 的源码模块零改动。
+# 门面模块：serve/main 已下沉到 wn_serve.py，门面 re-export 全部旧符号，
+# 使 `import weaknet` / `import weaknet as W` 的既有调用路径零改动。
 FACADE = "weaknet.py"
 
 
@@ -81,8 +83,8 @@ def engine_relpaths():
 # 锚点 = 该块的第一个顶层定义。块的行区间由 _t_split_ready 按「下一个锚点的
 # 行号 - 1」算出，所以增删代码不会让映射失效，只有新增顶层定义才会。
 #
-# 目标模块 = 拆分后这一块应该搬进哪个兄弟模块。现在全部指向 weaknet.py
-# （= 还没拆），拆分时逐块改成 wn_*.py。
+# 目标模块 = 拆分后这一块归属的模块。拆分前全部指向 weaknet.py，
+# 现在已逐块落到各 wn_*.py；门面只保留少量胶水块。
 BLOCKS = [
     ("L0 头部常量/端口", "_tcp_nodelay", "wn_netutil.py",
      "TCP_NODELAY、GC/定时器调优、find_free_port/is_weaknet_running 端口探测"),
@@ -140,7 +142,7 @@ BLOCKS = [
 ]
 
 # 块行数上限：超过就判红，防止单块继续膨胀。
-# 现在最大块 775 行（L1 组合存储，已在 wn_preset.py），留 25 行余量。
+# 当前最大块 703 行（L1 组合存储，已在 wn_preset.py），留 97 行余量。
 BLOCK_MAX_LINES = 800
 
 

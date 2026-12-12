@@ -1,6 +1,42 @@
 # 测试入口
 
-仓库里的测试分四层。**日常改动只需要跑第一、二层**，真机层按需。
+## 「全量」的统一口径（先读这一节）
+
+过去把 `pytest` 默认套件叫「全量」，导致多次「pytest 全绿、推送后才在产物/线上
+发现问题」—— 那些门禁根本不在 pytest 的收集范围里（`python_files = test_*.py`
+不收 `tests/_t_*.py`，产物要重打、线上要 token、真机要设备）。现在**全量是分层的**，
+可执行清单只有一个：
+
+```bash
+py -3 tools/check_all.py --list                       # 打印全部分层与命令
+py -3 tools/check_all.py --layer local                # 本地确定性全门禁（默认，CI 必过）
+py -3 tools/check_all.py --layer local,artifact       # 多层组合
+py -3 tools/check_all.py --layer all --skip-mutation  # 全部可自动层
+```
+
+| 层 | 内容 | 条件 / 跳过语义 |
+|---|---|---|
+| `local` | EOL + Python 3.8 语法 + ruff + bandit + 5 契约 + `_t_patch_runtime` + `_probe_crash` + 全量 pytest（覆盖率门槛 90） | 无外部依赖，CI 必过 = 日常所说的「全量」 |
+| `java` | Java 纯 JDK 单测 44 项（`tools/check_java.py` 包装 `android/_jw/run.sh`） | JDK + android.jar；缺 jar 则 SKIP（环境限制）；CI lint-and-java 必跑 |
+| `artifact` | `_t_version --require-artifacts` + `_t_exe_behavior` + `_t_exe_fresh` + `_t_exe_smoke` | 需先重打 EXE，缺产物 SKIP 不算失败但要说明 |
+| `mutation` | `_t_mutation --min-score 85`（114 变异体，约 6~7 分钟） | 慢，可 `--skip-mutation`，但夜间 job 必跑 |
+| `perf` | `pytest -m perf`（相对 runner 基线的带宽/时延判定） | 需基线文件 + 同机指纹；受噪声影响，CI 都不做 PR 阻断，不进 all |
+| `release` | `_t_release` 离线 R+L；`--online` 联网 A；`--strict` 发布强校验 | GITHUB_TOKEN + 网络 + 已发版；联网/strict 默认 SKIP |
+| `device` | APK TUN / 手机代理 / 控制接口 / USB / 七相位 / 浸泡 24h / 真休眠 | ANDROID_SERIAL + adb + 人工；只列命令，不假装跑过 |
+
+> `--layer all` = local + java + artifact + mutation + release，不含 perf 与 device
+> （前者需基线、后者需真机人工，都显式单独跑）。
+>
+> **`check_all.py` 会给 pytest 自动加唯一 `--basetemp`**：pytest 默认在结束时清空
+> `%TEMP%/pytest-of-<user>/`，用例多时一次删几百个文件会触发本机安全钩子的批量删除
+> 确认，**把退出码从 0 改成 1**（perf 层实测：6 passed 却判 FAIL）。显式 basetemp
+> 不被 pytest 删除，残留落在 `_tmp/pytest_env/basetemp_*`，由用户统一清 `_tmp`。
+> 同理 `tools/check_java.py` 的输出目录也放 `_tmp` 且不做事后清理。
+
+下文第 1~4 节是各层的**具体入口与踩坑说明**；「全量」一律指上表的 `local` 层起，
+不再单指 pytest。变更影响矩阵见 [CONTRIBUTING.md](../CONTRIBUTING.md#变更影响矩阵改了--必须补跑什么)。
+
+仓库里的具体测试分四层。**日常改动只需要跑第一、二层**，真机层按需。
 
 ## 1. 单元 / 集成回归（本机 75~100 秒，随负载浮动）
 
@@ -55,14 +91,15 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 `report_gen.py` 等），排除 `tests/` 与 `tools/`。不排除的话测试代码自己
 覆盖自己，总数会从 60% 虚高到 72%，看不出真正的盲区。
 
-**当前实测（2026-12-11 补测后重采）：生产模块 92.70%**（含分支，8206 语句 + 2472 分支，
-1411 passed / 2 skipped / 24 deselected；11 个沙箱守卫/flaky 失败单独重跑全过）。
-历史基线：2026-12-09 为 92.11%（1366 passed），拆分后 92.32%（1398 passed）——
-本轮补测把三个纯逻辑缺口模块拉满，再升 0.38 个点。
-CI 的 `unit-tests` job 用 `--cov-fail-under=90` 防倒退；当前 92.70% 留了 2.7 个点余量。
+**当前实测（2026-12-12 协作化与长函数拆分后重采）：生产模块 93%**（含分支，
+8252 语句 + 2476 分支，1426 passed / 2 skipped / 24 deselected）。
+历史基线：2026-12-09 为 92.11%（1366 passed），拆分后 92.32%（1398 passed），
+2026-12-11 补测后为 92.70%（8206 语句 / 1411 passed）——本轮在保持用例数不降的前提下
+把协作入口与长函数可读性一并落地。
+CI 的 `unit-tests` job 用 `--cov-fail-under=90` 防倒退；当前 93% 留了 3 个点余量。
 
 > **拆分后模块基准变了，别再按旧文件名读这张表。** `weaknet.py` 已从整块引擎降为
-> **47 行门面（93.88%）**，业务分散到 26 个 `wn_*.py`。2026-12-11 补测三个纯逻辑
+> **429 行门面（94%）**，业务分散到 26 个 `wn_*.py`。2026-12-11 补测三个纯逻辑
 > 模块（`tests/test_engine_entry_coverage.py`，13 个用例）：
 > `wn_ports.py` 80% → **100%**、`wn_serve.py` 79% → **99%**、`wn_store.py` 88% → **97%**。
 > 补的是端口探测异常回退、启动失败清理/端口顺延/信号兜底、POSIX 锁与事务超时——
@@ -302,13 +339,25 @@ py -3 tests/_t_layout_negctl.py      # 布局的 8 个变异
 > `tests/perf/baseline.py` 的 `compare()` 返回 `stale-baseline`（不判 ok/fail）并提示重刷 ——
 > 参数或版本变更后历史中位数已不可比。重刷：`WN_PERF_UPDATE_BASELINE=1 py -3 -m pytest -m perf`；
 > 不要手改 `tests/perf/_perf_baseline.json` 里的数字。
+>
+> **跑 perf 不会写历史归档（2026-12-12 修正）**：`test_slow_callbacks.py` 原先每次运行都
+> 覆盖已跟踪的 `tests/perf/archive/v1.1.16/slow_callbacks_2026-11-13.json`，改掉 date/purpose，
+> 并在 Windows 上把换行写成 CRLF —— 跑一次 perf 就让 `check_eol.py` 变红。现在默认只测量、
+> 不落盘，需留档时显式 `WN_PERF_ARCHIVE=1`，且所有基线/归档写入都固定 `newline="\n"`。
 
 ## 2. 静态检查
 
 ```bash
+py -3 tools/check_py38.py          # Python 3.8 语法兼容（README 声明 3.8+）
 py -3 -m ruff check .              # E/F：未定义名、未使用导入、语法级问题
 py -3 -m bandit -c bandit.yaml -r . -q   # SAST：urlopen 来源 / subprocess / 绑 0.0.0.0
 ```
+
+`check_py38.py` 用 `ast.parse(feature_version=(3, 8))` 拦住 3.10+ 才合法的语法
+（match、括号化上下文管理器等）。CI 所有 job 都跑 3.10，这道门禁是「声明 3.8+」
+的唯一自动保证；它不管 3.9 才有的 **API**（`dict | dict`、`str.removeprefix`），
+那类要真跑 3.8 才能发现。原仅存在于 CI 的 py38-syntax job，2026-12-12 抽成脚本
+进 `local` 层。
 
 只开 `E`、`F`，不做风格强制。`tests/_*.py` 是探针脚本，排版类规则已豁免；
 `F821`（未定义名）在所有文件上仍然生效。
@@ -404,7 +453,7 @@ android/sdk/cmdline-tools/latest/bin/lint.bat \
 | 版本真值一致性 | `tests/_t_version.py` |
 | 发布数字真值（README 的字节数 / SHA-256 / 套件数） | `tests/_t_release.py --online` |
 | 测试期望来源（防「改实现 → 改期望 → 绿」） | `tests/_t_expect.py` |
-| 变异测试（测试能不能抓住改坏的实现） | `tests/_t_mutation.py`（105 通用 + 9 定点 = 114 个变异体，约 5 分钟；`--min-score 80` 做门禁） |
+| 变异测试（测试能不能抓住改坏的实现） | `tests/_t_mutation.py`（105 通用 + 9 定点 = 114 个变异体，约 6~7 分钟；`--min-score 85` 做门禁） |
 
 > **定点变异必须随拆分迁移（2026-12-11 踩坑）**：`TARGETED` 里的 `old` 串写死了当时所在的
 > 文件与调用形态。引擎拆成 `wn_*.py` 后 9 项里 8 项仍指向 `weaknet.py`，`build_targeted()`
@@ -427,6 +476,13 @@ android/sdk/cmdline-tools/latest/bin/lint.bat \
 > 绑定 0.0.0.0；已补打 `wn_share.start_sharing`（两处均插桩实测确认）。
 > 教训：**NOTE 要按「测试意图是否被实现路径实际走到」判，不能默认都是噪音**；
 > 判断方法是定向变异 + 插桩，而不是看门禁 PASS。补打后 NOTE 从 10 条降到 9 条。
+>
+> **2026-12-12 又一例（can_bind）**：`test_first_start_with_all_three_states_corrupted`
+> 只打 `W.can_bind`，但 `release_stale_sysproxy` 已下沉到 `wn_sysproxy`，其裸名
+> `can_bind` 查的是 `wn_sysproxy.__dict__` —— 打桩无效，真实 `can_bind(18888)`
+> 恰逢本机 adb 占用该端口返回 False，用例稳定失败（被误判成「旧实例还活着」）。
+> 补 `setattr(sysproxy, "can_bind", lambda *a: True)` 后转绿。教训同前：**函数搬到
+> 哪个模块，打桩就要跟到那个模块；且不要靠真实端口状态做断言前提**（端口被占就 flaky）。
 | 崩溃一致性（写注册表途中被 kill） | `tests/_probe_crash.py`（20 个场景，约 20 秒） |
 | Windows 浸泡（RSS / 句柄 / 线程斜率） | `tests/perf/soak.py --preset 24h`（1440 分钟，60s 采样）；短跑自检 `--preset short`（1 分钟，5s 采样） |
 | 浸泡短跑基线（pytest 入口，perf 档） | `py -3 -m pytest -m perf tests/perf/test_soak_baseline.py`（写 `_tmp/soak_short_baseline.json`） |
@@ -466,11 +522,21 @@ py -3 -m pytest -m device tests/test_device_usb.py -q   # 电脑侧把手机接�
 
 ## 5. 剩余缺口盘点（2026-12-09 从零复检）
 
-覆盖率 92.70%（2026-12-11 补测三模块后重采）+ 验证链补强之后，剩余缺口按「能不能自动落地」分三类。
+覆盖率 93%（2026-12-12 协作化与长函数拆分后重采）+ 验证链补强之后，剩余缺口按「能不能自动落地」分三类。
 **结论：可自动落地的已经全部落地，剩下两类都不是「没做」而是「做不了」或「需长时」。**
 
 ### 已落地（本轮）
 
+- **2026-12-12 补齐「全量编排」漏项**：把 CI 已有、但 `tools/check_all.py` 没编排的 5 类
+  门禁写进分层入口 ——
+  - `local` 增 Python 3.8 语法兼容（`tools/check_py38.py`，原仅 CI py38-syntax job）、
+    崩溃一致性探针 `tests/_probe_crash.py`（原 CI unit-tests 必跑，却被误归到 device 只列不跑）、
+    覆盖率门槛 `--cov-fail-under=90`（原仅 CI 带）；
+  - 新增 `java` 层（`tools/check_java.py` 包装 44 项纯 JDK 单测；`WN_JW_OUT` 指向
+    `_tmp/` 唯一目录，避开沙箱批量删除拦截；**不做事后清理**，否则删 class 文件会把退出码改成 1）；
+  - 新增 `perf` 层（`pytest -m perf`，需基线、受噪声，故意不进 `all`）；
+  - `artifact` 增 `_t_exe_smoke.py`（无控制台/GUI/控制口冒烟）。
+  这几项此前「CI 在跑、本地全量不跑」，正是「本地全绿、推送后才红」的另一类来源。
 - **采集准确性**（4 个记账缺口，见 `docs/verification.md` 采集审计一节）——
   记账统一收敛到 `weaknet._count_bytes`，7 条回归 + 4 个定点变异体。
 - **会话增量口径**：一次性探针验过 4 次开关的 seq 单调递增、增量永不超累计、

@@ -513,6 +513,35 @@ def _rollback(adb, serial, rec, timeout=ADB_TIMEOUT):
     return notes
 
 
+def _effective_prev(serial, prev):
+    """沿用接管记录里的原始代理快照，避免把上次的代理值当用户原值。"""
+    old = record_for(serial)
+    if old:
+        old_mine = (old.get("proxy") or "").strip()
+        now = (prev.get("http_proxy") or "").strip()
+        if old_mine and now == old_mine and isinstance(old.get("prev"), dict):
+            return old["prev"]
+    return prev
+
+
+def _remove_reverse(adb, serial, port, timeout):
+    """尽力撤销一条 adb reverse；撤不掉时不抛错，由调用方保留待清理记录。"""
+    try:
+        run(adb, ["-s", serial, "reverse", "--remove", "tcp:%d" % port], timeout)
+        return True
+    except Exception:
+        return False
+
+
+def _clear_legacy_proxy_fields(adb, serial, timeout):
+    """删掉部分 ROM 会优先读取的旧兼容字段；读不到不影响主路径。"""
+    for key in ("global_http_proxy_host", "global_http_proxy_port"):
+        try:
+            run(adb, ["-s", serial, "shell", "settings", "delete", "global", key], timeout)
+        except Exception:
+            pass
+
+
 @serialized(lambda: _state_file())
 def connect(adb, serial, port, timeout=ADB_TIMEOUT):
     """把一台手机接到 WeakNet 代理上。
@@ -532,15 +561,9 @@ def connect(adb, serial, port, timeout=ADB_TIMEOUT):
                 "msg": "读不到手机当前的代理设置（设备可能已断开），未做任何修改。"}
 
     # 上次接管留下的记录：手机现在读到的「原值」很可能就是我们自己写进去的
-    # 那个 127.0.0.1:P。直接把它当用户原值备份，断开时会还原成死端口 ——
-    # 用户真正的公司代理在这条路径上永久丢失。所以只要记录里的 proxy 与手机
-    # 当前值一致，就沿用记录里的 prev（真正的原始快照）。
+    # 那个 127.0.0.1:P。沿用真正原始快照的判据见 _effective_prev。
     old = record_for(serial)
-    if old:
-        old_mine = (old.get("proxy") or "").strip()
-        now = (prev.get("http_proxy") or "").strip()
-        if old_mine and now == old_mine and isinstance(old.get("prev"), dict):
-            prev = old["prev"]
+    prev = _effective_prev(serial, prev)
 
     # 1.5) 先落一笔「准备接管」的记录，再动手机上的共享资源。
     # 反向映射一旦建好就活在 adb server 里，进程若死在「建好映射」与「写正式
@@ -604,19 +627,13 @@ def connect(adb, serial, port, timeout=ADB_TIMEOUT):
         pairs2 = reverse_pairs(adb, serial, timeout)
     except AdbError as e:
         if created:
-            try:
-                run(adb, ["-s", serial, "reverse", "--remove", "tcp:%d" % port], timeout)
-            except Exception:
-                pass
+            _remove_reverse(adb, serial, port, timeout)
         _restore_record(serial, old)
         return {"ok": False, "stage": "reverse", "msg": "回读端口映射失败：" + str(e)}
     got = _reverse_of(pairs2, port)
     if got != ("tcp:%d" % port, "tcp:%d" % port):
         if created:
-            try:
-                run(adb, ["-s", serial, "reverse", "--remove", "tcp:%d" % port], timeout)
-            except Exception:
-                pass
+            _remove_reverse(adb, serial, port, timeout)
         _restore_record(serial, old)
         return {"ok": False, "stage": "reverse",
                 "msg": "端口映射未生效（回读为 %s）" % (("%s→%s" % got) if got else "无")}
@@ -632,11 +649,8 @@ def connect(adb, serial, port, timeout=ADB_TIMEOUT):
         # 撤不掉就**保留 pending 记录**（save_state 失败时文件里仍是它），
         # 这样下次启动还能发现并清理这条映射。
         removed = True
-        if created:
-            try:
-                run(adb, ["-s", serial, "reverse", "--remove", "tcp:%d" % port], timeout)
-            except Exception:
-                removed = False
+        if created and not _remove_reverse(adb, serial, port, timeout):
+            removed = False
         if removed:
             _restore_record(serial, old)
         return {"ok": False, "stage": "record",
@@ -644,11 +658,7 @@ def connect(adb, serial, port, timeout=ADB_TIMEOUT):
                        + ("" if removed else "端口映射未能撤销，已保留待清理记录。")}
 
     # 5) 清掉可能冲突的旧兼容字段（留着它们有的 ROM 会优先读它们）
-    for key in ("global_http_proxy_host", "global_http_proxy_port"):
-        try:
-            run(adb, ["-s", serial, "shell", "settings", "delete", "global", key], timeout)
-        except Exception:
-            pass
+    _clear_legacy_proxy_fields(adb, serial, timeout)
 
     # 6) 写全局代理
     try:

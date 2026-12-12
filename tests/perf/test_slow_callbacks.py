@@ -9,15 +9,22 @@ py-spy 只能看到 CPU 热点，看不到「谁把一段同步阻塞塞进了�
 * 开探针（`WN_SLOW_CB_MS`，默认关）→ 引擎那条事件循环进入 debug 模式；
 * 打一轮真实流量（单连接大包 ×3）；
 * 抓 asyncio 的告警日志，解析出「耗时 / 回调类型 / 出现次数」；
-* 归档 `tests/perf/archive/v1.1.16/slow_callbacks_2026-11-13.json`。
+* 需要留档时置 `WN_PERF_ARCHIVE=1`，才写
+  `tests/perf/archive/v1.1.16/slow_callbacks_2026-11-13.json`。
 
 这是**测量**不是门禁：慢回调出现与否取决于机器负载，快慢一律不断言。
 唯一断言是「探针确实装上了」——否则清单会是空的假象。
+
+> **默认不写归档（2026-12-12 修正）**：原先每次跑 pytest 都覆盖这份**已跟踪**的
+> 历史归档，会改掉 date/purpose，并在 Windows 上经 `Path.write_text` 把换行写成
+> CRLF —— 跑一次 perf 就让 `check_eol.py` 变红、仓库出现脏改动。归档是历史证据，
+> 只在显式 `WN_PERF_ARCHIVE=1` 时更新，且写入固定 `newline="\n"`。
 
 注意：debug 模式会拖慢事件循环，所以本用例标记 perf，默认不跑。
 """
 import json
 import logging
+import os
 import re
 import time
 from pathlib import Path
@@ -122,8 +129,16 @@ def test_slow_callback_list(slow_cb_env, engine, http_origin, caplog):
             "阈值 50 ms 是「用户能感知的卡顿」量级，不是通用标准",
         ],
     }
-    ARCHIVE.parent.mkdir(parents=True, exist_ok=True)
-    ARCHIVE.write_text(json.dumps(out, ensure_ascii=False, indent=2) + "\n",
-                       encoding="utf-8")
-    print("\n[慢回调] 阈值 %d ms，命中 %d 条，最长 %.1f ms；已归档：%s"
-          % (THRESHOLD_MS, len(entries), out["max_ms"], ARCHIVE))
+    # 归档是历史证据，默认只读不写：跑一次 perf 就覆盖它会让仓库变脏，
+    # Windows 下还会被 write_text 的默认 newline 写成 CRLF，连带 EOL 门禁变红。
+    # 需要留新档时显式 WN_PERF_ARCHIVE=1，并固定 LF。
+    if os.environ.get("WN_PERF_ARCHIVE") == "1":
+        ARCHIVE.parent.mkdir(parents=True, exist_ok=True)
+        ARCHIVE.write_text(json.dumps(out, ensure_ascii=False, indent=2) + "\n",
+                           encoding="utf-8", newline="\n")
+        print("\n[慢回调] 阈值 %d ms，命中 %d 条，最长 %.1f ms；已归档：%s"
+              % (THRESHOLD_MS, len(entries), out["max_ms"], ARCHIVE))
+    else:
+        print("\n[慢回调] 阈值 %d ms，命中 %d 条，最长 %.1f ms；"
+              "未写归档（设 WN_PERF_ARCHIVE=1 才留档）"
+              % (THRESHOLD_MS, len(entries), out["max_ms"]))

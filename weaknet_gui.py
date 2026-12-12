@@ -167,6 +167,18 @@ class App(LeftColMixin, HeaderMixin, PresetsMixin, ComboEditorMixin, ActionBarMi
 
 
     def __init__(self, root, loop, ctrl_port):
+        """构建主窗口：运行时状态 → 窗口外框 → 分区布局 → 延迟启动任务。
+
+        拆成四段不是为缩行，而是让「状态初始化」「Tk 布局」「启动后任务」各自
+        可单独阅读；调用顺序仍是原顺序，行为不变。
+        """
+        self._init_runtime_state(root, loop, ctrl_port)
+        self._init_window(root)
+        self._build_layout(root)
+        self._schedule_startup(root)
+
+    def _init_runtime_state(self, root, loop, ctrl_port):
+        """初始化窗口引用、引用缓存与后台结果队列。"""
         self.root = root
         self.loop = loop
         self.ctrl_port = ctrl_port
@@ -200,6 +212,8 @@ class App(LeftColMixin, HeaderMixin, PresetsMixin, ComboEditorMixin, ActionBarMi
         self._update_state = None          # 启动那一次 check() 的结果，None = 还没查/查失败
         self._update_done = False          # 每次启动只查一次，运行中不再复查
 
+    def _init_window(self, root):
+        """设置标题、主题、图标和自适应尺寸。"""
         root.title("WeakNet %s —— App 弱网测试工具" % W.VERSION)
         _apply_window_icon(root)
         root.configure(bg=BG)
@@ -218,6 +232,8 @@ class App(LeftColMixin, HeaderMixin, PresetsMixin, ComboEditorMixin, ActionBarMi
         # 700 是让日志至少还剩 4~5 行的下限。
         root.minsize(820, min(700, sh - 120))
 
+    def _build_layout(self, root):
+        """搭出顶部通栏、可滚动左栏和定宽右栏。"""
         self._build_header()
         # 接管范围通栏放在最顶部：它是「这次测谁」的开关，范围不对下面所有参数都白调，
         # 塞在下面的分区里要滚动才看得到，容易测完才发现接管的不是目标程序。
@@ -270,6 +286,8 @@ class App(LeftColMixin, HeaderMixin, PresetsMixin, ComboEditorMixin, ActionBarMi
         self._build_usb()        # 右栏：手机是一路独立动作（刷新→连→断），与左栏的参数区分开
         self._build_log()        # 右栏：日志吃掉剩下的高度
 
+    def _schedule_startup(self, root):
+        """注册关闭协议、快捷键与延迟任务（设备列表、版本检查）。"""
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         self._bind_shortcuts()
         self.refresh()
