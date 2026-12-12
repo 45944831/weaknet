@@ -2,6 +2,18 @@
 
 把设备流量接管到本地通道，按场景施加**带宽限速、延迟抖动、丢包卡顿、随机断连、黑洞超时、DNS 故障、周期断网**等网络损伤，用来验证 App 在真实弱网下的表现。
 
+<p align="center">
+  <img src="assets/demo.gif" alt="WeakNet 演示：选场景 → 开始弱网测试 → 实时生效" width="360">
+</p>
+
+<p align="center">
+  <sub>选一个场景 → 点「开始弱网测试」→ 全机流量立刻被接管。gif 为 Android 真机实录。</sub>
+</p>
+
+> **30 秒复现一个弱网 Bug**：App 只在 WiFi 下正常、切到 4G 就转圈？选中「4G 弱网」或「弱 Wi-Fi」并点开始，
+> 不用改代码、不用装抓包工具，整台手机立刻进入该网络环境。限速、延迟、丢包参数实时可调，停止后网络瞬间恢复。
+> Windows EXE 与 Android App 操作一致；也能给**没装 App 的手机**做弱网（见[USB 手机弱网](#usb-手机弱网手机免装-app)）。
+
 **v1.1.28** · Windows（EXE） · Android 7.0+ · [下载最新版](https://github.com/45944831/weaknet/releases/latest)
 
 > **v1.1.28**：工程化与测试可信度版本，**产品行为不变**。新增分层「全量」门禁入口 `tools/check_all.py`
