@@ -15,6 +15,9 @@
 4. `release_stale_sysproxy` 返回 True（确实做了还原，而不是「清理记录就走」）；
 5. 再跑一次恢复是幂等的（不会把已还原的字段再改一遍）。
 
+2026-12-14 补：WPAD 场景（用户原配置 AutoDetect=1 → 强杀 → 恢复必须补回），
+回归审计①-03 的崩溃恢复漏补 AutoDetect 缺陷。
+
 用法
 ----
     python tests/_probe_crash.py            # 跑全部场景
@@ -41,9 +44,17 @@ FAILED = []
 LEGACY = False
 
 
-def new_dir():
+def new_dir(baseline=None):
+    """建一个隔离的假注册表目录。`baseline` 可覆盖默认 CORP 基线。
+
+    崩溃恢复必须逐字段还原到**接管前**的值：默认基线没有 AutoDetect，
+    WPAD 场景传入带 `AutoDetect=1` 的基线，验证强杀后这一字段也能回来
+    （审计①-03：此前崩溃恢复只做精确匹配、漏补 WPAD，把用户网络留在死端口）。
+    """
     d = Path(tempfile.mkdtemp(prefix="wn_crash_"))
-    (d / "reg.json").write_text(json.dumps(CORP, ensure_ascii=False), encoding="utf-8")
+    (d / "reg.json").write_text(
+        json.dumps(baseline if baseline is not None else CORP, ensure_ascii=False),
+        encoding="utf-8")
     return d
 
 
@@ -231,6 +242,34 @@ def case_record_lost(verbose):
     shutil.rmtree(d, ignore_errors=True)
 
 
+def case_crash_wpad(verbose):
+    """WPAD 场景：用户原配置开了 AutoDetect=1 → 接管 → 强杀 → 恢复必须补回。
+
+    审计①-03 的回归：正常释放有「WinINET 刷新后补写 AutoDetect」的收尾，
+    但崩溃恢复走的是精确匹配 + 直接清记账，`AutoDetect` 被删掉后没人补回来。
+    这里用含 AutoDetect 的基线与写穿假注册表真实走一遍，逐字段比对。
+    """
+    wpad = dict(CORP)
+    wpad["AutoDetect"] = [1, 4]
+    for kill_at in (1, 3, 5):        # 分散在接管写入的不同阶段
+        d = new_dir(wpad)
+        p = run_child(d, "takeover", kill_at=kill_at)
+        if p.returncode != 9:
+            record("WPAD：接管写第 %d 字段后被杀" % kill_at, False,
+                   "子进程未被杀（rc=%s）" % p.returncode)
+            shutil.rmtree(d, ignore_errors=True)
+            continue
+        r = run_child(d, "recover")
+        reg = read_reg(d)
+        ok = (r.returncode == 0 and reg == wpad
+              and reg.get("AutoDetect", [None])[0] == 1)
+        label = "WPAD：接管写第 %d 字段后被杀→AutoDetect=1 补回" % kill_at
+        record(label, ok,
+               ("rc=%s reg=%s" % (r.returncode, json.dumps(reg, ensure_ascii=False)))
+               if not ok else "", verbose and not ok)
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
     global LEGACY
     ap = argparse.ArgumentParser()
@@ -250,6 +289,7 @@ def main():
     case_crash_rollback(args.verbose)
     case_state_write_fail(args.verbose)
     case_record_lost(args.verbose)
+    case_crash_wpad(args.verbose)
     print("\n===== 汇总 =====")
     if FAILED:
         print("FAIL %d 项：" % len(FAILED))

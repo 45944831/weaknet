@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# @probe: 事故期一次性复现脚本，场景已被正式 pytest 用例覆盖
 """Android 端：关闭 App 后进程 / 服务 / 通知 / VPN 是否残留。
 
 Android 的「关闭」有三种语义，必须分开看：

@@ -57,11 +57,17 @@ def test_is_newer(latest, current, want):
     ("http://github.com/", False),
     ("https://github.com:8443/", False),
     ("https://github.com:0/a", False),
-    ("https://github.com/", True),
-    ("https://github.com/a", True),
+    ("https://github.com/", False),
+    ("https://github.com/a", False),
+    # 只认本仓库路径：别人的仓库同域名同样拒绝（顶栏点下去会跳到别人页面）
+    ("https://github.com/other/repo/releases/tag/v1.1.28", False),
+    ("https://github.com/45944831/weaknet/../../evil/releases", False),
+    ("https://github.com/45944831/weaknet\\evil", False),
+    ("https://github.com/45944831/weaknet/releases/tag/v1.1.28", True),
+    ("https://www.github.com/45944831/weaknet/releases/latest", True),
 ])
 def test_safe_page_url_matches_android_whitelist(url, allowed):
-    """Python 侧必须与 Android SafePageUrl 同口径：只认无 userinfo 的官方 https。"""
+    """Python 侧必须与 Android SafePageUrl 同口径：官方域名 + 本仓库路径。"""
     assert (UC.safe_page_url(url) == url) is allowed
     if not allowed:
         assert UC.safe_page_url(url) == UC.PAGE_LATEST

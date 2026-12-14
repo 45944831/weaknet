@@ -71,7 +71,7 @@ def test_probe_ran_every_step(cb):
         "scope_apply_only", "scope_apply_exclude", "scope_apply_empty_only",
         "scope_all_from_only", "scope_all_with_win_open", "scope_reload_with_win",
         "custom_field_bad_keeps_old_value", "custom_field_fixed_hides_error",
-        "custom_apply_zero_means_direct", "custom_apply_values",
+        "custom_apply_zero_means_direct", "custom_apply_only_loss_down", "custom_apply_values",
         "export_cancelled", "export_redacted", "export_write_fails",
         "export_opens_after_save", "sysproxy_unsupported_platform",
         "sysproxy_on_then_off", "sysproxy_failure_explained", "lan_declined",

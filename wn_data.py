@@ -327,24 +327,32 @@ class DelayLine:
             return
         if self.dead or self._held is None:
             return
-        self._flush_held()
+        await self._flush_held()
 
-    def _flush_held(self):
-        """把押住的块按原延迟入队（调用方保证「下一块已经排在它前面」）"""
+    async def _flush_held(self):
+        """把押住的块按原延迟入队（调用方保证「下一块已经排在它前面」）。
+
+        必须 `await q.put` 而不是 `put_nowait`：调用方通常刚把队列填满
+        （submit 里的 put 返回时队列正好是满的），此时 put_nowait 必然
+        QueueFull。旧实现据此判定「重排块入不了队」，把一条健康连接标死、
+        丢掉全部在途数据 —— 队列满只说明要等，不说明出错。
+        """
         item = self._held
         if item is None:
             return
         self._held = None
         data, delay, gen = item
         try:
-            self.q.put_nowait((data, time.monotonic() + delay, gen))
-        except asyncio.QueueFull:
+            await self.q.put((data, time.monotonic() + delay, gen))
+        except BaseException:
             self.pending = max(0, self.pending - len(data))
             self._discard(len(data))
-            self.failure = BufferError("reordered block could not be queued")
-            self._mark_dead()
+            raise
+        if self.dead:
+            # 等待空位期间消费者退出了：这块不会再有人投递，回收计数
+            self._drain()
 
-    def _release_held(self):
+    async def _release_held(self):
         """下一块已入队，把押住的那块放到它后面"""
         if self._held is None:
             return
@@ -353,7 +361,7 @@ class DelayLine:
         if t is not None and not t.done():
             t.cancel()
             self._schedule_reap(t)
-        self._flush_held()
+        await self._flush_held()
 
     def _drop_held(self):
         item = self._held
@@ -448,7 +456,7 @@ class DelayLine:
             if self.failure is not None:
                 raise self.failure
             return
-        self._release_held()
+        await self._release_held()
 
     async def _run(self):
         try:
@@ -512,7 +520,7 @@ class DelayLine:
         self.task = None
         # 收尾前把被乱序押住的那块排进去：它一直没等到「下一块」，
         # 不主动放行就会随连接关闭被丢掉（响应尾部的最后一块最容易命中）。
-        self._flush_held()
+        await self._flush_held()
         if self.dead or t.done():
             # 消费者已经没了：没有排空的可能，立刻返回（旧实现在这里会永久阻塞）
             self._drain()

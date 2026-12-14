@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# @probe: 需真机/adb，device 层手动执行
 """USB 代理路径深度测试（PC Windows 引擎 8888，经 adb reverse 18888 暴露给手机）。
 
 与 _t_usb_proxy_e2e.py 的区别：这里用与 tun E2E 相同的探针口径

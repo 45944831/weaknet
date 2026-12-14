@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# @probe: 依赖外网可达性，结果受网络噪声影响不进日常门禁
 """A-103 上行限速专项：修正后的 echo 服务（不再多余 recv 阻塞）。"""
 import os
 import sys

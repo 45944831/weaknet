@@ -9,14 +9,15 @@
 2026-12-10 审核修复与继续拆分的最新本地验收见
 [本地修复记录](history/repair-20261210.md)。
 
-各版本的实测结果与已修缺陷。本页先列两次结构整理记录，随后是当前版本 v1.1.27
-的完整记录，再往下是 v1.1.26 / v1.1.25 / v1.1.24；更早的版本段已按范围原样迁到
-`docs/history/`，本页只保留索引与链接。
+各版本的实测结果与已修缺陷。本页先列当前版本 v1.1.29 的记录，随后是
+v1.1.27 的完整记录与两次结构整理，再往下是 v1.1.26 / v1.1.25 / v1.1.24；
+更早的版本段已按范围原样迁到 `docs/history/`，本页只保留索引与链接。
 
 ## 索引
 
-### 本页保留（v1.1.24 – v1.1.27）
+### 本页保留（v1.1.24 – v1.1.29）
 
+- v1.1.29（第二十四轮）· 2026-12-14 审计缺陷修复 + 测试可信度发版
 - v1.1.27（第二十三轮）· 2026-12-12 引擎拆分收尾 + 真进程分支补测发版
 - 结构整理 · 2026-12-11（v1.1.26 发布后）门面 28 块全部下沉 + 真进程补测
 - 结构整理 · 2026-12-10（v1.1.26 发布后）解开循环依赖 + GUI 视图层包化
@@ -32,6 +33,61 @@
 | [验证记录 · v1.1.21 – v1.1.23](history/verification-v1.1.21-v1.1.23.md) | v1.1.21、v1.1.21 后续（第十六/十七轮）、v1.1.22、v1.1.23 |
 | [验证记录 · v1.1.20（含 14 轮后续）](history/verification-v1.1.20.md) | v1.1.20 本体与「后续」第一至第十四轮 |
 | [验证记录 · v1.1.13 – v1.1.19（含未发版阶段）](history/verification-v1.1.13-v1.1.19.md) | v1.1.13 – v1.1.19、未发版 2026-11-13/14 各轮、历史记录 v1.1.0 – v1.1.12 |
+
+---
+
+## v1.1.29（第二十四轮）· 2026-12-14 审计缺陷修复 + 测试可信度
+
+版本四处真值一致：`version.py` 1.1.29 / build 139、`android/AndroidManifest.xml`、
+`android/build.sh` 默认值、`_build_gui/version_info.txt`。规格 hash 仍为 `098a0fd5`。
+**产品红线不变**：弱网开启 / 控制没有访问码、token、鉴权，控制口仍可被
+`curl` / `adb` 无 Origin 请求直接调用。
+
+### 发布资产指纹（与本轮重打产物字节一致）
+
+| 文件 | 大小 | SHA-256 |
+|---|---|---|
+| `WeakNet.exe` | 10987551 B | `eb8554391471fd6a542bd8eb9a70dd5ee9a360d06606fee308d496527e1bd204` |
+| `WeakNet.apk` | 250989 B | `595feadc6d788f2279a5b2febc977e5f9d78dcafeec99679b692e1bee866f1b2` |
+
+EXE 按 `docs/build.md` 三步重打（版本资源 → 构建清单 → PyInstaller spec），
+APK 按 `android/build.sh` 重打，内容指纹对 ZIP 条目解压字节计算 SHA-256。
+
+### 分层门禁（统一清单 `py -3 tools/check_all.py --list`）
+
+`--layer all` = local + java + artifact + mutation + release，**不含** perf / device。
+
+- `local` 16 项全过：行尾、Python 3.8 语法、ruff、bandit、5 契约、资产登记、
+  运行时打桩、崩溃一致性（23 场景）、keep-alive（KA-1~11）、关窗收尾（C1~C4）、
+  全量 pytest **1460 通过 / 2 跳过 / 24 选测跳过（309.33s）**，覆盖率 **93%**（门槛 90%）。
+- `java` 31 套纯 JDK 单测全过（新增 `_HttpInTest` 覆盖连续 `\r` 等 5 项）。
+- `artifact` 5 项全过：版本真值 18/18、EXE 行为 4/4、语义新鲜度、冒烟 7/7、
+  退出残留 W1~W5 **34/34**。关闭耗时本机实测 12.2~14.4s，**只记录不判定**：
+  它随负载波动，退出性能属于 perf 层，产物门禁只判进程退出、端口释放、代理还原、无孤儿。
+- `mutation` **102/112 = 91.1%**（无效 0，门槛 85），`invalid` 现在计为失败。
+- `release` 离线 R+L **14/14**；联网 A 与 strict 在 Release 发布前 SKIP，不算通过。
+
+本轮完整门禁最后一轮：`PASS 24 / FAIL 0 / SKIP 2`（跳过即上述联网两项）。
+
+### 真机与包体
+
+- Android 真机七相位参数采集 **50/50**（2026-12-14 14:15，APK 内容指纹
+  `2fa4c917...`，源站 mirror.nju.edu.cn；边界含 1e18、负数、abc、超限丢包、
+  delay-per-RTT、MTU、完整性与资源检查）。
+- 真实客户端穿代理 **6/6**（curl 常规 / Range / 分块 / POST / 限速生效 +
+  Edge headless 取页，2026-12-14 本轮实跑）。
+- device 层其余命令见 `--list`；本轮未把 perf / 20 分钟与 24 小时浸泡 / 真休眠
+  计入 `all`，不宣称这些层通过。iOS 与更多机型无设备条件，未做。
+
+### 本轮测试体系自身的修正
+
+- 崩溃注入替身的假注册表落盘加短重试：高负载下 `os.replace` 偶发失败曾让
+  「前置接管失败」被误报成产品缺陷，短重试不改变「每次写立刻落盘」的替身语义。
+- 退出残留看门狗在 12s 边界加 5s 确认窗：onefile 引导进程在负载高时会晚退出
+  几百毫秒，旧实现在边界处直接判残留（失败信息甚至打出「残留 []」）。
+  判定标准仍是进程必须真的全部消失，没有放宽成「超时也算过」。
+- 87 个 `_t_*.py` 全部有归宿（编排 / 复用 / 显式一次性探针），覆盖率排除项
+  更正为只排除非 Windows 守卫。
 
 ---
 
@@ -161,7 +217,7 @@
 ### 验证
 
 - pytest 全量 **1426 通过 / 2 跳过 / 24 选测跳过（303.02s）**，覆盖率 **93%**（`wn_serve.py` 0 未覆盖行）。
-- Java 纯 JDK **44/44**；真机（Android 13，`45EU65AQIR49PFD6`，v1.1.27/build 137）`-m device` **18/18**。
+- Java 纯 JDK **44/44**；真机（Android 13，`OPPO-PEYM00-TEST`，v1.1.27/build 137）`-m device` **18/18**。
 - APK 探针：`_t_apk_api` 16/16、`_t_apk_edge` 27/27、`_t_exit_residue_apk` 30/30、
   `_t_phone_tun_e2e` 13/13、`_t_phone_proxy_e2e` 19/19、`_t_apk_stab` 11/11、
   `_t_apk_tun_real` 12/12（NJU 镜像当日改为 302，默认镜像切换到 USTC 后重跑通过）。
@@ -336,7 +392,7 @@ spec hash 未变（`098a0fd5`）。
 
 - pytest 全量 **1366 通过 / 2 跳过 / 24 选测跳过**；生产模块覆盖率 **92.11%**
   （`weaknet.py` 93.13%、`weaknet_gui.py` 94.49%、`report_gen.py` 98.13%）。
-- 真机（Android 13，`45EU65AQIR49PFD6`，v1.1.25/build 135）：`-m device` **18 通过**。
+- 真机（Android 13，`OPPO-PEYM00-TEST`，v1.1.25/build 135）：`-m device` **18 通过**。
 - 产物级行为回归 **3/3**；真实客户端 curl **5/5**、Edge headless **6/6**；
   休眠/唤醒模拟 **7/7**；定点变异 **5/5 KILLED**。
 - 版本一致性 **16/16**；期望来源 **71 模块 / 2897 断言 / 20 镜像** 登记通过；
@@ -381,7 +437,7 @@ spec hash 未变（`098a0fd5`）。
 
 版本一致性 **16/16**；pytest 全量 **641 通过 / 0 失败 / 18 跳过**；Java 纯 JDK **29 套**连续 5 次全绿；跨端规格 **25/25**（含 Android 运行时）；API 契约 **16/16**；发布真值离线 **14/0**；期望来源 37 模块 / 1292 断言 / 19 镜像登记通过。
 
-真机（Android 13，`45EU65AQIR49PFD6`，安装 v1.1.24/build 134）：ProxyServer 数据面 **19/19**、代理路径 E2E **13/13**、tun 数据面 **12/12**、APK 边界 **27/27**、API 契约 **16/16**。辅助脚本 `_t_dev_install.py` 为 **11/13**：A-005-a 依赖 `run-as`，发布版 APK 不可调试故必然失败；A-001-b 的 `input tap` 在该 ROM 上被丢弃（`TouchStates: <no displays touched>`），接口路径 `/api/vpn` 已验证 `vpn_active=True` / `mtu_ready=True`。两项均为设备与构建形态限制，与本次改动无关（`_t_dev_install.py` / `MainActivity.java` / `VpnNetService.java` 未改）。
+真机（Android 13，`OPPO-PEYM00-TEST`，安装 v1.1.24/build 134）：ProxyServer 数据面 **19/19**、代理路径 E2E **13/13**、tun 数据面 **12/12**、APK 边界 **27/27**、API 契约 **16/16**。辅助脚本 `_t_dev_install.py` 为 **11/13**：A-005-a 依赖 `run-as`，发布版 APK 不可调试故必然失败；A-001-b 的 `input tap` 在该 ROM 上被丢弃（`TouchStates: <no displays touched>`），接口路径 `/api/vpn` 已验证 `vpn_active=True` / `mtu_ready=True`。两项均为设备与构建形态限制，与本次改动无关（`_t_dev_install.py` / `MainActivity.java` / `VpnNetService.java` 未改）。
 
 **CI 补记（2026-12-02 晚）**：`perf` 工作流 `lint-and-java` 的 ruff 步骤报 F811——
 `tests/test_unit_share.py` 里 `test_clean_name_strips_control_chars` 被重复定义两次（同一提交引入）。

@@ -13,6 +13,7 @@ kill 后什么都看不到。
 import json
 import os
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -38,8 +39,19 @@ class FileReg:
 
     def _dump(self):
         tmp = REG.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.values, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, REG)
+        data = json.dumps(self.values, ensure_ascii=False)
+        # Windows 上杀软/索引服务会短暂持有 .tmp 句柄，os.replace 偶发
+        # PermissionError（负载越高越常见），表现为「前置接管失败 ok=False」
+        # 而产品逻辑并没有错。短重试不改变「每次写立刻落盘」的替身语义。
+        for attempt in range(6):
+            try:
+                tmp.write_text(data, encoding="utf-8")
+                os.replace(tmp, REG)
+                return
+            except OSError:
+                if attempt == 5:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
 
     def query(self, _k, name):
         if name not in self.values:

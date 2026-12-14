@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# @probe: 事故期一次性复现脚本，场景已被正式 pytest 用例覆盖
 """跨端终验：X-001 参数一致性 / X-003 快照还原 / X-004 手机→PC 混推。"""
 import os
 import sys

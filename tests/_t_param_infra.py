@@ -44,15 +44,19 @@ PROBE = r"""#!/system/bin/sh
 H=$1; P=$2; N=${3:-1048576}; TAG=${4:-0}
 O=/data/local/tmp/wn_param_${TAG}.bin
 HDR=/data/local/tmp/wn_param_${TAG}.headers
-rm -f "$O" "$HDR"
+RAW=/data/local/tmp/wn_param_${TAG}.raw
+rm -f "$O" "$HDR" "$RAW"
 now() { read U _ < /proc/uptime; echo "$U" | awk -F. '{printf "%d", $1*1000 + substr($2 "00", 1, 3)}'; }
-size() { S=$(stat -c %s $O 2>/dev/null); echo ${S:-0}; }
+size() { S=$(stat -c %s $RAW 2>/dev/null); echo ${S:-0}; }
 S=$(now)
-curl --silent --show-error --fail --max-time 300 --http1.0 \
-    -H 'Host: @HOST@' --range "0-$((N-1))" \
-    -D "$HDR" -o "$O" "http://$H:$P@PATH@" 2>/dev/null &
+# 设备上没有 curl / TLS 客户端，只有 toybox nc。用 nc 手动构造 HTTP/1.0 + Range，
+# 原始响应（头+体）写 RAW；采样 RAW 增长画时间线；结束后按 \r\n\r\n 切分头体。
+# 与 _t_apk_tun_real.py 的 probe 同一套口径，避免再依赖设备 curl。
+SL="sleep 300.$$"
+{ printf 'GET @PATH@ HTTP/1.0\r\nHost: @HOST@\r\nUser-Agent: curl/8.0\r\nRange: bytes=0-%s\r\n\r\n' "$((N-1))"; $SL; } \
+  | timeout 300 nc $H $P > "$RAW" 2>/dev/null &
 BG=$!
-trap 'kill "$BG" 2>/dev/null; wait "$BG" 2>/dev/null' EXIT
+trap 'kill "$BG" 2>/dev/null; pkill -f "$SL" 2>/dev/null; wait "$BG" 2>/dev/null' EXIT
 trap 'exit 130' INT TERM HUP
 i=0; TF=0; last=-1
 while [ $i -lt 6000 ]; do
@@ -66,13 +70,23 @@ while [ $i -lt 6000 ]; do
 done
 E=$(now)
 kill $BG 2>/dev/null
+pkill -f "$SL" 2>/dev/null
 wait $BG 2>/dev/null
 EXIT=$?
 trap - EXIT
-last=$(size)
+# 头体分离：用 awk 找 \r\n\r\n 的字节偏移，tail 按字节切正文（不能用按行
+# 重组，ISO 二进制会被 awk 破坏）。状态行单独存 HDR 供 META 解析。
+HL=$(awk 'BEGIN{RS="\r\n\r\n"} NR==1{print length($0)+4; exit}' "$RAW" 2>/dev/null)
+STATUS=$(head -1 "$RAW" 2>/dev/null | awk '{print $2}')
+if [ -n "$HL" ] && [ "$HL" -gt 0 ]; then
+  tail -c +$((HL+1)) "$RAW" > "$O" 2>/dev/null
+else
+  : > "$O"
+fi
+echo "$STATUS" > "$HDR"
+last=$(stat -c %s "$O" 2>/dev/null); last=${last:-0}
 echo "TL $E $last"
 echo "BYTES $last $S $E $TF"
-STATUS=$(awk '/^HTTP\// {s=$2} END {print s}' "$HDR" 2>/dev/null)
 HASH=$(sha256sum "$O" 2>/dev/null | awk '{print $1}')
 echo "META ${STATUS:-0} ${EXIT:-124} ${HASH:-missing}"
 """.replace("@PATH@", T.URL_PATH).replace("@HOST@", T.HOST)

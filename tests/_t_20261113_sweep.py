@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# @probe: 需真机/adb，device 层手动执行
 """限速精度 vs 样本长度：确认 tun 路 4000 kbps 档「1 MB 测出 1.45x」是启动突发
 还是真超发。
 

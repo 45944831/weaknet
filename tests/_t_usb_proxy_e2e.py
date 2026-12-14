@@ -1,3 +1,4 @@
+# @probe: 历史一次性探针，验证的临时状态已清理；保留供事故复盘
 #!/usr/bin/env python3
 """USB 代理路径（任务 #5）：手机 -> adb reverse -> PC Windows 引擎(8888) -> PC HTTP 服务(9129)。
 

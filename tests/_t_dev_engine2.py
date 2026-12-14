@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# @probe: 依赖外网可达性，结果受网络噪声影响不进日常门禁
 """批次 2 补测：上行限速（重试）、丢包效果（改用吞吐对比）、airplane/dns_fail、统计。"""
 import os
 import sys

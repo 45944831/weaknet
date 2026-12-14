@@ -17,6 +17,9 @@ final class PortIdx {
 
     /** (srcPort, dstPort) -> [0, 65535] 槽位下标 */
     static int of(int srcPort, int dstPort) {
-        return (((srcPort & 0xFFFF) << 16) | (dstPort & 0xFFFF)) & 0xFFFF;
+        // 必须让 srcPort 参与折叠：先 `(src<<16)|dst` 再 `&0xFFFF` 等于只留
+        // dstPort，同一目的端口（443/53）的全部连接挤在一个槽里，快表退化。
+        // 乘 31 是廉价散列，让不同源端口落到不同槽，冲突仍由 sameFlow() 核对。
+        return ((srcPort & 0xFFFF) * 31 ^ (dstPort & 0xFFFF)) & 0xFFFF;
     }
 }

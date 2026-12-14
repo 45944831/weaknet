@@ -158,16 +158,27 @@ def _pid_alive(pid):
             return False
     try:
         import ctypes
-        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+        k = ctypes.windll.kernel32
+        # 句柄在 64 位上是 8 字节：不声明 restype 会被截成 32 位 int，
+        # 高 32 位丢失后 GetExitCodeProcess 失败 → 活进程被误判成已死，
+        # 多实例互斥锁形同虚设（另一个实例的接管会被当残留还原掉）。
+        k.OpenProcess.restype = ctypes.c_void_p
+        k.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        k.CloseHandle.restype = ctypes.c_int
+        k.CloseHandle.argtypes = [ctypes.c_void_p]
+        k.GetExitCodeProcess.restype = ctypes.c_int
+        k.GetExitCodeProcess.argtypes = [ctypes.c_void_p,
+                                         ctypes.POINTER(ctypes.c_ulong)]
+        h = k.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
         if not h:
             return False
         try:
             code = ctypes.c_ulong()
-            if not ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code)):
+            if not k.GetExitCodeProcess(h, ctypes.byref(code)):
                 return False
             return code.value == 259          # STILL_ACTIVE
         finally:
-            ctypes.windll.kernel32.CloseHandle(h)
+            k.CloseHandle(h)
     except Exception:
         return False
 
@@ -271,6 +282,32 @@ def sysproxy_owned():
     # 按全字段比对会把它误判成「已失效」，于是界面显示未接管、退出也不还原。
     keys = [n for n in SYSPROXY_REGS if n in written]
     return bool(keys) and all(_reg_same_after_refresh(cur, written, n) for n in keys)
+
+
+def sysproxy_owned_by_this_process():
+    """接管记录是不是**本进程**写的。
+
+    与 `sysproxy_owned()` 分工不同：那个判「注册表还等不等于我们写的值」，
+    用于界面显示与状态判断；这个判「记录归谁」，用于退出时该不该还原。
+
+    退出还原必须按后者。用户中途改了一个字段（比如手动加了个代理例外），
+    注册表已经不完全等于我们写的值，`sysproxy_owned()` 变 False，但那份
+    配置仍然是本进程接管的 —— 不还原就把他的网络留在 127.0.0.1:8888 这个
+    已经没人监听的死端口上。
+
+    反过来也成立：另一个实例写下的记录 PID 不是本进程，本进程退出时绝不能
+    替它还原（那会把对方正在用的接管拆掉）。
+    """
+    if sys.platform != "win32":
+        return False
+    st = _sysproxy_state_read()
+    if not st:
+        return False
+    try:
+        pid = int(st.get("pid") or 0)
+    except (TypeError, ValueError):
+        return False
+    return pid > 0 and pid == os.getpid()
 
 
 def _sysproxy_write(k, name, value):
@@ -494,7 +531,10 @@ def _stale_restore_fields(cur, st, keys):
     """
     written = st.get("written") or {}
     prev = st.get("prev") or {}
-    restore = [n for n in keys if _reg_same(cur, written, n)]
+    # 用 _reg_same_after_refresh 而不是 _reg_same：WinINET 刷新后会把我们
+    # 写进去的 AutoDetect 删掉，精确比较会认为「这个字段不是我们的」，
+    # 于是用户原本开着的 WPAD 永远不还原。
+    restore = [n for n in keys if _reg_same_after_refresh(cur, written, n)]
     server_foreign = (not _reg_same(cur, written, "ProxyServer")
                       and not _reg_same(cur, prev, "ProxyServer"))
     if server_foreign:
@@ -583,6 +623,14 @@ def release_stale_sysproxy(proxy_port=None):
         try:
             for n in restore:
                 _sysproxy_write(k, n, prev.get(n))
+            # 与 _sysproxy_release 同一套收尾：刷新会删掉 AutoDetect，用户原本
+            # 开着 WPAD 时必须在刷新之后写回，否则强杀重启一次就永久丢掉。
+            _notify_proxy_changed()
+            if "AutoDetect" in restore:
+                try:
+                    _sysproxy_write(k, "AutoDetect", prev.get("AutoDetect"))
+                except Exception as e:
+                    log("[WeakNet] 残留还原 AutoDetect 失败：%r" % (e,))
         except Exception as e:
             # 还原也可能失败（策略锁定）：记录保留，下次启动再试，
             # 不能删记录假装处理过。
@@ -594,7 +642,6 @@ def release_stale_sysproxy(proxy_port=None):
                 winreg.CloseKey(k)
             except Exception:
                 pass
-        _notify_proxy_changed()
         _sysproxy_state_clear()
         _sysproxy_lock_release()
         G.sysproxy_prev = None

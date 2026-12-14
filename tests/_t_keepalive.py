@@ -143,10 +143,17 @@ def api(path, data=None):
             return e.code, {}
 
 
-def proxy_request_lines(sock, lines, timeout=15):
+def proxy_request_lines(sock, lines, timeout=15, body=None):
     """经代理发一个请求，按响应 framing 精确读完整条响应后返回。
-    （原来是读到超时，每个请求白等 15s，还会干扰时序测量）"""
-    sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+    （原来是读到超时，每个请求白等 15s，还会干扰时序测量）
+
+    `body` 用于带体请求（如 POST）：源站是 HTTP/1.1 keep-alive，响应只有
+    Content-Length 不会关连接，读到 EOF 必然超时。必须按 framing 精确读。
+    """
+    raw = ("\r\n".join(lines) + "\r\n\r\n").encode()
+    if body:
+        raw += body
+    sock.sendall(raw)
     sock.settimeout(timeout)
     head = b""
     while b"\r\n\r\n" not in head:
@@ -271,14 +278,9 @@ def main():
     # ---- 3. 带体 POST 回退单请求路径 ----
     s = socket.create_connection(PROXY, timeout=15)
     body = b"hello-post-body"
-    s.sendall((f"POST {base}/post HTTP/1.1\r\nHost: 127.0.0.1:{SRV_PORT}\r\n"
-               f"Content-Length: {len(body)}\r\n\r\n").encode() + body)
-    buf = read_head(s)
-    while True:
-        d = s.recv(65536)
-        if not d:
-            break
-        buf += d
+    buf = proxy_request_lines(
+        s, [f"POST {base}/post HTTP/1.1", f"Host: 127.0.0.1:{SRV_PORT}",
+            f"Content-Length: {len(body)}"], body=body)
     rec("KA-4 POST 带体回退路径回声正确", body in buf and b"200" in buf,
         f"{len(buf)}B")
     s.close()
@@ -390,9 +392,12 @@ def main():
 
     n_ok = sum(1 for r in RESULTS if r["ok"])
     print(f"\n===== keep-alive 定向：{n_ok}/{len(RESULTS)} 通过 =====", flush=True)
-    with open("_t_keepalive.json", "w", encoding="utf-8") as f:
+    out = os.path.join(ROOT, "_tmp", "_t_keepalive.json")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, "w", encoding="utf-8") as f:
         json.dump(RESULTS, f, ensure_ascii=False, indent=1)
+    return 0 if n_ok == len(RESULTS) else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

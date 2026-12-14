@@ -68,6 +68,14 @@ if IS_WIN:
         wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
     _kernel32.CloseHandle.restype = wt.BOOL
     _kernel32.CloseHandle.argtypes = [wt.HANDLE]
+    # 快照句柄同样是 64 位：不声明 restype 会被截成 32 位 int，高 32 位丢了
+    # 之后 Process32FirstW 直接失败，表现为「进程名一个都查不到」。
+    _kernel32.CreateToolhelp32Snapshot.restype = wt.HANDLE
+    _kernel32.CreateToolhelp32Snapshot.argtypes = [wt.DWORD, wt.DWORD]
+    _kernel32.Process32FirstW.restype = wt.BOOL
+    _kernel32.Process32FirstW.argtypes = [wt.HANDLE, ctypes.c_void_p]
+    _kernel32.Process32NextW.restype = wt.BOOL
+    _kernel32.Process32NextW.argtypes = [wt.HANDLE, ctypes.c_void_p]
 
     class _MIB_TCPROW_OWNER_PID(ctypes.Structure):
         _fields_ = [("dwState", wt.DWORD), ("dwLocalAddr", wt.DWORD),

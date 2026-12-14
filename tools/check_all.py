@@ -20,7 +20,7 @@
               + 全量 pytest（带覆盖率与 90% 门槛）。无设备、无网络、无产物，
               这是日常改动的「全量」，CI 必过。2026-12-12 补齐了原先漏编排的
               Python 3.8 语法、崩溃一致性探针、覆盖率门槛三项。
-* java       Java 纯 JDK 单测（44 项）：CI lint-and-java 必过，本地用 tools/check_java.py
+* java       Java 纯 JDK 单测：CI lint-and-java 必过，本地用 tools/check_java.py
               包装（WN_JW_OUT 指向专用空目录绕开沙箱删除拦截）。需 JDK + android.jar。
 * artifact   产物门禁：版本号 --require-artifacts + EXE 行为 + EXE 语义新鲜度 + EXE 冒烟。
               **需先按 docs/build.md 重打 EXE**（源码改了不重打必然红）。
@@ -73,24 +73,34 @@ LAYERS = {
         ("ruff 静态检查", ["-m", "ruff", "check", "."]),
         ("bandit 安全扫描", ["-m", "bandit", "-c", "bandit.yaml", "-r", ".", "-q"]),
         ("期望来源登记", ["tests/_t_expect.py", "--list"]),
+        # 测试资产登记：杜绝「写了 _t_*.py 但永不在执行链」的死测试。
+        # 每个 _t_*.py 必须被本文件编排、被 import 复用、或显式 @probe 标注。
+        ("测试资产登记（防死测试）", ["tests/_t_inventory.py"]),
         ("版本四处真值", ["tests/_t_version.py"]),
         ("双端规格一致", ["tests/_t_spec_parity.py"]),
         ("双端 API 契约", ["tests/_t_api_parity.py"]),
         ("职责块/打桩归属", ["tests/_t_split_ready.py"]),
         ("职责块门禁自检", ["tests/_t_split_ready.py", "--self"]),
         ("运行时打桩一致", ["tests/_t_patch_runtime.py"]),
-        ("崩溃一致性（20 场景）", ["tests/_probe_crash.py"]),
+        ("崩溃一致性（23 场景）", ["tests/_probe_crash.py"]),
+        # keepalive / 关窗收尾：审计确认这两个脚本写了却从未进执行链，
+        # 补跑后分别 11/11 与 15/15 通过，纳入日常门禁防止回归。
+        ("keep-alive 定向（KA-1~11）", ["tests/_t_keepalive.py"]),
+        ("关窗收尾（C1~C4）", ["tests/_t_close_states.py"]),
         ("全量 pytest + 覆盖率（门槛 90）",
          ["-m", "pytest", "--cov", "--cov-report=term-missing", "--cov-fail-under=90"]),
     ],
     "java": [
-        ("Java 纯 JDK 单测（44 项）", ["tools/check_java.py"]),
+        ("Java 纯 JDK 单测", ["tools/check_java.py"]),
     ],
     "artifact": [
         ("产物版本真值", ["tests/_t_version.py", "--require-artifacts"]),
         ("EXE 产物行为", ["tests/_t_exe_behavior.py"]),
         ("EXE 语义新鲜度", ["tests/_t_exe_fresh.py"]),
         ("EXE 冒烟（无控制台/GUI/控制口）", ["tests/_t_exe_smoke.py"]),
+        # 退出残留 W1~W5：会启动真 EXE 并临时接管系统代理（脚本内自行还原），
+        # 因此只在 artifact 层跑，不进 local。审计确认此前从未执行。
+        ("退出残留（W1~W5，接管/端口/进程）", ["tests/_t_exit_residue_win.py"]),
     ],
     "mutation": [
         ("变异测试（门槛 85）", ["tests/_t_mutation.py", "--min-score", "85"]),
@@ -140,6 +150,11 @@ def build_env():
     tmp = ROOT / "_tmp" / "pytest_env"
     tmp.mkdir(parents=True, exist_ok=True)
     env["TMPDIR"] = env["TEMP"] = env["TMP"] = str(tmp)
+    # coverage 启动时会删除上一轮的 `.coverage`（file_be_gone），仓库根如果
+    # accumulate 了多个数据文件，单次删除会触发本机安全钩子的批量删除拦截，
+    # 把 rc=0 改成 rc=1（测试全过却判 FAIL，与 pytest 的 basetemp 问题同源）。
+    # 固定到项目内唯一文件，既隔离系统 temp，也不在根目录堆积。
+    env["COVERAGE_FILE"] = str(tmp / "coverage_data")
     return env
 
 
@@ -281,6 +296,8 @@ def main():
         steps = list(LAYERS.get(layer, []))
         for name, argv, flag, reason in CONDITIONAL.get(layer, []):
             if flag == "online" and args.online:
+                if args.no_proxy:
+                    argv = list(argv) + ["--no-proxy"]
                 steps.append((name, argv))
             elif flag == "strict" and args.strict:
                 if args.no_proxy:

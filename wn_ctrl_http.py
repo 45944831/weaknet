@@ -11,7 +11,8 @@ MAX_HEADER_LINES = 100
 
 REASON = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found",
           405: "Method Not Allowed", 408: "Request Timeout", 409: "Conflict",
-          413: "Payload Too Large", 431: "Request Header Fields Too Large",
+          413: "Payload Too Large", 429: "Too Many Requests",
+          431: "Request Header Fields Too Large",
           501: "Not Implemented"}
 
 
@@ -70,7 +71,9 @@ async def read_http_request(reader, max_body, header_timeout=10.0, body_timeout=
     if headers.get("transfer-encoding"):
         raise HttpError(400, "chunked not supported")
     raw_cl = headers.get("content-length", "0").strip()
-    if not raw_cl.isdigit():          # 含负数、非数字；这两种都按坏请求处理
+    # isascii() 不能省：str.isdigit() 对全角数字（"１２"）也返回 True，
+    # 但 int() 会抛 ValueError，直接把连接打成未捕获异常。
+    if not (raw_cl.isascii() and raw_cl.isdigit()):
         raise HttpError(400, "bad content-length")
     cl = int(raw_cl)
     if cl > max_body:
@@ -105,7 +108,8 @@ def _ctrl_host_is_loopback(host):
             # `[::1]evil]`（拼接）与 `[::1]:8899extra`（端口后带垃圾）都必须拒 ——
             # 后者曾被放行：只看 rest 是否以 ":" 开头，等于承认 `:8899extra`
             # 是一个端口。安全判定只收不放。
-            if not rest.startswith(":") or not rest[1:].isdigit():
+            if not rest.startswith(":") or not (rest[1:].isascii()
+                                                 and rest[1:].isdigit()):
                 return False
         try:
             return ipaddress.ip_address(h[1:end]).is_loopback

@@ -30,8 +30,11 @@ from _device_awake import keep_awake  # noqa: E402
 from live.measurement import steady_rate  # noqa: E402
 
 ADB = os.environ.get('WEAKNET_ADB', r'C:\Program Files (x86)\Android\android-sdk\platform-tools\adb.exe')
-SERIAL = os.environ.get('ANDROID_SERIAL', '45EU65AQIR49PFD6')
-PC = '192.168.1.49'
+# 真机标识只从环境变量取：仓库里不再留具体设备的序列号与内网 IP。
+# 这两个值是历史审计报告 H12 点名的隐私残留，缺失时必须显式告知而不是
+# 偷偷用某台设备的旧地址 —— 否则脚本会在别的机器上连一台不存在的手机。
+SERIAL = os.environ.get('ANDROID_SERIAL', '')
+PC = os.environ.get('WEAKNET_PC_IP', '')
 OUT = ROOT / '_tmp' / 'e2e_20261210'
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 ROWS, RAW = [], {}
@@ -461,4 +464,7 @@ if __name__ == '__main__':
     parser.add_argument('--phase', choices=['exe', 'phone', 'probe', 'all'], default='all')
     parser.add_argument('--seconds', type=int, default=180)
     ARGS = parser.parse_args()
+    if ARGS.phase in ('phone', 'probe', 'all') and not (SERIAL and PC):
+        parser.error("真机阶段必须设置 ANDROID_SERIAL 与 WEAKNET_PC_IP 环境变量"
+                     "（仓库不再内置任何设备的序列号/内网地址）")
     raise SystemExit(main())

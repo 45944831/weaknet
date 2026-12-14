@@ -180,6 +180,14 @@ class ShareMixin:
         """重画三个列表（设备 / 我的环境 / 收件箱）"""
         if getattr(self, "share_win", None) is None:
             return
+        # 每次重画都会再排一个 3s 定时器；不先取消上一个，手动刷新和自动
+        # 刷新就会各自排一个，数量指数增长（审计② M5）。
+        try:
+            if getattr(self, "share_after", None):
+                self.share_win.after_cancel(self.share_after)
+        except Exception:
+            pass
+        self.share_after = None
         now = time.time()
         # 三个列表都会重建，而窗口里每 3 秒自动刷新一次 —— 不把「选了谁」按 id 存下来
         # 再回填，用户刚勾好的设备/环境就会被下一次刷新冲掉（表现为点了推送没反应）

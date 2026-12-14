@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# @probe: 需真机/adb，device 层手动执行
 """APK 并发 / 场景反复切换 / 长稳 三项压测（真机代理路径）。
 
 并发用设备内并行脚本（_wn_par.sh）：从 PC 并发调 adb shell 会被 adb 串行化，

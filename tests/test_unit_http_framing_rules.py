@@ -210,3 +210,64 @@ def test_rewrite_origin_drops_cl_when_te_present():
     assert b"content-length" not in low
     assert b"expect" not in low
     assert b"transfer-encoding: chunked" in low
+
+
+# ------------------------------------------- 变异测试幸存者补测（2026-12-14）
+#
+# 变异跑分 101/114=88.6%，13 个幸存者里有 5 个是真缺口（其余为等价变异）：
+#   _hdr_get:41/42、_req_framing_error:161、_rewrite_origin_request:18 都是
+#   `split(b":", 1)` 的 maxsplit 1→2，_resp_frame:94 的 `status != 101`。
+# 共同点是现有断言的输入里「头值不含冒号」「状态没取 101 这个边界」，
+# 于是把分隔参数改错、101 边界挪走都照样绿。这里补针对性输入。
+
+
+def test_hdr_get_value_with_colon_keeps_entire_value():
+    """头值本身含冒号时，必须只按第一个冒号切分，值要保留后面的冒号。
+
+    `h.split(b":", 1)` 的 maxsplit 改成 2 后，`Host: [::1]:8080` 的值
+    会从 `[::1]:8080` 变成 `[` —— 这里钉住完整值，杀掉这个幸存变异。
+    """
+    hs = [b"Host: [::1]:8080\r\n", b"Date: Wed, 21 Oct 2015 07:28:00 GMT\r\n"]
+    assert W._hdr_get(hs, b"host") == b"[::1]:8080"
+    assert W._hdr_get(hs, b"date") == b"Wed, 21 Oct 2015 07:28:00 GMT"
+
+
+def test_hdr_get_no_colon_returns_none():
+    """无冒号的头行不能抛 IndexError，也不能被当成目标头返回。"""
+    assert W._hdr_get([b"garbage-no-colon\r\n"], b"garbage-no-colon") is None
+    assert W._hdr_get([b"Host: example.com\r\n"], b"host") == b"example.com"
+
+
+def test_req_te_with_semicolon_param_and_colon_in_value():
+    """TE 值带参数且含冒号时，仍按第一个冒号切名字、按分号切参数。"""
+    err = W._req_framing_error(
+        [b"Transfer-Encoding: gzip; q=1:2, chunked\r\n"])
+    # 最后一项是 chunked → 合法；maxsplit 改错会让 last 变成带冒号的残片 → 误报
+    assert err is None
+
+
+def test_rewrite_origin_preserves_header_value_with_colon():
+    """改写请求时，头值里的冒号不能被切掉（Host 带 IPv6 端口）。"""
+    out = W._rewrite_origin_request(
+        "GET", "/", [b"Host: [::1]:8080\r\n", b"X-Trace: a:b:c\r\n"])
+    assert b"host: [::1]:8080" in out.lower()
+    assert b"x-trace: a:b:c" in out.lower()
+
+
+def test_switching_protocols_101_is_nobody_not_interim():
+    """101 是协议切换边界：必须 nobody（裸流），不能落进 1xx interim 分支。
+
+    `_resp_frame` 的 `status != 101` 改成 `!= 102` 后，101 会命中 interim，
+    调用方转发完就去等下一个请求，WebSocket 连接从此错位。
+    """
+    assert W._resp_frame(101, [], "GET") == ("nobody", 0)
+    # 相邻的 102 Processing 是普通 1xx interim，与 101 形成对照
+    assert W._resp_frame(102, [], "GET") == ("interim", 0)
+
+
+def test_all_non_cl_modes_report_zero_length_including_101_and_chunked():
+    """补全 `test_non_cl_modes_report_zero_length`：101 / chunked / TE+CL 分支的
+    长度也必须是 0（这几个 `return ..., 0` 的 0→1 变异此前幸存）。"""
+    assert W._resp_frame(101, [], "GET") == ("nobody", 0)
+    assert W._resp_frame(200, [b"Transfer-Encoding: chunked\r\n"], "GET") == ("chunked", 0)
+    assert W._resp_frame(200, [b"Transfer-Encoding: gzip\r\n"], "GET") == ("eof", 0)

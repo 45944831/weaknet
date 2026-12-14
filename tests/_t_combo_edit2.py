@@ -1,3 +1,4 @@
+# @probe: 需真实 GUI 窗口/人工交互，属界面手工回归
 import os
 import sys
 

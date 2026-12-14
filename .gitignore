@@ -16,6 +16,9 @@ _build_gui/
 _build_cli/
 _build/
 *.spec
+# 例外：正式打包 spec 是 product_manifest.packaged_sources() 的必需输入。
+# 被 *.spec 屏蔽会让干净签出打不出 EXE（本地因文件在手永远绿）。
+!packaging/WeakNet.spec
 
 # ===== 本地自测脚本与调试截图（开发期临时物，不入库）=====
 # 例外：tests/ 下的是正式回归资产（跨版本复用的验收脚本），必须入库。

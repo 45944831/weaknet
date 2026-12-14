@@ -42,6 +42,19 @@ def test_custom_all_zero_is_named_direct_connection(cb):
     assert any("直连（不限制）" in m for m in st["events"]), st["events"]
 
 
+def test_custom_apply_only_loss_down_is_not_named_direct(cb):
+    """只填下行丢包也必须有弱网名，不能漏判成「直连（不限制）」。
+
+    回归审计② M5：`apply_custom` 原用手写字段列表判直连，漏了
+    `loss_down_pct` / `loss_up_pct` / `jitter_ms` / `reorder_pct`。改用
+    `W.has_limits` 统一口径后，这四项任一非 0 都算真的在限流。
+    """
+    st = _step(cb, "custom_apply_only_loss_down")
+    assert "自定义" in st["name"], st
+    assert "直连（不限制）" not in st["name"], \
+        "只设了 loss_down_pct=15 却被标成直连：%r" % st["name"]
+
+
 def test_custom_apply_does_not_touch_live_params_while_stopped(cb):
     """没开限速时点「应用」只记下参数：替用户开始测试，流量会在他没点头时被限住。"""
     st = _step(cb, "custom_apply_values")

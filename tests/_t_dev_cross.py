@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# @probe: 事故期一次性复现脚本，场景已被正式 pytest 用例覆盖
 """真机批次 5：跨端共享 L4（Windows ↔ Android，真实局域网 HTTP）。
 
 环境事实：PC <PC_IP> / 手机 <PHONE_IP>，跨网段路由可达但广播不通。

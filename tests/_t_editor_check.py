@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# @probe: 事故期一次性复现脚本，场景已被正式 pytest 用例覆盖
 """打开「我的弱网组合」编辑器并截图，用于目检排版。
 
 ColorOS 的 uiautomator dump 不可靠（返回的控件树残缺），

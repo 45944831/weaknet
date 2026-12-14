@@ -55,9 +55,22 @@ def test_stop_watch_requires_serial(fake):
 
 
 def test_stop_watch_reports_adb_error(fake):
-    fake.fail_on["shell sh -c"] = up.AdbError("adb 断了")
+    fake.fail_on["shell p=$(cat"] = up.AdbError("adb 断了")
     res = up.stop_watch("adb", SERIAL)
     assert res["ok"] is False and "adb 断了" in res["msg"]
+
+
+def test_stop_watch_passes_one_command_to_device_shell(fake):
+    """不能套 `sh -c`：adb 会把 shell 之后的参数按空格拼成一条命令交给设备 sh，
+    `sh -c p=$(cat ...)` 里的赋值只活在内层短命 sh 中，外层 `if [ -n "$p" ]`
+    读到的 $p 恒为空 —— 守护进程永远杀不掉。"""
+    up.stop_watch("adb", SERIAL)
+    shells = [c for c in fake.calls if c[:3] == ["-s", SERIAL, "shell"]]
+    assert shells, fake.calls
+    tail = shells[-1][3:]
+    assert len(tail) == 1, "shell 后应只有一条完整命令，实际：%r" % (tail,)
+    assert "wn_proxy_watch" in tail[0]
+    assert "case \"$p\" in" in tail[0], "pid 必须做纯数字校验再进 /proc/$p"
 
 
 def test_status_reports_reverse_and_proxy(fake):

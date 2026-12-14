@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
+# @probe: 历史一次性探针，验证的临时状态已清理；保留供事故复盘
 """弱网组合 HTTP 控制接口测试（Windows 端）。
 
 背景：这轮把「弱网组合」补到了 Android 端已有的 /api/combos、/api/combo、

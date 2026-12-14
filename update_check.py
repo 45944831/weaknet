@@ -52,7 +52,17 @@ def safe_page_url(url):
         return PAGE_LATEST
     if port is not None and not (0 < port <= 65535):
         return PAGE_LATEST
-    if p.scheme == "https" and host in ALLOWED_PAGE_HOSTS and port in (None, 443):
+    # 只认本仓库路径：仅校验 github.com 域名时，`github.com/别人的仓库/releases/...`
+    # 也会被放行 —— 顶栏「有新版本」点下去跳到别人的页面，属于钓鱼面。
+    raw = str(url or "")
+    if any(ch.isspace() or ord(ch) < 0x20 for ch in raw):
+        return PAGE_LATEST
+    path = p.path or ""
+    prefix = "/%s/%s/" % (OWNER, REPO)
+    if (p.scheme == "https" and host in ALLOWED_PAGE_HOSTS
+            and port in (None, 443)
+            and path.startswith(prefix)
+            and ".." not in path and "\\" not in path):
         return url
     return PAGE_LATEST
 

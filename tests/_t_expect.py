@@ -63,6 +63,13 @@ TAGS = {
 
 # 文件 → 该文件期望值的依据。新增测试文件必须在这里登记。
 SOURCES = {
+    # perf 档的 5 个用例：真值来自统计口径（中位数/p95、接收端计数）与
+    # 实测事故复盘，不是从被测实现抄来的常量。
+    "perf/test_baseline.py": ["数学真值", "产品决策"],
+    "perf/test_collect_quality.py": ["实测真值", "数学真值"],
+    "perf/test_iperf_extract.py": ["实测真值", "产品决策"],
+    "perf/test_slow_callbacks.py": ["产品决策", "实测真值"],
+    "perf/test_soak_baseline.py": ["实测真值", "产品决策"],
     "test_live_measurement.py": ["数学真值", "实测真值"],
     "test_repair_accounting.py": ["产品决策", "RFC 9112 §3.2.2"],
     "test_repair_store.py": ["产品决策", "平台真值"],
@@ -165,6 +172,8 @@ SOURCES = {
     "test_report_e2e_numbers.py": ["实测真值", "管线回显"],
     "test_report_render_log.py": ["实测真值", "文案快照", "产品决策"],
     "test_security_manifest.py": ["android/AndroidManifest.xml", "RFC 3986 §3.2.2", "产品决策"],
+    # 隐私红线（产品决策）：真机序列号与设备地址不得进仓库，只认环境变量。
+    "test_security_redaction.py": ["产品决策"],
     "test_unit_combo_guard.py": ["产品决策"],
     "test_unit_defaults.py": ["spec/spec.json", "跨端对拍"],
     "test_unit_delayline.py": ["实测真值", "现状契约"],
@@ -179,6 +188,8 @@ SOURCES = {
     "test_unit_no_proxy_auth.py": ["产品决策"],
     "test_unit_op_sequences.py": ["产品决策"],
     "test_unit_profile.py": ["spec/spec.json"],
+    # 构建输入清单的真值就是文件系统本身；「缺一项就打不出包」是产品决策。
+    "test_unit_product_manifest.py": ["平台真值", "docs/build.md"],
     "test_unit_release_truth.py": ["tests/_t_release.py", "产品决策"],
     "test_unit_session.py": ["产品决策", "docs/verification.md"],
     "test_unit_share.py": ["spec/spec.json", "产品决策"],
@@ -472,7 +483,10 @@ def check(verbose=False, tests_dir=None, sources=None, mirrors=None,
     mirrors = MIRRORS if mirrors is None else mirrors
     formulas = FORMULAS if formulas is None else formulas
 
-    tests = sorted(p.name for p in tests_dir.glob("test_*.py"))
+    # 递归扫描：tests/perf/ 下的 5 个用例同样是正式回归资产，
+    # 只 glob 顶层会让它们长期逃过「期望从哪来」的检查。
+    tests = sorted(p.relative_to(tests_dir).as_posix()
+                   for p in tests_dir.rglob("test_*.py"))
     # X1 覆盖
     for fn in tests:
         if fn not in sources:

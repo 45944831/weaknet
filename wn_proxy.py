@@ -84,7 +84,7 @@ async def _proxy_apply_faults(writer, prof, target):
         if not await SC.nap(600, G.gen):
             return None
         prof = G.profile
-        log_event("config", "黑洞解除，恢复处理：" + target[:40])
+        log_event("config", "黑洞解除，恢复处理：" + _redact_url(target)[:40])
     # DNS 故障只影响需要解析域名的连接；IP 字面量不经过 DNS。
     if (prof["dns_fail_pct"] and not _is_ip_literal(_target_host(target))
             and random.random() * 100 < prof["dns_fail_pct"]):
@@ -94,6 +94,32 @@ async def _proxy_apply_faults(writer, prof, target):
         log_event("dns", "模拟 DNS 故障：" + _redact_url(target)[:80])
         return None
     return prof
+
+
+async def _resolve_or_reject(writer, host, port, label):
+    """解析转发目标；被拒回 403、解析失败回 502，两种情况都返回 None。
+
+    两个建连分支（CONNECT 隧道 / 绝对地址 HTTP）共用同一套判定，
+    避免只修好其中一条。
+    """
+    try:
+        return await H.resolve_proxy_target(host, port)
+    except H.TargetRejected as e:
+        log_event("reject", "拒绝转发（解析后命中本机）：%s（%s）" % (label, e))
+        try:
+            writer.write(UPSTREAM_403)
+            await writer.drain()
+        except Exception:
+            pass
+        return None
+    except OSError as e:
+        log_event("error", "%s 目标解析失败：%s" % (label, e))
+        try:
+            writer.write(UPSTREAM_502)
+            await writer.drain()
+        except Exception:
+            pass
+        return None
 
 
 async def _proxy_connect_tunnel(ctx, reader, writer, target, prof):
@@ -113,9 +139,12 @@ async def _proxy_connect_tunnel(ctx, reader, writer, target, prof):
         except Exception:
             pass
         return False
+    ip = await _resolve_or_reject(writer, host, port, label)
+    if ip is None:
+        return False
     try:
         s_reader, s_writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port), timeout=15)
+            asyncio.open_connection(ip, port), timeout=15)
     except Exception as e:
         try:
             writer.write(UPSTREAM_502)
@@ -162,9 +191,12 @@ async def _proxy_absolute_http(ctx, reader, writer, method, target, headers,
         except Exception:
             pass
         return False
+    ip = await _resolve_or_reject(writer, host, port, label)
+    if ip is None:
+        return False
     try:
         s_reader, s_writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port), timeout=15)
+            asyncio.open_connection(ip, port), timeout=15)
     except Exception as e:
         try:
             writer.write(UPSTREAM_502)

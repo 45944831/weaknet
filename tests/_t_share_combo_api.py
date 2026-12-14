@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# @probe: 历史一次性探针，验证的临时状态已清理；保留供事故复盘
 """环境共享 + 弱网组合 的接口层自检（Windows 端 /api/push、/api/inbox、/api/inbox/resolve）。
 
 单机进程模拟两台机器：靠切换 _preset_files 指向的存储文件来隔离 A 侧 / B 侧。

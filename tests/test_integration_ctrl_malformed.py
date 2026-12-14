@@ -36,6 +36,31 @@ def test_malformed_request_is_rejected(engine, name, payload, want):
     assert _code(_raw_http(engine, payload)) == want, name
 
 
+def test_non_ascii_digit_content_length_rejected(engine):
+    """`①` 能过 str.isdigit()，但 int() 抛 ValueError —— 必须回 400，不能崩断。
+
+    这是 isascii() 存在的理由：只判 isdigit() 时，一个畸形头就能把连接打成
+    未捕获异常。
+    """
+    payload = ("POST /api/profile HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+               "Content-Length: ①\r\n\r\n").encode("utf-8")
+    assert _code(_raw_http(engine, payload)) == 400
+
+
+def test_push_with_array_body_returns_400(engine):
+    """`[]` 是合法 JSON 但没有 .get()：解析后必须按空对象处理，回 400 而不是崩断。"""
+    payload = (b"POST /api/push HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+               b"Content-Length: 2\r\n\r\n[]")
+    assert _code(_raw_http(engine, payload)) == 400
+
+
+def test_inbox_resolve_with_null_body_does_not_crash(engine):
+    """`null` 同理：/api/inbox/resolve 要正常回包，不能抛 AttributeError。"""
+    payload = (b"POST /api/inbox/resolve HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+               b"Content-Length: 4\r\n\r\nnull")
+    assert _code(_raw_http(engine, payload)) == 200
+
+
 def test_oversized_header_line_rejected(engine):
     pad = b"X-Pad: " + b"a" * (17 * 1024) + b"\r\n"
     raw = _raw_http(engine, b"GET /api/status HTTP/1.1\r\nHost: 127.0.0.1\r\n"

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# @probe: 需真实 GUI 窗口/人工交互，属界面手工回归
 """Tk Text 控件会不会把「·」甩到单独一行（组合说明页用 Text，不是 Label）
 
 Text 也有 wrap="word"，断行点跟 Label 一样是空格。

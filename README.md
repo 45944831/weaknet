@@ -14,13 +14,16 @@
 > 不用改代码、不用装抓包工具，整台手机立刻进入该网络环境。限速、延迟、丢包参数实时可调，停止后网络瞬间恢复。
 > Windows EXE 与 Android App 操作一致；也能给**没装 App 的手机**做弱网（见[USB 手机弱网](#usb-手机弱网手机免装-app)）。
 
-**v1.1.28** · Windows（EXE） · Android 7.0+ · [下载最新版](https://github.com/45944831/weaknet/releases/latest)
+**v1.1.29** · Windows（EXE） · Android 7.0+ · [下载最新版](https://github.com/45944831/weaknet/releases/latest)
 
-> **v1.1.28**：工程化与测试可信度版本，**产品行为不变**。新增分层「全量」门禁入口 `tools/check_all.py`
-> （local / java / artifact / mutation / perf / release / device 七层，`--list` 是唯一可执行清单），
-> 补齐原先「CI 在跑、本地全量不跑」的 5 类门禁：Python 3.8 语法兼容、崩溃一致性探针、
-> 覆盖率门槛 90%、Java 纯 JDK 44 项、性能门禁。修复 perf 测试每次重写已跟踪归档并写成 CRLF
-> 的仓库污染问题。规格 hash 不变（`098a0fd5`），弱网开启/控制**未增加任何访问码或鉴权**。
+> **v1.1.29**：审计缺陷修复版（build 139）。修复代理目标 DNS 解析型回环绕过、控制口畸形
+> `Content-Length` / JSON 崩溃、更新链接可被指向他人仓库；修复 64 位句柄截断造成的进程误判、
+> 退出时系统代理残留与 WPAD 丢失、USB 守护进程杀不掉与断开顺序导致的断网、延时队列满队误杀连接；
+> Android 侧修复畸形 IP/TCP 头与 MSS 越界读取、UDP 缓冲超出 MTU、连续 `\r` 拖死读循环、
+> 源端口不参与散列导致快表退化；GUI 修复共享页定时器叠加与单设丢包被误判直连。
+> 测试体系新增资产登记门禁，把 keepalive / 关窗收尾 / 退出残留纳入执行链，变异分数 91.1%，
+> 全仓敏感信息脱敏，打包 spec 显式入库。规格 hash 不变（`098a0fd5`），
+> 弱网开启/控制**未增加任何访问码或鉴权**。
 >
 > 历次版本的变更说明与实测数据见 [Releases](https://github.com/45944831/weaknet/releases) 与[验证记录](docs/verification.md)。
 
@@ -48,10 +51,10 @@
 
 | 文件 | 平台 | 大小 | SHA-256（前 16 位，发布资产） |
 |---|---|---|---|
-| [`WeakNet.exe`](https://github.com/45944831/weaknet/releases/download/v1.1.28/WeakNet.exe) | Windows GUI，免装 Python，无 DOS 黑框 | 10.48 MB | `8c3c6c9acfbda749` |
-| [`WeakNet.apk`](https://github.com/45944831/weaknet/releases/download/v1.1.28/WeakNet.apk) | Android 7.0+ | 245 KB | `2fa4c91710dbc185` |
+| [`WeakNet.exe`](https://github.com/45944831/weaknet/releases/download/v1.1.29/WeakNet.exe) | Windows GUI，免装 Python，无 DOS 黑框 | 10.48 MB | `eb8554391471fd6a` |
+| [`WeakNet.apk`](https://github.com/45944831/weaknet/releases/download/v1.1.29/WeakNet.apk) | Android 7.0+ | 245 KB | `595feadc6d788f22` |
 
-> 上表是 **Releases v1.1.28 发布资产**的指纹，由 `tests/_t_release.py --strict` 从 Release API
+> 上表是 **Releases v1.1.29 发布资产**的指纹，由 `tests/_t_release.py --strict` 从 Release API
 > 取回字节数与 SHA-256 逐项比对。发布资产即本次本机构建并过了产物层的同一份文件，字节一致
 > （每次重打都会变，见 [验证记录](docs/verification.md)）。校验下载完整性时只与 Release 页
 > 公布的值比对，不要拿后来重打的值套发布资产。
@@ -62,16 +65,16 @@
 <summary>完整 SHA-256</summary>
 
 ```text
-8c3c6c9acfbda749be2e3553ea4476832a2059ff7a6cf3a17618cfd1a23f49e4  WeakNet.exe
-2fa4c91710dbc1856f71c247beb1235d0fc8a97d7a588fde965c386cc37929a9  WeakNet.apk
+eb8554391471fd6a542bd8eb9a70dd5ee9a360d06606fee308d496527e1bd204  WeakNet.exe
+595feadc6d788f2279a5b2febc977e5f9d78dcafeec99679b692e1bee866f1b2  WeakNet.apk
 ```
 
-以上两项是 Releases v1.1.28 **发布资产**的完整指纹，与本机重打产物（见验证记录）不同。
+以上两项是 Releases v1.1.29 **发布资产**的完整指纹，与本机重打产物（见验证记录）不同。
 
 </details>
 
 > GitHub 下载慢时可在链接前加 `https://ghfast.top/` 走镜像，例如
-> `https://ghfast.top/https://github.com/45944831/weaknet/releases/download/v1.1.28/WeakNet.exe`。
+> `https://ghfast.top/https://github.com/45944831/weaknet/releases/download/v1.1.29/WeakNet.exe`。
 
 ## 快速开始
 

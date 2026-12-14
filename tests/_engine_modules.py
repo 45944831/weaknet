@@ -136,7 +136,7 @@ BLOCKS = [
     ("L5 控制 HTTP 编解码", "HttpError", "wn_ctrl_http.py",
      "HTTP framing、JSON 响应与来源校验，无运行状态"),
     ("L5 控制路由服务", "ctrl_host_ok", "wn_ctrl_api.py",
-     "控制口请求解析、_route 路由表、30 个 _h_* 处理函数、handle_ctrl"),
+     "控制口请求体解析、_route 路由表、30 个 _h_* 处理函数、handle_ctrl"),
     ("L5 入口 serve/main", "serve", "wn_serve.py",
      "serve 启动、慢回调探针、main 入口（__main__ 留门面）"),
 ]

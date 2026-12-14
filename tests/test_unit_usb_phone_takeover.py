@@ -68,6 +68,29 @@ def test_restore_proxy_clears_when_there_was_none(fake):
     assert up.cleared(fake.proxy.get("http_proxy", "")), fake.proxy
 
 
+def test_restore_proxy_refuses_unsafe_value(fake):
+    """恢复记录被篡改时，不能把字符串拼进设备 shell。
+
+    `settings put` 经设备 sh 二次解析，`;`/`$()` 会直接执行 —— 这是命令注入。
+    """
+    prev = {"http_proxy": "1.2.3.4:8080; rm -rf /data/local/tmp/x"}
+    errs = up._restore_proxy("adb", SERIAL, prev)
+    assert errs and "不安全" in errs[0], errs
+    joined = [" ".join(c) for c in fake.calls]
+    assert not any("rm -rf" in s for s in joined), joined
+    assert up.cleared(fake.proxy.get("http_proxy", "")), fake.proxy
+
+
+def test_restore_proxy_refuses_unsafe_compat_field(fake):
+    """兼容字段同样要过 safe_proxy_value，不能只校验主字段。"""
+    prev = {"http_proxy": "10.0.0.1:3128", "global_http_proxy_host": "$(id)"}
+    errs = up._restore_proxy("adb", SERIAL, prev)
+    assert any("不安全" in e for e in errs), errs
+    joined = [" ".join(c) for c in fake.calls]
+    assert not any("$(id)" in s for s in joined), joined
+    assert fake.proxy["http_proxy"] == "10.0.0.1:3128"
+
+
 def test_connect_success_records_and_verifies(fake):
     """真机上跑不到的那条路：建映射 → 记账 → 清兼容字段 → 写代理 → 回读 → 装守护。"""
     res = up.connect("adb", SERIAL, 18888)
@@ -166,6 +189,20 @@ def test_disconnect_restores_original_proxy_and_removes_reverse(fake):
     assert fake.proxy["http_proxy"] == "10.0.0.1:3128"
     assert fake.reverses == []
     assert up.record_for(SERIAL) is None
+
+
+def test_disconnect_restores_proxy_before_removing_reverse(fake):
+    """先恢复出口、再拆隧道：反过来的话，撤完映射就断线，手机会一直指着
+    已经没人监听的本地端口（表现为「断开后整机断网」）。"""
+    fake.proxy["http_proxy"] = "10.0.0.1:3128"
+    up.connect("adb", SERIAL, 18898)
+    fake.calls.clear()
+    up.disconnect("adb", SERIAL, 18898)
+    joined = [" ".join(c) for c in fake.calls]
+    i_proxy = next(i for i, s in enumerate(joined)
+                   if "settings put global http_proxy 10.0.0.1:3128" in s)
+    i_rev = next(i for i, s in enumerate(joined) if "reverse --remove" in s)
+    assert i_proxy < i_rev, "代理必须先于 reverse 恢复：%r" % joined
 
 
 def test_disconnect_without_record_clears_proxy(fake):

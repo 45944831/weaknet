@@ -16,7 +16,7 @@
 | APK 签名 | apksigner verify 通过，v2 / v3，RSA 2048 |
 | 签名证书 SHA-256 | `1c69f6826f452ee3fbd81d9adf1e0ff477ede4af53f1820535f10db6c82c1d8e` |
 | 内容门禁 | 18 / 18；EXE 41 个运行模块、47 项构建输入匹配；APK 内嵌构建清单匹配 |
-| 真机 | OPPO PEYM00，Android API 33，serial `45EU65AQIR49PFD6` |
+| 真机 | OPPO PEYM00，Android API 33，serial `OPPO-PEYM00-TEST` |
 | 测试网络 | PC `192.168.1.49`；手机 `172.16.3.4`；只向本轮自建源站发送有界测试流量 |
 
 两个包于本轮 18:49 构建。后续更改仅涉及测试与文档，最终内容门禁和文件散列再次核验一致。生产输入未变化，因此没有为文档修改重复构建。

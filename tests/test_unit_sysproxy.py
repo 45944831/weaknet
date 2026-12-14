@@ -7,6 +7,7 @@
 `env` 夹具从共享模块 import 进来，pytest 能正常识别；ruff 会把它误判为
 「形参覆盖未使用的导入」（F811），已在 ruff.toml 对这三个文件定点豁免。
 """
+import json
 import sys
 
 import pytest
@@ -109,6 +110,62 @@ def test_stale_state_restores_from_record(env, monkeypatch):
     assert W.release_stale_sysproxy(8888) is True
     assert reg.values == CORP, "应按记录原样还原，而不是只关开关"
     assert not _state.exists()
+
+
+def test_owned_by_this_process_tracks_record_pid(env):
+    """退出还原按「记录归谁」判，而不是按「注册表是否完全等于我们写的值」。"""
+    reg, state, _lock = env
+    assert W.sysproxy_owned_by_this_process() is False      # 还没接管
+    assert W.set_sysproxy(True) is True
+    assert W.sysproxy_owned_by_this_process() is True
+
+    st = json.loads(state.read_text(encoding="utf-8"))
+    st["pid"] = 1                                           # 模拟另一个实例写的记录
+    state.write_text(json.dumps(st), encoding="utf-8")
+    assert W.sysproxy_owned_by_this_process() is False, "别的进程的记录不能算我的"
+
+
+def test_exit_release_still_restores_after_user_changed_one_field(env):
+    """用户手动改了 ProxyOverride：注册表已不完全等于我们写的值。
+
+    旧实现退出时只判 `sysproxy_owned()`，这里会变 False，于是根本不还原，
+    用户退出后网络仍指向 127.0.0.1:8888 这个已经没人监听的端口。
+    逐字段还原应当：地址还原、用户的改动保留。
+    """
+    reg, _state, _lock = env
+    assert W.set_sysproxy(True) is True
+    reg.values["ProxyOverride"] = ("*.corp;10.*;example.com", 1)   # 用户加的
+    assert W.sysproxy_owned() is False, "前置条件：全等判定已失效"
+    assert W.sysproxy_owned_by_this_process() is True
+
+    assert W.set_sysproxy(False) is True
+    assert reg.values["ProxyServer"] == CORP["ProxyServer"], "地址必须还原"
+    assert reg.values["ProxyOverride"] == ("*.corp;10.*;example.com", 1), \
+        "用户自己的改动要保留"
+
+
+def test_stale_restore_puts_wpad_back_after_wininet_refresh(env, monkeypatch):
+    """强杀重启后，用户原本开着的 WPAD 必须回来。
+
+    WinINET 刷新会把 AutoDetect 删掉。崩溃恢复若按精确匹配判断「这个字段还是
+    我们的」，就会认不出它，用户的原值永久丢失 —— 正常释放路径有补写，恢复
+    路径以前没有。
+    """
+    reg, state, _lock = env
+    reg.values["AutoDetect"] = (1, 4)          # 用户原本开着 WPAD
+    monkeypatch.setattr(sysproxy, "_notify_proxy_changed",
+                        lambda: reg.values.pop("AutoDetect", None))
+    assert W.set_sysproxy(True) is True
+    assert "AutoDetect" not in reg.values, "前置条件：刷新后系统删掉了 AutoDetect"
+
+    # 模拟进程消失：内存镜像清空，只剩磁盘记录
+    W.G.sysproxy_prev = None
+    W.G.sysproxy_written = None
+    W.G.sysproxy_on = False
+
+    assert W.release_stale_sysproxy(8888) is True
+    assert reg.values["AutoDetect"] == (1, 4), "用户原本的 WPAD 必须还原"
+    assert not state.exists()
 
 
 def test_stale_state_skipped_when_port_listening(env, monkeypatch):

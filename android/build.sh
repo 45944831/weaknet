@@ -19,8 +19,8 @@ cd "$(dirname "$0")"
 #   AndroidManifest.xml 的 android:versionCode / versionName（aapt2 的输入）
 #   下面两行的默认值（aapt2 link --replace-version 的输入）
 # 环境变量可覆盖，方便打测试包；正式包不要覆盖。
-VERSION_CODE="${VERSION_CODE:-138}"
-VERSION_NAME="${VERSION_NAME:-1.1.28}"
+VERSION_CODE="${VERSION_CODE:-139}"
+VERSION_NAME="${VERSION_NAME:-1.1.29}"
 
 # ---------- 1. 定位 JDK ----------
 if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ]; then
@@ -213,12 +213,22 @@ if [ ! -f weaknet.keystore ]; then
   if [ -z "$KS_PASS" ]; then
     # 首次构建：随机口令，十六进制无特殊字符，避免 apksigner 的 pass: 解析歧义
     KS_PASS="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-    printf '%s' "$KS_PASS" > "$KS_PASS_FILE"
+    # 口令文件只给自己读：默认 umask 下是 644，同机其他用户能直接读走签名口令
+    (umask 077; printf '%s' "$KS_PASS" > "$KS_PASS_FILE")
     echo "  新建签名口令，已写入 $KS_PASS_FILE（该文件不入库，请勿丢失）"
   fi
-  "$KEYTOOL" -genkeypair -v -keystore weaknet.keystore -alias weaknet \
-    -keyalg RSA -keysize 2048 -validity 10950 -storepass "$KS_PASS" -keypass "$KS_PASS" \
-    -dname "CN=WeakNet, OU=Dev, O=WeakNet, C=CN" >/dev/null 2>&1 || true
+  if [ -z "$KEYTOOL" ]; then
+    echo "错误：找不到 keytool，无法生成签名密钥。"
+    exit 1
+  fi
+  # 不吞错误：密钥没生成出来却继续签名，只会在最后一步报一个更难懂的错误
+  if ! "$KEYTOOL" -genkeypair -v -keystore weaknet.keystore -alias weaknet \
+      -keyalg RSA -keysize 2048 -validity 10950 \
+      -storepass "$KS_PASS" -keypass "$KS_PASS" \
+      -dname "CN=WeakNet, OU=Dev, O=WeakNet, C=CN" >/dev/null 2>&1; then
+    echo "错误：生成签名密钥失败（keytool 退出码非 0）"
+    exit 1
+  fi
 elif [ -z "$KS_PASS" ]; then
   echo "错误：weaknet.keystore 已存在但拿不到口令。"
   echo "      请设置环境变量 KS_PASS，或把口令写进 android/$KS_PASS_FILE（一行，无换行）。"
@@ -235,17 +245,20 @@ ls -la WeakNet.apk
 
 # 记录「内容指纹」：APK 里的签名块带构建时刻，同一份源码两次构建的
 # SHA-256 必然不同（ZIP 条目时间戳变了）。所以对外只公布内容指纹 ——
-# 把所有条目按 CRC 排序后哈希，与构建时间无关，才是真正能用来核对
-# 「装的和我发的是同一个」的凭据。
+# 对每个条目**实际解压后的字节**算 SHA-256，再按文件名排序聚合，
+# 与构建时间无关，才是真正能用来核对「装的和我发的是同一个」的凭据。
+# 旧实现哈希的是 ZIP 头里的 CRC-32，而 CRC-32 是线性的、可秒级构造碰撞，
+# 不能当完整性凭据。
 echo "==> 内容指纹（与构建时刻无关）"
-if command -v python >/dev/null 2>&1; then
-  python - <<'PYEOF'
+if command -v "$PY" >/dev/null 2>&1; then
+  "$PY" - <<'PYEOF'
 import hashlib, zipfile
 z = zipfile.ZipFile("WeakNet.apk")
-lines = sorted("%08x  %s" % (i.CRC, i.filename) for i in z.infolist())
-h = hashlib.sha256("\n".join(lines).encode()).hexdigest()
-print("  content-sha256: %s" % h)
+lines = []
+for i in sorted(z.infolist(), key=lambda x: x.filename):
+    lines.append("%s  %s" % (hashlib.sha256(z.read(i.filename)).hexdigest(), i.filename))
+print("  content-sha256: %s" % hashlib.sha256("\n".join(lines).encode()).hexdigest())
 PYEOF
 else
-  echo "  (无 python，跳过内容指纹计算)"
+  echo "  (无 $PY，跳过内容指纹计算)"
 fi

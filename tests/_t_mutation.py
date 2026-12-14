@@ -456,6 +456,14 @@ def main():
                                  "invalid": len(invalid), "results": results},
                                 ensure_ascii=False, indent=2), encoding="utf-8")
         print("已写入 %s" % p)
+    # 无效变异体（改了源码后语法错/导入失败）既不算杀死也不算幸存。
+    # 不判它等于给门禁留后门：变异生成器一坏，变异体批量失效，得分反而满分。
+    if invalid:
+        print("\n有 %d 个变异体无效（源码改完跑不起来），得分不可信："
+              "无效项不计入分母会让分数虚高，必须先修变异生成器。" % len(invalid))
+        for r in invalid[:10]:
+            print("  - %s:%s %r" % (r.get("func"), r.get("line"), r.get("detail")))
+        return 1
     if args.min_score and score < args.min_score:
         print("\n变异得分 %.1f%% 低于门槛 %.1f%%：测试没有想象中会红，"
               "逐个看幸存者是不是缺断言。" % (score, args.min_score))

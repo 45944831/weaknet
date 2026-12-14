@@ -260,6 +260,7 @@ from wn_sysproxy import (  # noqa: F401
     _sysproxy_owned_written,
     _sysproxy_owned_prev,
     sysproxy_owned,
+    sysproxy_owned_by_this_process,
     _sysproxy_write,
     _sysproxy_takeover,
     _sysproxy_release,
@@ -292,12 +293,14 @@ from wn_data import (  # noqa: F401
 #   * 测试里 `W._rewrite_origin_request` / `W.http_keepalive_relay` 等仍在用。
 # **打桩要打到 wn_http**：`http_keepalive_relay` 内部读的是那个模块的全局。
 from wn_http import (  # noqa: F401
-    UPSTREAM_403, UPSTREAM_502, _client_502, _client_keepalive, _down_head,
+    TargetRejected, UPSTREAM_403, UPSTREAM_502, _client_502, _client_keepalive,
+    _down_head,
     _forbidden_target_ports, _forward_req_body, _hdr_get, _hdr_tokens,
     _hdr_values, _is_ip_literal, _proxy_exposed, _proxy_target_blocked,
     _read_msg_head, _redact_url, _req_framing_error, _resp_frame,
     _resp_keepalive, _rewrite_origin_request, _split_host_port,
-    _target_forbidden, _target_host, http_keepalive_relay)
+    _target_forbidden, _target_host, http_keepalive_relay,
+    resolve_proxy_target)
 
 
 

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# @probe: 事故期一次性复现脚本，场景已被正式 pytest 用例覆盖
 """验证弱网组合播放时按时长自动切段。"""
 import os
 import sys

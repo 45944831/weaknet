@@ -3,6 +3,7 @@ package com.weaknet.app;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.SocketTimeoutException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -168,12 +169,12 @@ public class UdpSession {
         final DatagramSocket s = ds;
         Thread t = new Thread(new Runnable() {
             public void run() {
-                // 收缓冲必须按 tun MTU 派生。固定 2048 时，MTU 9000/16384 下
-                // 更大的 UDP 报文会被 DatagramSocket.receive 静默截断，再以「新长度」
-                // 写回 tun —— 应用收到的内容与服务器发的不是同一份（校验必然失败）。
+                // 收缓冲必须按 tun MTU 派生。固定下限 2048 时，MTU 1500 下
+                // 1600 字节的报文会被完整收下，再原样写进 tun —— 超出 MTU 的
+                // 报文写不进去，应用侧表现为莫名丢包。
                 // 多留 1 字节当「溢出探针」：正常报文不可能超过 MTU-28，
                 // 读满这个长度就说明确实被截断了。
-                final int bufSize = Math.max(2048, VpnNetService.tunMtu() - 28) + 1;
+                final int bufSize = Math.max(64, VpnNetService.tunMtu() - 28) + 1;
                 byte[] buf = new byte[bufSize];
                 while (!closed.get()) {
                     try {
@@ -202,8 +203,12 @@ public class UdpSession {
                             WeakNet.I.recordBytes(false, data.length, "discarded");
                             noteDrop();
                         } else WeakNet.I.recordBytes(false, data.length, "scheduled");
-                    } catch (Exception e) {
+                    } catch (SocketTimeoutException te) {
                         if (MonoClock.millis() - lastActive > 60000) break;
+                    } catch (Exception e) {
+                        // 非超时异常（socket 已被关闭 / 被系统回收）：继续循环
+                        // 只会立刻再抛，60 秒里烧满一个核。
+                        break;
                     }
                 }
                 close();

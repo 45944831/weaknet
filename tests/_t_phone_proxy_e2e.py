@@ -201,6 +201,11 @@ def main():
                    capture_output=True, timeout=20)
     subprocess.run([ADB, "forward", "tcp:18888", "tcp:8888"],
                    capture_output=True, timeout=20)
+    # CTRL = 127.0.0.1:18899 -> 手机 8899：api()/set_scene() 全靠这条 forward。
+    # 此前漏建，脚本一上来 api("/api/status") 连不上就判 FAIL，且后续
+    # via_proxy 在控制口不可达时拿到空响应抛 "proxy closed during headers"。
+    subprocess.run([ADB, "forward", "tcp:18899", "tcp:8899"],
+                   capture_output=True, timeout=20)
     sh("ls /data/local/tmp", t=10)
 
     st = api("/api/status")

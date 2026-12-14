@@ -105,7 +105,7 @@ APK 真机安装截图确认界面正常；重打 EXE 后 `_t_version.py --requi
 | 自动化回归（打包前） | `pytest -q`、`android/_jw/run.sh`（Java 纯 JDK）、`tests/_t_expect.py`、`_t_spec_parity.py`、`_t_api_parity.py`、`ruff check .` | pytest 562 通过 / 1 失败（仅版本脚本 C5/C6「产物旧于源码」，打包后即转绿）；Java 全过；契约 **34 模块 / 1190 断言**（第十五轮新增代理竞态用例）；spec 23/23、API 12/12；ruff 全绿 |
 | 打包 | APK：`android/build.sh`（`ANDROID_HOME=$PWD/sdk`）；EXE：`D:/python/python.exe -m PyInstaller --clean --noconfirm --distpath . --workpath _build_gui _build_gui/WeakNet.spec` | APK **234,532 B**（`aapt2 dump badging` 回读 `versionCode=131 / versionName=1.1.21`，文件 SHA-256 `ec9cf835…`）；EXE **10,907,448 B**（`f4703278…`）；修复后重打，`_t_version.py --require-artifacts` **16/16**，C5/C6 转绿 |
 | EXE 内容一致性 | `tests/_t_exe_fresh.py` 解包 CArchive/PYZ 逐 code object 比对 | 1003 条目 / 216 模块 / 218 顶层子对象，**内嵌 weaknet 与源码完全一致** |
-| 安卓真机 | 设备 `45EU65AQIR49PFD6`，`adb install -r` 覆盖安装；`pytest -m device`、`_t_apk_edge.py` | 设备回读 1.1.21/131；真机契约 **13/13**；参数边界与状态机健壮性 **27/27** |
+| 安卓真机 | 设备 `OPPO-PEYM00-TEST`，`adb install -r` 覆盖安装；`pytest -m device`、`_t_apk_edge.py` | 设备回读 1.1.21/131；真机契约 **13/13**；参数边界与状态机健壮性 **27/27** |
 | PC 本机 | `_t_exe_smoke.py`、`_t_exit_residue_win.py` | 冒烟 **7/7**；关闭残留 **37 项 / 0 失败**（5 项初测失败已处理，见下） |
 | 安卓代理路径 | `_t_phone_proxy_e2e.py`、`_t_apk_edge.py`、`_t_apk_stab.py` | 代理数据面 **11/11**（限速 21,342/20,000、拥塞 505/512、卫星往返 1,366ms）；边界 27/27；并发/切换/长稳 **11/11** |
 | 真机 tun 数据面 | `_t_apk_tun_real.py` | **12/12**：透明转发正文 sha 逐字节一致；限速 4,137/4,000 kbps；800ms 档首字节 1,760ms（基线 150ms）；5% 丢包正文完整；100% 拒连 80ms、黑洞 18.3s |

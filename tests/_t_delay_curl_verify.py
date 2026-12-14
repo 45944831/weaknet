@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# @probe: 依赖外网可达性，结果受网络噪声影响不进日常门禁
 """时延档位定性验证（curl time_starttransfer 精确计时）。
 
 为什么要这个脚本

@@ -126,6 +126,24 @@ def reset_engine_state():
     W.G.proxy_port = W.DEFAULT_PROXY_PORT
     W.G.ctrl_port = W.DEFAULT_CTRL_PORT
     W.G.proxy_host = "127.0.0.1"
+    # ---- 以下字段原先没复位，用例顺序会决定结果 ----
+    # 令牌桶：上例限速后残留的桶会让下例「刚开启就按旧速率跑」；
+    # 用户预设/组合缓存：残留会让「空存档」用例读到上例写入的项；
+    # 共享身份与发现开关：残留会让广播相关用例误判「已经监听」。
+    W.G.snapshot_seq = 0
+    W.G.event_seq = 0
+    W.G.proxy_server = None
+    W.G.lan_ip = "127.0.0.1"
+    W.G.started_at = time.time()
+    W.G.started_mono = time.monotonic()
+    W.G.scope_seen = {}
+    W.G.bucket_up = None
+    W.G.bucket_down = None
+    W.G.user_presets = None
+    W.G.combos = None
+    W.G.self_id = ""
+    W.G.user_name = ""
+    W.G.discover_listen = False
 
 
 @pytest.fixture

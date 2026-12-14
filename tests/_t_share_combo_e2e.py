@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# @probe: 历史一次性探针，验证的临时状态已清理；保留供事故复盘
 """环境共享 + 弱网组合 的真 HTTP 端到端验证（Windows 端）。
 
 不是 mock：起真的 share 服务（handle_share），用真的 urllib POST 推过去。

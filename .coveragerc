@@ -25,6 +25,9 @@ exclude_lines =
     pragma: no cover
     if __name__ == .__main__.:
     raise NotImplementedError
-    # 平台分支：Windows 专用路径在非 Windows 上不会执行
+    # 平台分支：非 Windows 的提前返回守卫在 Windows 上不会执行，排除。
+    # 必须带 `!= "win32"` —— 只写 `if sys.platform` 会把 `== "win32"` 的
+    # Windows 专用块（winmm 计时器精度、os.startfile）一起排除出覆盖，
+    # 那正是最该被统计的部分。
     if os.name != .nt.:
-    if sys.platform
+    if sys.platform != .win32.:

@@ -18,6 +18,9 @@ public final class SafePageUrl {
     private static final String H_GITHUB = "github.com";
     private static final String H_WWW = "www.github.com";
     private static final int DEFAULT_PORT = 443;
+    // 只认本仓库路径：只校验域名时，`github.com/别人的仓库/releases/...`
+    // 也会被放行，顶栏「有新版本」点下去就跳到别人的页面（钓鱼面）。
+    private static final String REPO_PREFIX = "/45944831/weaknet/";
 
     private SafePageUrl() {
     }
@@ -73,6 +76,14 @@ public final class SafePageUrl {
         host = host.toLowerCase();
         if (!H_GITHUB.equals(host) && !H_WWW.equals(host)) return null;
         if (port != -1 && port != DEFAULT_PORT) return null;
+        // 路径必须是本仓库：`/OWNER/REPO/` 前缀 + 不含 `..` / 反斜杠。
+        String path = rest.substring(end);
+        if (!path.startsWith(REPO_PREFIX)) return null;
+        if (path.indexOf("..") >= 0 || path.indexOf('\\') >= 0) return null;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c <= 0x20 || c == 0x7F) return null;   // 空白/控制字符不进 href
+        }
         return s;
     }
 }

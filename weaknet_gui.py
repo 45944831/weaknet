@@ -589,11 +589,10 @@ class App(LeftColMixin, HeaderMixin, PresetsMixin, ComboEditorMixin, ActionBarMi
     def apply_custom(self):
         prof = W.default_profile("自定义")
         prof.update(self._read_custom_fields()[0])
-        if prof["down_kbps"] <= 0 and prof["up_kbps"] <= 0 and prof["latency_down_ms"] <= 0 \
-                and prof["latency_up_ms"] <= 0 and prof["loss_pct"] <= 0 \
-                and prof["disconnect_pct"] <= 0 and prof["timeout_pct"] <= 0 \
-                and prof["dns_fail_pct"] <= 0 and prof["reject_pct"] <= 0 \
-                and prof["flap_sec"] <= 0:
+        # 与场景按钮 / Java 端 Profile.hasLimits() 用同一套判定：手写字段列表
+        # 会漏掉后加的 jitter_ms / loss_up_pct / loss_down_pct / reorder_pct，
+        # 用户只填了「下行丢包」却被标成「直连（不限制）」（审计② M5）。
+        if not W.has_limits(prof):
             prof["name"] = "直连（不限制）"
         # 与场景按钮同一套规则：弱网开着才真的落到流量上，没开则只记下这组参数
         applied = self._run(W.select_scene(prof, "custom"))

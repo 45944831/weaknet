@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Java 纯 JDK 单测门禁（CI 的 lint-and-java job 的本地等价入口）。
 
-包装 `android/_jw/run.sh` 的 44 项纯 JDK 测试，解决三个本地/CI 差异：
+包装 `android/_jw/run.sh` 的纯 JDK 测试，解决三个本地/CI 差异：
 
 1. **沙箱删除拦截**：run.sh 默认每次清空 `_jw/out`，在受限沙箱里会触发
    `rm -rf` 批量删除确认而中断。它支持 `WN_JW_OUT` 覆盖输出目录，这里给一个

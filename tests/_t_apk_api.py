@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# @probe: 历史一次性探针，验证的临时状态已清理；保留供事故复盘
 """APK 控制接口（adb forward → 127.0.0.1:8899）功能测试。"""
 import os
 import sys

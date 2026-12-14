@@ -28,6 +28,7 @@
 import asyncio
 import ipaddress
 import random
+import socket
 import urllib.parse
 
 from wn_conf import BITS_PER_KBPS, DEFAULT_CTRL_PORT, SHARE_PORT
@@ -118,6 +119,48 @@ def _proxy_target_blocked(host, port):
     if p in _forbidden_target_ports():
         return True
     return _proxy_exposed() and _target_forbidden(host, p)
+
+
+class TargetRejected(Exception):
+    """目标解析后落在本机 / 链路本地地址，必须拒绝转发。"""
+
+
+async def resolve_proxy_target(host, port):
+    """代理建连前的目标解析与校验，返回**可以直接连接**的主机。
+
+    为什么只看字面量不够：`_target_forbidden` 判的是字符串，`localtest.me`、
+    `127.0.0.1.nip.io` 这类域名 A 记录直接指向 127.0.0.1，字面量校验放行后
+    `open_connection` 会把隧道送进本机回环服务（同网段任何人可用）。
+
+    为什么返回解析后的 IP：校验与连接必须用同一个地址，否则 DNS rebinding
+    可以做到「校验时是公网、连接时变回环」。
+
+    只在代理对局域网开放（`_proxy_exposed()`）时才解析：绑 127.0.0.1 时代理
+    本来只有本机进程能用，本机进程直连这些地址不需要绕代理；额外解析只会
+    增加延迟和失败面。IP 字面量同样直接返回——它已在 `_proxy_target_blocked`
+    里判过，且不存在「解析后变化」的问题。
+    """
+    if not _proxy_exposed() or _is_ip_literal(host):
+        return host
+    loop = asyncio.get_running_loop()
+    try:
+        infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as e:
+        raise OSError("目标域名解析失败：%s（%s）" % (host, type(e).__name__))
+    if not infos:
+        raise OSError("目标域名没有可用地址：%s" % host)
+    for info in infos:
+        ip_s = info[4][0]
+        try:
+            ip = ipaddress.ip_address(ip_s)
+        except ValueError:
+            continue
+        if getattr(ip, "ipv4_mapped", None) is not None:
+            ip = ip.ipv4_mapped
+        if ip.is_loopback or ip.is_unspecified or ip.is_link_local:
+            raise TargetRejected(
+                "目标 %s 解析到本机地址 %s，拒绝转发" % (host, ip))
+    return infos[0][4][0]
 
 
 def _target_host(target):
@@ -381,8 +424,20 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
         old_writer = s_writer
         ctx.unregister(old_writer)
         try:
+            # 重连也要重新校验：keep-alive 期间 DNS 可能变（rebinding），
+            # 上一次校验通过不代表这一次还指向同一台机器。
+            ip = await resolve_proxy_target(host, port)
+        except TargetRejected as e:
+            log_event("reject", "拒绝重连到本机目标：%s:%s（%s）" % (host, port, e))
+            await _client_502(c_writer)
+            return False
+        except OSError as e:
+            log_event("error", f"{host}:{port} 目标解析失败：{e}")
+            await _client_502(c_writer)
+            return False
+        try:
             s_reader, s_writer = await asyncio.wait_for(
-                asyncio.open_connection(host, port), timeout=15)
+                asyncio.open_connection(ip, port), timeout=15)
             ctx.register(s_writer)
             log_event("connect", f"HTTP 代理 {host}:{port}（重连）")
             return True
@@ -481,7 +536,7 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
                         if not await nap(600, G.gen):
                             return
                         p2 = G.profile
-                        log_event("config", "黑洞解除，恢复处理：" + target[:40])
+                        log_event("config", "黑洞解除，恢复处理：" + _redact_url(target)[:40])
                     if (p2["dns_fail_pct"] and not _is_ip_literal(_target_host(target))
                             and random.random() * 100 < p2["dns_fail_pct"]):
                         c_writer.write(b"HTTP/1.1 502 DNS resolution failed (simulated)"

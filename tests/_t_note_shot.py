@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# @probe: 需真实 GUI 窗口/人工交互，属界面手工回归
 """渲染参数说明小窗并截图（排版回归用）
 
 用法：python _t_note_shot.py <param_key> <out.png>

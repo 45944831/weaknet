@@ -2,10 +2,12 @@ package com.weaknet.app;
 
 /**
  * PortIdx 边界穷举单测（纯 JDK 可跑）。
- * 回归背景：旧实现 portIdx 直接返回 (src<<16)|dst 的 32 位组合，
+ * 回归背景一：旧实现 portIdx 直接返回 (src<<16)|dst 的 32 位组合，
  * 既在 srcPort>=0x8000 时溢出为负，也在 srcPort 较小时远超 65536 槽数组长度，
  * 导致每个进隧道的包都在建会话前 ArrayIndexOutOfBounds 被 catch 静默吞掉——
  * 真机 tun 路径表现为「完全不处理任何报文」。
+ * 回归背景二：改成 `(... ) & 0xFFFF` 后 srcPort 被整个丢掉，同目的端口的热点
+ * 连接全挤在一个槽里。第 5 条用例原本把这条缺陷写成了预期，现改为验证分散性。
  */
 public class _PortIdxTest {
     static int pass = 0, fail = 0;
@@ -62,15 +64,16 @@ public class _PortIdxTest {
         }
         ck("确定性：同输入同输出", stable, "");
 
-        // 5) 折叠语义：低 16 位即 dstPort（同 dst 不同 src 允许同槽，由 sameFlow 兜底）
-        boolean folding = true;
-        for (int d : new int[]{0, 1, 80, 443, 0x8000, 0xFFFF}) {
-            for (int s : new int[]{0, 1, 0x8000, 0xFFFF, 59786}) {
-                if (PortIdx.of(s, d) != (d & 0xFFFF)) { folding = false; break; }
-            }
-            if (!folding) break;
+        // 5) 分散性：同 dstPort、不同 srcPort 必须落到不同槽。
+        //    旧实现 `((src<<16)|dst) & 0xFFFF` 等价于只取 dstPort，srcPort 完全
+        //    不参与折叠 —— 443/53 这种热点目的端口会让整张快表退化成一个槽。
+        //    （原用例把这条缺陷写成了预期「idx == dstPort & 0xFFFF」，已纠正。）
+        java.util.HashSet<Integer> slots = new java.util.HashSet<Integer>();
+        for (int s = 1024; s < 1024 + 4096; s++) {
+            slots.add(PortIdx.of(s, 443));
         }
-        ck("折叠语义：idx == dstPort & 0xFFFF", folding, "");
+        ck("同 dst=443、4096 个不同 src 至少分散到 2048 个槽",
+           slots.size() >= 2048, "distinct=" + slots.size());
 
         System.out.println("\n_PortIdxTest: " + pass + " pass, " + fail + " fail");
         if (fail > 0) System.exit(1);

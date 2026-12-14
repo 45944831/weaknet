@@ -131,11 +131,14 @@ public final class HttpIn {
     public static String readLine(InputStream in) throws IOException {
         ByteArrayOutputStream bo = new ByteArrayOutputStream(128);
         int c;
+        int n = 0;
         while ((c = in.read()) >= 0) {
             if (c == '\n') break;
+            // 每个字节都计数，包括被丢弃的 \r：只数写入字节的话，
+            // 连续发 \r 既不增长缓冲也不触发上限，读循环可以被无限拖住。
+            if (++n > MAX_LINE) throw new Bad(431, "line too large");
             if (c == '\r') continue;
             bo.write(c);
-            if (bo.size() > MAX_LINE) throw new Bad(431, "line too large");
         }
         if (c < 0 && bo.size() == 0) return null;
         return new String(bo.toByteArray(), "ISO-8859-1");

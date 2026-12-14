@@ -187,6 +187,15 @@ def _pid_alive(pid):
     try:
         import ctypes
         k = ctypes.windll.kernel32
+        # 64 位句柄必须显式声明 restype，否则高 32 位被截断，
+        # GetExitCodeProcess 失败 → 活进程被判死（接管记录被误当残留清掉）。
+        k.OpenProcess.restype = ctypes.c_void_p
+        k.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        k.CloseHandle.restype = ctypes.c_int
+        k.CloseHandle.argtypes = [ctypes.c_void_p]
+        k.GetExitCodeProcess.restype = ctypes.c_int
+        k.GetExitCodeProcess.argtypes = [ctypes.c_void_p,
+                                         ctypes.POINTER(ctypes.c_ulong)]
         h = k.OpenProcess(0x1000, False, pid)      # PROCESS_QUERY_LIMITED_INFORMATION
         if not h:
             return False
@@ -356,11 +365,15 @@ def stop_watch(adb, serial, timeout=ADB_TIMEOUT):
     if not serial:
         return {"ok": False, "msg": "没有设备"}
     cmd = ("p=$(cat %s 2>/dev/null); "
+           "case \"$p\" in ''|*[!0-9]*) p=;; esac; "
            "if [ -n \"$p\" ] && grep -q wn_proxy_watch /proc/$p/cmdline 2>/dev/null; "
            "then kill $p 2>/dev/null; fi; rm -f %s %s"
            % (WATCH_PID, WATCH_PID, WATCH_PATH))
     try:
-        run(adb, ["-s", serial, "shell", "sh", "-c", cmd], timeout)
+        # 不要套 ["shell", "sh", "-c", cmd]：adb 会把 shell 之后的参数按空格
+        # 拼成一条命令交给设备 sh，`sh -c p=$(cat ...)` 只在内层短命 sh 里生效，
+        # 后面的 `if [ -n "$p" ]` 在外层读到的 $p 恒为空 —— 守护进程永远杀不掉。
+        run(adb, ["-s", serial, "shell", cmd], timeout)
     except AdbError as e:
         return {"ok": False, "msg": str(e)}
     return {"ok": True}
@@ -470,6 +483,13 @@ def _restore_proxy(adb, serial, prev, timeout=ADB_TIMEOUT):
     want = (prev or {}).get("http_proxy", "")
     if cleared(want):
         return _clear_proxy(adb, serial, timeout)
+    safe = safe_proxy_value(want)
+    if not safe:
+        # 记录被篡改/损坏：宁可按「原来没有代理」清空，也不把可疑字符串
+        # 拼进设备 shell。
+        return ["原代理值不安全，已按清空处理：%r" % str(want)[:40]] + \
+            _clear_proxy(adb, serial, timeout)
+    want = safe
     errs = []
     try:
         ok, txt = _put_proxy(adb, serial, want, timeout)
@@ -484,7 +504,13 @@ def _restore_proxy(adb, serial, prev, timeout=ADB_TIMEOUT):
             if cleared(old):
                 run(adb, ["-s", serial, "shell", "settings", "delete", "global", key], timeout)
             else:
-                run(adb, ["-s", serial, "shell", "settings", "put", "global", key, old],
+                # 设备侧 shell 会二次解析这条命令：原值必须过 safe_proxy_value，
+                # 否则一条被篡改的恢复记录（含 `;`/`$()`）就能在手机上执行任意命令。
+                safe = safe_proxy_value(old)
+                if not safe:
+                    errs.append("原值 %s 不安全，拒绝写回：%r" % (key, str(old)[:40]))
+                    continue
+                run(adb, ["-s", serial, "shell", "settings", "put", "global", key, safe],
                     timeout)
         except AdbError as e:
             errs.append(str(e))
@@ -721,26 +747,9 @@ def disconnect(adb, serial, port=None, timeout=ADB_TIMEOUT):
     # 先收守护：它盯着反向监听，正常断开时映射一撤它也会动作，别让两边同时改
     stop_watch(adb, serial, timeout)
 
-    # 端口映射：只有「本次建的」才撤。别人建的（或接管前就有的）留着。
-    # pending 也要撤：它表示「记录写完、映射可能已经建了，但没走到写代理那步」，
-    # 崩溃窗口里留下的正是这种记录 —— 不撤就成永久孤儿。
-    if port > 0:
-        should_remove = True if rec is None else bool(
-            rec.get("reverse_created") or rec.get("pending"))
-        if should_remove:
-            try:
-                rc, out, err = run(adb, ["-s", serial, "reverse",
-                                         "--remove", "tcp:%d" % port], timeout)
-                if rc != 0:
-                    txt = (err or out or "").lower()
-                    # 映射本来就不存在（比如手机重插过）不算错误
-                    if "not found" not in txt and "no reverse" not in txt:
-                        errs.append("移除端口映射失败：" + (err or out)[:200])
-            except AdbError as e:
-                errs.append(str(e))
-        else:
-            notes.append("端口映射由其它程序建立，已保留")
-
+    # 代理字段优先于端口映射：顺序反了的话，撤完 reverse 再断线，手机会一直
+    # 指着已经没人监听的本地端口（表现为「断开后整机断网」）。先把出口恢复，
+    # 再拆隧道 —— 与 _rollback 保持同一顺序。
     # 代理字段：接管前有代理就还原，没有才清空
     preserved = False
     if rec:
@@ -762,6 +771,26 @@ def disconnect(adb, serial, port=None, timeout=ADB_TIMEOUT):
             errs.extend(_clear_proxy(adb, serial, timeout))
         except AdbError as e:
             errs.append(str(e))
+
+    # 端口映射：只有「本次建的」才撤。别人建的（或接管前就有的）留着。
+    # pending 也要撤：它表示「记录写完、映射可能已经建了，但没走到写代理那步」，
+    # 崩溃窗口里留下的正是这种记录 —— 不撤就成永久孤儿。
+    if port > 0:
+        should_remove = True if rec is None else bool(
+            rec.get("reverse_created") or rec.get("pending"))
+        if should_remove:
+            try:
+                rc, out, err = run(adb, ["-s", serial, "reverse",
+                                         "--remove", "tcp:%d" % port], timeout)
+                if rc != 0:
+                    txt = (err or out or "").lower()
+                    # 映射本来就不存在（比如手机重插过）不算错误
+                    if "not found" not in txt and "no reverse" not in txt:
+                        errs.append("移除端口映射失败：" + (err or out)[:200])
+            except AdbError as e:
+                errs.append(str(e))
+        else:
+            notes.append("端口映射由其它程序建立，已保留")
 
     # 校验：读回来是 null / 空 / :0 / 原值 才算真干净
     got, readback_ok = "", True

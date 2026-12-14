@@ -873,6 +873,9 @@ public class VpnNetService extends VpnService {
         try {
             if ((pkt[0] >> 4) != 4) { dlog("hp: not ipv4, first=0x" + Integer.toHexString(pkt[0] & 0xFF)); return; }  // 仅处理 IPv4
             int ihl = (pkt[0] & 0xF) * 4;
+            // ihl < 20 的报文是畸形的：后面会拿 IP 头当 TCP/UDP 头解析，
+            // 读出来的是复用缓冲区里的历史脏数据（不是崩溃，是更难查的错包）。
+            if (ihl < 20) { dlog("hp: bad ihl=" + ihl); return; }
             int totalLen = IpUtil.u16(pkt, 2);
             if (totalLen > len || totalLen <= ihl) { dlog("hp: bad totalLen=" + totalLen + " len=" + len + " ihl=" + ihl); return; }
             int frag = IpUtil.u16(pkt, 6);
@@ -895,6 +898,12 @@ public class VpnNetService extends VpnService {
                 long ack = IpUtil.u32(pkt, off + 8);
                 int dataOff = ((pkt[off + 12] & 0xFF) >> 4) * 4;
                 if (dataOff < 20) { dlog("hp: tcp dataOff=" + dataOff); return; }
+                // TCP 头声明比 IP 总长还长 = 畸形包：不拦住的话 payloadLen 会变成
+                // 负数，而 MSS 选项循环会按 dataOff 读到报文之外（复用缓冲区的脏数据）。
+                if (off + dataOff > totalLen) {
+                    dlog("hp: tcp off+dataOff>totalLen " + (off + dataOff) + ">" + totalLen);
+                    return;
+                }
                 int flags = pkt[off + 13] & 0x3F;
                 int window = IpUtil.u16(pkt, off + 14);
                 int payloadLen = totalLen - ihl - dataOff;
@@ -932,7 +941,9 @@ public class VpnNetService extends VpnService {
                             if (kind == 0) break;
                             int optLen = (kind == 1) ? 1 : (pkt[i + 1] & 0xFF);
                             if (optLen <= 0) break;
-                            if (kind == 2 && optLen == 4) mss = IpUtil.u16(pkt, i + 2);
+                            if (kind == 2 && optLen == 4 && i + 4 <= off + dataOff) {
+                                mss = IpUtil.u16(pkt, i + 2);
+                            }
                             i += optLen;
                         }
                         String src = IpUtil.ipToString(pkt, 12);
@@ -967,8 +978,9 @@ public class VpnNetService extends VpnService {
                                 }
                             });
                         }
-                    } else {
-                        // 未知会话：回 RST
+                    } else if ((flags & IpUtil.RST) == 0) {
+                        // 未知会话：回 RST。对端本来就是 RST 时必须保持沉默 ——
+                        // 回 RST 给 RST 会变成两台机器互相打乒乓（RFC 9293 §3.5.3）。
                         if (DIAG) dlog("hp: RST unknown " + IpUtil.ipToString(pkt, 12) + ":" + srcPort + ">"
                                 + IpUtil.ipToString(pkt, 16) + ":" + dstPort
                                 + " flags=0x" + Integer.toHexString(flags));

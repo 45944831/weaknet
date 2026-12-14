@@ -55,6 +55,24 @@ def run(ctx):
         return {"name": W.G.profile.get("name"),
                 "down": W.G.profile.get("down_kbps")}
 
+    @step("custom_apply_only_loss_down")
+    def _():
+        # 审计② M5：apply_custom 手写字段列表漏判 loss_up_pct / loss_down_pct /
+        # jitter_ms / reorder_pct，只填下行丢包会被误标「直连（不限制）」。
+        W.G.limit_on = False
+        for key, _l, _u, _t in GUI.FIELDS:
+            app.vars[key].set("0")
+        app.vars["loss_burst_len"].set("1")  # 该项最小 1，设 0 会被判越界
+        app.vars["loss_down_pct"].set("15")
+        app.apply_custom()
+        # 未开启限速时 apply_custom 只记参数不落 W.G.profile（既有契约），
+        # 所以从事件文案里看它把这组参数叫什么名字。
+        # 只看本步骤最后一条 config 事件：前一步的「直连（不限制）」还留在历史里
+        cfgs = [e.get("msg", "") for e in list(W.G.events)
+                if isinstance(e, dict) and e.get("type") == "config"]
+        return {"name": cfgs[-1] if cfgs else "",
+                "loss_down": W.G.profile.get("loss_down_pct")}
+
     @step("custom_apply_values")
     def _():
         W.G.limit_on = False

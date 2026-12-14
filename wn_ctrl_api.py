@@ -37,6 +37,19 @@ def ctrl_host_ok(headers):
     return not headers.get("origin") and CH._ctrl_host_is_loopback(headers.get("host"))
 
 
+def _body_obj(body):
+    """请求体解析成 dict；非 JSON / 非对象一律当空对象。
+
+    `json.loads("[]")` 与 `"null"` 都是合法 JSON，但结果没有 `.get()`：
+    在 try 之外直接调会抛 AttributeError，未捕获就把连接打成崩断。
+    """
+    try:
+        d = json.loads(body)
+    except Exception:
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
 # ---- 控制接口路由表 ------------------------------------------------------
 #
 # 原先 handle_ctrl 是一条 300 多行的 if/elif：新增端点得在中间找位置，方法不对时
@@ -441,10 +454,7 @@ async def _h_peers(writer, method, body):
 
 @_route("/api/push", "POST")
 async def _h_push(writer, method, body):
-    try:
-        d = json.loads(body)
-    except Exception:
-        d = {}
+    d = _body_obj(body)
     ids = d.get("ids")
     if isinstance(ids, str):
         ids = [ids]
@@ -483,10 +493,7 @@ async def _h_inbox(writer, method, body):
 
 @_route("/api/inbox/resolve", "POST")
 async def _h_inbox_resolve(writer, method, body):
-    try:
-        d = json.loads(body)
-    except Exception:
-        d = {}
+    d = _body_obj(body)
     res = SH.resolve_inbox(str(d.get("id") or ""), str(d.get("action") or ""),
                         d.get("name"))
     CH._json_ok(writer, res)

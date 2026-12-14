@@ -85,6 +85,33 @@ def test_abort_unblocks_producer_stuck_on_full_queue(monkeypatch):
     assert run_async(go()) is True
 
 
+def test_full_queue_with_held_block_does_not_kill_connection(monkeypatch):
+    """队列满 + 有被押住的乱序块：只等空位，不能判死连接。
+
+    历史故障：submit 里 `await q.put` 返回时队列正好是满的，紧接着的
+    `_release_held()` 用 put_nowait 放押住的块必然 QueueFull；旧实现据此
+    置 BufferError 并 _mark_dead，一条健康连接连同在途数据全被丢掉。
+    """
+    monkeypatch.setattr(W.DelayLine, "MAX_BLOCKS", 2)
+
+    async def go():
+        w = _Writer()
+        dl = W.DelayLine(w, "reorder-full").start()
+        # 1 押住 A；2 入队 B 后放行 A（此刻队列满）；3 再押住 C；
+        # 4 入队 D 时队列再次满 —— 旧实现在第 4 步必炸。
+        await dl.submit(b"A", 0.02, 0, reorder=True)
+        await dl.submit(b"B", 0.02, 0)
+        await dl.submit(b"C", 0.02, 0, reorder=True)
+        await dl.submit(b"D", 0.02, 0)
+        assert dl.dead is False, "队列满不该把连接判死"
+        assert dl.failure is None, "队列满不该产生 failure：%r" % (dl.failure,)
+        await dl.aclose(timeout=3)
+        return w.data()
+
+    got = run_async(go())
+    assert len(got) == 4 and set(got) == {65, 66, 67, 68}, "四块都必须交付：%r" % got
+
+
 def test_aclose_after_consumer_death_returns(monkeypatch):
     """消费者已死时的 aclose 不能等满超时。"""
     async def go():

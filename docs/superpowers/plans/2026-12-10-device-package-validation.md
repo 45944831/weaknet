@@ -16,6 +16,6 @@
 待继续的必要前提：用户手动安装本轮 android/WeakNet.apk 并打开项目应用。工具安装/启动自动审批返回 blocked by policy，已询问用户，尚未收到完成回复；不得绕过。
 
 执行入口：D:/python/python.exe tests/live/package_validation.py；原始结果放 _tmp/e2e_20261210/。
-基线：OPPO PEYM00 / Android API 33 / serial 45EU65AQIR49PFD6；手机 172.16.3.4，PC 192.168.1.49。
+基线：OPPO PEYM00 / Android API 33 / serial OPPO-PEYM00-TEST；手机 172.16.3.4，PC 192.168.1.49。
 初始代理 http_proxy=null，always_on_vpn_app=null，ADB 转发为空；快照见 phone_before.json。
 现有旧脚本缺 curl，不得将缺依赖、错误正文或测试服务未启动误计为产品故障。

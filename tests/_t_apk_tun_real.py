@@ -60,13 +60,14 @@ def keep_awake(budget_s=1800, every_s=12):
 
 CTRL = "http://127.0.0.1:18899"
 PHONE_SH = "/data/local/tmp/wn_real.sh"
-# 镜像选择：探针只能用裸 HTTP/1.0（设备侧无 TLS 客户端），而 TUNA / BFSU
-# 对明文 HTTP 返回 403（强制 HTTPS）。NJU 在 2026-12-12 起对这条路径返回
-# 302 跳到 avoidnju（设备侧不通），默认改回仍开放明文 + Range 的 USTC；
-# 需要换镜像时用 WN_TUN_HOST / WN_TUN_PORT / WN_TUN_PATH 覆盖。
+# 镜像选择：探针只能用裸 HTTP/1.0（设备侧无 TLS 客户端），且必须是**非本机**
+# 地址 —— 127.0.0.1 / adb reverse 走本地回环，不进 tun0，限速采集会全程满速。
+# 2026-12-14 设备侧实测：USTC / TUNA / 华为云对该 ISO 返回 403，NJU
+# (mirror.nju.edu.cn) 仍返回 206 + 完整 Range。默认用 NJU，换镜像用
+# WN_TUN_HOST / WN_TUN_PORT / WN_TUN_PATH 覆盖。
 URL_PATH = os.environ.get(
     "WN_TUN_PATH", "/ubuntu-releases/22.04/ubuntu-22.04.5-desktop-amd64.iso")
-HOST = os.environ.get("WN_TUN_HOST", "mirrors.ustc.edu.cn")
+HOST = os.environ.get("WN_TUN_HOST", "mirror.nju.edu.cn")
 PORT = int(os.environ.get("WN_TUN_PORT", "80"))
 R = []
 

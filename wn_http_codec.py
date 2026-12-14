@@ -36,10 +36,16 @@ def _rewrite_origin_request(method, path, headers, keep_alive=True):
 
 
 def _hdr_get(headers, name):
-    """取请求/响应头（bytes，小写比较）。多个同名取第一个。"""
+    """取请求/响应头（bytes，小写比较）。多个同名取第一个。
+
+    用 `partition` 而不是 `split(b":", 1)[1]`：畸形头行可能没有冒号，
+    后者直接 IndexError 把整条连接打挂（审计 M1）。与 `_hdr_values` 同一套切法，
+    保证「头值本身含冒号」（如 Host: [::1]:8080）只按第一个冒号切、值保留原样。
+    """
     for h in headers:
-        if h.split(b":", 1)[0].strip().lower() == name:
-            return h.split(b":", 1)[1].strip()
+        k, sep, v = h.partition(b":")
+        if sep and k.strip().lower() == name:
+            return v.strip()
     return None
 
 

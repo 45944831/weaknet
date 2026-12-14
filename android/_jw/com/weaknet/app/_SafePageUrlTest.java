@@ -21,18 +21,27 @@ public class _SafePageUrlTest {
         System.out.println("== 合法 URL 原样放行 ==");
         ck("github.com 带路径", "https://github.com/45944831/weaknet/releases/tag/v1".equals(
                 SafePageUrl.safe("https://github.com/45944831/weaknet/releases/tag/v1")), null);
-        ck("www.github.com", "https://www.github.com/a/b".equals(
-                SafePageUrl.safe("https://www.github.com/a/b")), null);
-        ck("显式 443 端口", "https://github.com:443/a".equals(
-                SafePageUrl.safe("https://github.com:443/a")), null);
-        ck("带 query / fragment", "https://github.com/a?x=1#z".equals(
-                SafePageUrl.safe("https://github.com/a?x=1#z")), null);
-        ck("大小写不敏感", "HTTPS://GITHUB.COM/a".equals(
-                SafePageUrl.safe("HTTPS://GITHUB.COM/a")), null);
-        ck("尾点规范化", "https://github.com./a".equals(
-                SafePageUrl.safe("https://github.com./a")), null);
-        ck("尾点 + 443", "https://github.com.:443/a".equals(
-                SafePageUrl.safe("https://github.com.:443/a")), null);
+        ck("www.github.com", "https://www.github.com/45944831/weaknet/releases".equals(
+                SafePageUrl.safe("https://www.github.com/45944831/weaknet/releases")), null);
+        ck("显式 443 端口", "https://github.com:443/45944831/weaknet/x".equals(
+                SafePageUrl.safe("https://github.com:443/45944831/weaknet/x")), null);
+        ck("带 query / fragment", "https://github.com/45944831/weaknet/releases?x=1#z".equals(
+                SafePageUrl.safe("https://github.com/45944831/weaknet/releases?x=1#z")), null);
+        ck("大小写不敏感", "HTTPS://GITHUB.COM/45944831/weaknet/x".equals(
+                SafePageUrl.safe("HTTPS://GITHUB.COM/45944831/weaknet/x")), null);
+        ck("尾点规范化", "https://github.com./45944831/weaknet/x".equals(
+                SafePageUrl.safe("https://github.com./45944831/weaknet/x")), null);
+        ck("尾点 + 443", "https://github.com.:443/45944831/weaknet/x".equals(
+                SafePageUrl.safe("https://github.com.:443/45944831/weaknet/x")), null);
+
+        System.out.println("== 域名对但仓库不对 ==");
+        ck("别人的仓库拒绝",
+                SafePageUrl.safe("https://github.com/other/repo/releases/tag/v1") == null, null);
+        ck("前缀相近的仓库拒绝",
+                SafePageUrl.safe("https://github.com/45944831/weaknet-evil/x") == null, null);
+        ck("路径穿越拒绝",
+                SafePageUrl.safe("https://github.com/45944831/weaknet/../../evil") == null, null);
+        ck("无路径拒绝", SafePageUrl.safe("https://github.com/") == null, null);
 
         System.out.println("== 非法域名 ==");
         ck("github.com.evil.com 拒绝", SafePageUrl.safe("https://github.com.evil.com/a") == null, null);
@@ -63,7 +72,8 @@ public class _SafePageUrlTest {
         ck("非法 URL 回退到 PAGE_LATEST",
                 latest.equals(page("https://github.com.evil.com/a")), page("https://github.com.evil.com/a"));
         ck("合法 URL 不回退",
-                "https://www.github.com/a".equals(page("https://www.github.com/a")), null);
+                "https://www.github.com/45944831/weaknet/releases/latest".equals(
+                        page("https://www.github.com/45944831/weaknet/releases/latest")), null);
 
         System.out.println("\n结果: " + pass + " 通过 / " + fail + " 失败");
         if (fail > 0) System.exit(1);

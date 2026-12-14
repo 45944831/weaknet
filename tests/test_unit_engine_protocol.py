@@ -5,6 +5,7 @@
 真值来源：实测真值 + 产品决策（见 `tests/_t_expect.py` SOURCES）。
 """
 import asyncio
+import socket
 
 import pytest
 
@@ -58,6 +59,62 @@ def test_proxy_target_blocked_blocks_self_port_even_when_loopback_only(monkeypat
     assert W._proxy_target_blocked("127.0.0.1", 8888) is True
     monkeypatch.setattr(W.G, "proxy_host", "0.0.0.0")
     assert W._proxy_target_blocked("127.0.0.1", 8888) is True
+
+
+def _fake_gai(ip, port=80):
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]
+
+
+def test_resolve_proxy_target_rejects_domain_pointing_to_loopback(monkeypatch):
+    """域名 A 记录指向 127.0.0.1：字面量校验放行，解析后必须拒。
+
+    这是回环拦截真正可被利用的路径：`localtest.me` 这类域名在字符串上完全
+    正常，但连上去就是本机回环服务。只查字面量拦不住它。
+    """
+    monkeypatch.setattr(W.G, "proxy_host", "0.0.0.0")
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: _fake_gai("127.0.0.1"))
+    with pytest.raises(W.TargetRejected):
+        run_async(W.resolve_proxy_target("localtest.me", 80))
+
+
+def test_resolve_proxy_target_rejects_ipv4_mapped_loopback_result(monkeypatch):
+    """解析结果是 ::ffff:127.0.0.1 时同样要拒，按 ipv4_mapped 解包后判。"""
+    monkeypatch.setattr(W.G, "proxy_host", "0.0.0.0")
+    monkeypatch.setattr(socket, "getaddrinfo",
+                        lambda *a, **k: [(socket.AF_INET6, socket.SOCK_STREAM, 6, "",
+                                          ("::ffff:127.0.0.1", 80, 0, 0))])
+    with pytest.raises(W.TargetRejected):
+        run_async(W.resolve_proxy_target("sneaky.example", 80))
+
+
+def test_resolve_proxy_target_returns_validated_ip(monkeypatch):
+    """通过校验时返回解析出的 IP，调用方直接连它 —— 避免校验后二次解析。"""
+    monkeypatch.setattr(W.G, "proxy_host", "0.0.0.0")
+    monkeypatch.setattr(socket, "getaddrinfo",
+                        lambda *a, **k: _fake_gai("93.184.216.34"))
+    assert run_async(W.resolve_proxy_target("example.com", 80)) == "93.184.216.34"
+
+
+def test_resolve_proxy_target_skips_dns_when_bound_loopback(monkeypatch):
+    """代理只绑回环时不解析：本机进程本来就能直连，解析只增加失败面。"""
+    monkeypatch.setattr(W.G, "proxy_host", "127.0.0.1")
+
+    def _boom(*a, **k):
+        raise AssertionError("绑回环时不该做 DNS 解析")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _boom)
+    assert run_async(W.resolve_proxy_target("localtest.me", 80)) == "localtest.me"
+
+
+def test_resolve_proxy_target_passes_ip_literal_through(monkeypatch):
+    """IP 字面量直接返回：不存在「解析后变化」，字面量判定已在别处做过。"""
+    monkeypatch.setattr(W.G, "proxy_host", "0.0.0.0")
+
+    def _boom(*a, **k):
+        raise AssertionError("IP 字面量不该做 DNS 解析")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _boom)
+    assert run_async(W.resolve_proxy_target("93.184.216.34", 80)) == "93.184.216.34"
     assert W._proxy_target_blocked("127.0.0.1", 8899) is True
     assert W._proxy_target_blocked("127.0.0.1", 8900) is True
     # 正常业务端口不能被误伤

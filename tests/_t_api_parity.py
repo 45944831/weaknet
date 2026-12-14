@@ -26,6 +26,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
 import weaknet as w  # noqa: E402
+import wn_identity as I  # noqa: E402  —— _settings_file 的调用点全在本模块内
 
 R = []
 
@@ -124,19 +125,23 @@ async def run_table(host, port, table, label):
 
 
 async def run_windows():
-    tmp = tempfile.mkdtemp(prefix="wnparity_")
-    settings = Path(tmp) / "weaknet_settings.json"
-    w._settings_file = lambda: settings
-    w.ensure_identity()
-    srv = await asyncio.start_server(w.handle_ctrl, "127.0.0.1", 0)
-    port = srv.sockets[0].getsockname()[1]
-    print("Windows 进程内控制服务 127.0.0.1:%d（设置：%s）" % (port, settings), flush=True)
-    try:
-        await run_table("127.0.0.1", port, COMMON, "Win")
-        await run_table("127.0.0.1", port, WIN_ONLY, "Win")
-    finally:
-        srv.close()
-        await srv.wait_closed()
+    # 打桩必须打在 wn_identity：load_settings/save_settings/ensure_identity 都在
+    # 那个模块的函数体里读 _settings_file。打在门面 w 上只改了副本，隔离从未
+    # 生效（每次跑门禁都在写用户真实设置文件）。
+    with tempfile.TemporaryDirectory(prefix="wnparity_") as tmp:
+        settings = Path(tmp) / "weaknet_settings.json"
+        I._settings_file = lambda: settings
+        w.ensure_identity()
+        srv = await asyncio.start_server(w.handle_ctrl, "127.0.0.1", 0)
+        port = srv.sockets[0].getsockname()[1]
+        print("Windows 进程内控制服务 127.0.0.1:%d（设置：%s）" % (port, settings),
+              flush=True)
+        try:
+            await run_table("127.0.0.1", port, COMMON, "Win")
+            await run_table("127.0.0.1", port, WIN_ONLY, "Win")
+        finally:
+            srv.close()
+            await srv.wait_closed()
 
 
 async def run_android(url):

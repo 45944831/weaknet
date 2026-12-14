@@ -17,7 +17,7 @@ py -3 tools/check_all.py --layer all --skip-mutation  # 全部可自动层
 | 层 | 内容 | 条件 / 跳过语义 |
 |---|---|---|
 | `local` | EOL + Python 3.8 语法 + ruff + bandit + 5 契约 + `_t_patch_runtime` + `_probe_crash` + 全量 pytest（覆盖率门槛 90） | 无外部依赖，CI 必过 = 日常所说的「全量」 |
-| `java` | Java 纯 JDK 单测 44 项（`tools/check_java.py` 包装 `android/_jw/run.sh`） | JDK + android.jar；缺 jar 则 SKIP（环境限制）；CI lint-and-java 必跑 |
+| `java` | Java 纯 JDK 单测 31 套（`tools/check_java.py` 包装 `android/_jw/run.sh`） | JDK + android.jar；缺 jar 则 SKIP（环境限制）；CI lint-and-java 必跑 |
 | `artifact` | `_t_version --require-artifacts` + `_t_exe_behavior` + `_t_exe_fresh` + `_t_exe_smoke` | 需先重打 EXE，缺产物 SKIP 不算失败但要说明 |
 | `mutation` | `_t_mutation --min-score 85`（114 变异体，约 6~7 分钟） | 慢，可 `--skip-mutation`，但夜间 job 必跑 |
 | `perf` | `pytest -m perf`（相对 runner 基线的带宽/时延判定） | 需基线文件 + 同机指纹；受噪声影响，CI 都不做 PR 阻断，不进 all |
@@ -392,8 +392,8 @@ cd android
 sh _jw/run.sh
 ```
 
-30 套测试类，覆盖令牌桶、延迟队列、乱序注入、丢包分布模型、参数夹取、MTU、
-组合计划、控制口 Host 校验、代理目标拦截、共享鉴权等。CI 的 `lint-and-java` job
+31 套测试类，覆盖令牌桶、延迟队列、乱序注入、丢包分布模型、参数夹取、MTU、
+组合计划、控制口 Host 校验、代理目标拦截、共享鉴权、HTTP 行长度上限等。CI 的 `lint-and-java` job
 会跑同一份脚本。
 
 套件清单以 `_jw/run.sh` 的 `for T in ...` 为唯一来源：`tests/_t_release.py` 会
@@ -483,7 +483,7 @@ android/sdk/cmdline-tools/latest/bin/lint.bat \
 > 恰逢本机 adb 占用该端口返回 False，用例稳定失败（被误判成「旧实例还活着」）。
 > 补 `setattr(sysproxy, "can_bind", lambda *a: True)` 后转绿。教训同前：**函数搬到
 > 哪个模块，打桩就要跟到那个模块；且不要靠真实端口状态做断言前提**（端口被占就 flaky）。
-| 崩溃一致性（写注册表途中被 kill） | `tests/_probe_crash.py`（20 个场景，约 20 秒） |
+| 崩溃一致性（写注册表途中被 kill） | `tests/_probe_crash.py`（23 个场景，约 30 秒） |
 | Windows 浸泡（RSS / 句柄 / 线程斜率） | `tests/perf/soak.py --preset 24h`（1440 分钟，60s 采样）；短跑自检 `--preset short`（1 分钟，5s 采样） |
 | 浸泡短跑基线（pytest 入口，perf 档） | `py -3 -m pytest -m perf tests/perf/test_soak_baseline.py`（写 `_tmp/soak_short_baseline.json`） |
 | 休眠/唤醒后的恢复（半自动，需人合盖） | `py -3 tests/_t_suspend_resume.py`（`--real` 走真休眠） |
@@ -532,7 +532,7 @@ py -3 -m pytest -m device tests/test_device_usb.py -q   # 电脑侧把手机接�
   - `local` 增 Python 3.8 语法兼容（`tools/check_py38.py`，原仅 CI py38-syntax job）、
     崩溃一致性探针 `tests/_probe_crash.py`（原 CI unit-tests 必跑，却被误归到 device 只列不跑）、
     覆盖率门槛 `--cov-fail-under=90`（原仅 CI 带）；
-  - 新增 `java` 层（`tools/check_java.py` 包装 44 项纯 JDK 单测；`WN_JW_OUT` 指向
+  - 新增 `java` 层（`tools/check_java.py` 包装当时的 44 项纯 JDK 单测，现为 31 套；`WN_JW_OUT` 指向
     `_tmp/` 唯一目录，避开沙箱批量删除拦截；**不做事后清理**，否则删 class 文件会把退出码改成 1）；
   - 新增 `perf` 层（`pytest -m perf`，需基线、受噪声，故意不进 `all`）；
   - `artifact` 增 `_t_exe_smoke.py`（无控制台/GUI/控制口冒烟）。
