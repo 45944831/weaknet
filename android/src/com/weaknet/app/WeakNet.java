@@ -339,6 +339,11 @@ public class WeakNet {
             fireUiChange();
             return;
         }
+        if (limitOn && (p == null || !p.hasLimits())) {
+            // 手动切到「直连」= 退出弱网测试：先冻结原会话，后续直连流量
+            // 不再计入已结束的测试（复审 07）。
+            endSession();
+        }
         setProfile(p, key);             // 里面也会 fire 一次
         // 开关只跟「参数是否真的会动流量」走：运行中点「直连」这一档时
         // setProfile 已把参数清成全零，再置 true 就是「界面/API 显示弱网已开启、

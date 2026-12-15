@@ -366,14 +366,22 @@ def _sysproxy_takeover(k):
     except Exception as e:
         # 写到一半失败：把已写进去的字段按 prev 还原，别留半套配置
         log("[WeakNet] 写入系统代理失败，回滚已写字段：%r" % (e,))
+        failed = []
         for n in done:
             try:
                 _sysproxy_write(k, n, prev.get(n))
-            except Exception:
-                pass
+            except Exception as re_err:
+                failed.append("%s(%s)" % (n, type(re_err).__name__))
         G.sysproxy_prev = None
         G.sysproxy_written = None
-        _sysproxy_state_clear()
+        G.sysproxy_on = False
+        if failed:
+            # 回滚本身也失败：注册表里可能还留着我们写的半套值。此时删掉记账
+            # 等于把原值彻底弄丢，保留记录供下次启动按残留还原（复审 03）。
+            log("[WeakNet] 回滚系统代理失败，保留接管记录供下次启动恢复：%s"
+                % ", ".join(failed))
+        else:
+            _sysproxy_state_clear()
         _sysproxy_lock_release()
         _notify_proxy_changed()
         return False
@@ -384,15 +392,20 @@ def _sysproxy_takeover(k):
     if not sysproxy_owned():
         log("[WeakNet] 系统代理写入后回读不一致，已按原值回滚")
         log_event("error", "系统代理接管失败：注册表可能被策略或安全软件锁定")
+        failed = []
         for n in SYSPROXY_REGS:
             try:
                 _sysproxy_write(k, n, prev.get(n))
-            except Exception:
-                pass
+            except Exception as re_err:
+                failed.append("%s(%s)" % (n, type(re_err).__name__))
         G.sysproxy_prev = None
         G.sysproxy_written = None
         G.sysproxy_on = False
-        _sysproxy_state_clear()
+        if failed:
+            log("[WeakNet] 回滚系统代理失败，保留接管记录供下次启动恢复：%s"
+                % ", ".join(failed))
+        else:
+            _sysproxy_state_clear()
         _sysproxy_lock_release()
         _notify_proxy_changed()
         return False
@@ -437,11 +450,19 @@ def _sysproxy_release(k):
     # WinINET 的 SETTINGS_CHANGED / REFRESH 会把 AutoDetect 删掉（本机实测写 0/1
     # 都会被删）。用户原本开着 WPAD 时，必须在刷新之后再写回原值，否则
     # 「解除接管」顺手把人家的配置弄丢了。
+    auto_failed = False
     if "AutoDetect" in restored:
         try:
             _sysproxy_write(k, "AutoDetect", prev.get("AutoDetect"))
         except Exception as e:
+            auto_failed = True
             log("[WeakNet] 还原 AutoDetect 失败：%r" % (e,))
+    if auto_failed:
+        # 补写失败：AutoDetect 还没回来，记录必须保留供下次启动再补一次；
+        # 删掉记录等于把用户原本开着的 WPAD 永久弄丢（复审 03）。
+        _notify_proxy_changed()
+        G.sysproxy_on = False
+        return False
     _sysproxy_state_clear()
     _sysproxy_lock_release()
     G.sysproxy_prev = None
@@ -477,11 +498,12 @@ def _sysproxy_disable_only():
 def _auto_release_sysproxy():
     """退出时自动解除接管，避免工具被关掉后系统代理指向已失效的端口。
 
-    判据必须是「所有权」而不是「系统代理是否开着」：用户自己的（或公司策略
-    下发的）代理开着时退出，这里什么都不该做。
+    判据必须是「本进程拥有接管」而不是「系统代理是否开着」或「字段是否相等」：
+    用户自己的（或公司策略下发的）代理开着时退出，这里什么都不该做；另一个
+    实例接管时字段同样相等，但记录 PID 不是本进程，也绝不能替它还原（复审 02）。
     """
     try:
-        if not (G.sysproxy_on or sysproxy_owned()):
+        if not (G.sysproxy_on or sysproxy_owned_by_this_process()):
             return
         set_sysproxy(False)
         log("[WeakNet] 已自动解除系统代理接管")
@@ -620,6 +642,7 @@ def release_stale_sysproxy(proxy_port=None):
         except Exception as e:
             log("[WeakNet] 打开系统代理注册表失败（残留还原）：%r" % (e,))
             return False
+        auto_err = None
         try:
             for n in restore:
                 _sysproxy_write(k, n, prev.get(n))
@@ -630,6 +653,7 @@ def release_stale_sysproxy(proxy_port=None):
                 try:
                     _sysproxy_write(k, "AutoDetect", prev.get("AutoDetect"))
                 except Exception as e:
+                    auto_err = e
                     log("[WeakNet] 残留还原 AutoDetect 失败：%r" % (e,))
         except Exception as e:
             # 还原也可能失败（策略锁定）：记录保留，下次启动再试，
@@ -642,6 +666,11 @@ def release_stale_sysproxy(proxy_port=None):
                 winreg.CloseKey(k)
             except Exception:
                 pass
+        if auto_err is not None:
+            # 补写被拒绝：AutoDetect 缺失且无法确认恢复，记录保留供下次启动重试；
+            # 旧实现这里继续走成功分支把记录删了（复审 03）。
+            _notify_proxy_changed()
+            return False
         _sysproxy_state_clear()
         _sysproxy_lock_release()
         G.sysproxy_prev = None

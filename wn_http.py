@@ -29,6 +29,7 @@ import asyncio
 import ipaddress
 import random
 import socket
+import time
 import urllib.parse
 
 from wn_conf import BITS_PER_KBPS, DEFAULT_CTRL_PORT, SHARE_PORT
@@ -125,15 +126,21 @@ class TargetRejected(Exception):
     """目标解析后落在本机 / 链路本地地址，必须拒绝转发。"""
 
 
+PROXY_CONNECT_TIMEOUT = 15.0
+
+
 async def resolve_proxy_target(host, port):
-    """代理建连前的目标解析与校验，返回**可以直接连接**的主机。
+    """代理建连前的目标解析与校验，返回**通过校验的候选地址列表**。
 
     为什么只看字面量不够：`_target_forbidden` 判的是字符串，`localtest.me`、
     `127.0.0.1.nip.io` 这类域名 A 记录直接指向 127.0.0.1，字面量校验放行后
     `open_connection` 会把隧道送进本机回环服务（同网段任何人可用）。
 
-    为什么返回解析后的 IP：校验与连接必须用同一个地址，否则 DNS rebinding
-    可以做到「校验时是公网、连接时变回环」。
+    为什么返回解析后的 IP 列表：校验与连接必须用同一个地址，否则 DNS rebinding
+    可以做到「校验时是公网、连接时变回环」。**必须返回全部候选而不是首项**：
+    asyncio 的 `create_connection` 原本会按顺序逐个尝试解析结果，只取首项会把
+    「IPv6 不可达但 IPv4 可达」「首个 A 记录挂了但备地址活着」这类目标直接判死，
+    把代理自身的失败算进被测应用（复审 11）。
 
     只在代理对局域网开放（`_proxy_exposed()`）时才解析：绑 127.0.0.1 时代理
     本来只有本机进程能用，本机进程直连这些地址不需要绕代理；额外解析只会
@@ -141,7 +148,7 @@ async def resolve_proxy_target(host, port):
     里判过，且不存在「解析后变化」的问题。
     """
     if not _proxy_exposed() or _is_ip_literal(host):
-        return host
+        return [host]
     loop = asyncio.get_running_loop()
     try:
         infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
@@ -149,6 +156,7 @@ async def resolve_proxy_target(host, port):
         raise OSError("目标域名解析失败：%s（%s）" % (host, type(e).__name__))
     if not infos:
         raise OSError("目标域名没有可用地址：%s" % host)
+    out, seen = [], set()
     for info in infos:
         ip_s = info[4][0]
         try:
@@ -160,7 +168,45 @@ async def resolve_proxy_target(host, port):
         if ip.is_loopback or ip.is_unspecified or ip.is_link_local:
             raise TargetRejected(
                 "目标 %s 解析到本机地址 %s，拒绝转发" % (host, ip))
-    return infos[0][4][0]
+        key = str(ip)
+        if key not in seen:
+            seen.add(key)
+            out.append(key)
+    if not out:
+        raise OSError("目标域名没有可用地址：%s" % host)
+    return out
+
+
+async def open_proxy_target(host, port, timeout=PROXY_CONNECT_TIMEOUT):
+    """解析 + 按候选顺序逐个连接，**解析与所有尝试共用一个截止时间**。
+
+    返回 `(reader, writer)`。解析被拒抛 `TargetRejected`；解析失败/超时、
+    所有候选都连不上抛 `OSError` 或 `TimeoutError`（最后一个失败原因）。
+
+    预解析拿到的是冻结的候选列表，后续只连 IP、不再按域名二次解析 ——
+    既保住 DNS rebinding 防护，又把 asyncio 原本的多地址回退补回来。
+    """
+    deadline = time.monotonic() + timeout
+    try:
+        ips = await asyncio.wait_for(
+            resolve_proxy_target(host, port),
+            timeout=max(0.01, deadline - time.monotonic()))
+    except (asyncio.TimeoutError, TimeoutError):
+        raise OSError("目标域名解析超时：%s" % host) from None
+    last = None
+    for ip in ips:
+        remain = deadline - time.monotonic()
+        if remain <= 0:
+            last = asyncio.TimeoutError()
+            break
+        try:
+            return await asyncio.wait_for(asyncio.open_connection(ip, port),
+                                          timeout=remain)
+        except (OSError, asyncio.TimeoutError) as e:
+            last = e
+    if last is None:
+        last = asyncio.TimeoutError()
+    raise last
 
 
 def _target_host(target):
@@ -425,8 +471,12 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
         ctx.unregister(old_writer)
         try:
             # 重连也要重新校验：keep-alive 期间 DNS 可能变（rebinding），
-            # 上一次校验通过不代表这一次还指向同一台机器。
-            ip = await resolve_proxy_target(host, port)
+            # 上一次校验通过不代表这一次还指向同一台机器。解析与候选连接
+            # 共用一个 15s 截止时间，且保留多地址回退（复审 11）。
+            s_reader, s_writer = await open_proxy_target(host, port)
+            ctx.register(s_writer)
+            log_event("connect", f"HTTP 代理 {host}:{port}（重连）")
+            return True
         except TargetRejected as e:
             log_event("reject", "拒绝重连到本机目标：%s:%s（%s）" % (host, port, e))
             await _client_502(c_writer)
@@ -435,12 +485,6 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
             log_event("error", f"{host}:{port} 目标解析失败：{e}")
             await _client_502(c_writer)
             return False
-        try:
-            s_reader, s_writer = await asyncio.wait_for(
-                asyncio.open_connection(ip, port), timeout=15)
-            ctx.register(s_writer)
-            log_event("connect", f"HTTP 代理 {host}:{port}（重连）")
-            return True
         except Exception as e:
             log_event("error", f"{host}:{port} 上游连接失败：{type(e).__name__}")
             await _client_502(c_writer)

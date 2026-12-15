@@ -38,7 +38,10 @@ async def set_profile(prof, key):
     # 期间并发的 /api/preset 可能又换了一次场景；收尾时必须认代数，
     # 否则旧调用会用自己那份 prof 把新场景的开关/参数覆盖掉。
     G.profile_gen += 1
-    if G.test_open and not has_limits(prof):
+    # 组合播放中的直连段只是一轮测试里的一段，不能把整轮会话截断（复审 06）。
+    in_combo = (G.combo_task is not None
+                and G.combo_task is asyncio.current_task())
+    if G.test_open and not has_limits(prof) and not in_combo:
         SE.end_test_session()
     my_gen = G.profile_gen
     cur = G.profile
@@ -90,7 +93,12 @@ async def set_profile(prof, key):
     else:
         # 回到直连 = 本次测试结束。基线留着不动，下次开启时重新打点，
         # 这样「停止后再导出」仍能读到刚结束那次测试的增量。
-        SE.end_test_session()
+        # 组合里的直连段例外：整轮保持同一会话，并记下这一段（复审 06）。
+        if in_combo:
+            SE.ensure_test_session()
+            SE.record_test_scene(prof, key)
+        else:
+            SE.end_test_session()
     if prof["flap_sec"] > 0:
         G.flap_task = asyncio.create_task(LO.flap_loop())
 
@@ -153,7 +161,7 @@ async def _combo_runner(combo):
                 G.combo_step = i
                 G.combo_deadline = time.time() + dur
                 await set_profile(prof, key)     # 不经 select_scene：那是手动切场景的入口
-                G.limit_on = True
+                G.limit_on = has_limits(prof)    # 直连段不假装「弱网已开启」
                 await _sleep_step(dur, combo["id"])
                 if P.find_combo(combo["id"]) is None:
                     # 播放途中被删掉了：到这里就停，不能再替它改参数
@@ -166,6 +174,9 @@ async def _combo_runner(combo):
                 return
             if not combo.get("loop"):
                 G.combo_deadline = 0             # 播完了：界面上的倒计时收掉
+                if not has_limits(G.profile):
+                    # 末段是直连：这一轮测试到此结束，别让后续直连流量继续计入
+                    SE.end_test_session()
                 log_event("config", "组合「%s」播放完毕，停在最后一段" % combo["name"])
                 return
     except asyncio.CancelledError:

@@ -15,7 +15,7 @@ export ANDROID_HOME=/path/to/android-sdk
 bash build.sh
 ```
 
-> 坑（v1.1.16）：本仓库自带 `android/sdk`（platforms/android-34 + build-tools/34.0.0），
+> 坑（v1.1.16）：本地工作区可能带一份未入库的 `android/sdk`（platforms/android-34 + build-tools/34.0.0，见下方说明），
 > 而系统 SDK 可能只有 build-tools、没有 `platforms/`。这种情况下脚本会在 `ANDROID_JAR`
 > 探测处的 `ls | sort | tail` 管道里因 `pipefail` **静默退出（exit 2，无任何错误输出）**。
 > 直接把 `ANDROID_HOME` 指向仓库自带 SDK 即可：`cd android && ANDROID_HOME="$PWD/sdk" bash build.sh`。
@@ -30,7 +30,7 @@ bash build.sh
 > （现象：内容明明变了，`aapt2 dump badging` 出来的版本号一直是旧值）。脚本已带上该参数，
 > 并在构建末尾自动断言，验证方式：`aapt2 dump badging WeakNet.apk | head -1` 应显示
 > 与 `version.py` 的 `VERSION` / `BUILD` 一致的 `versionName` / `versionCode`
-> （当前为 `1.1.20` / `130`；版本号只认 `version.py`，此处数值仅作参考，升级后以真值为准）。
+> （当前为 `1.1.29` / `139`；版本号只认 `version.py`，此处数值仅作参考，升级后以真值为准）。
 
 构建脚本对 javac / d8 / aapt2 的失败一律「日志落盘 + 明确报错 + 退出」：不接 `tail` 管道，
 避免管道的退出码掩盖真实失败；d8 之后还会确认 `classes.dex` 真的存在。
@@ -92,8 +92,8 @@ Android 脚本自动生成清单；其签名仍使用原有本地 keystore。
 
 ### onedir 形态（冷启动专项）
 
-`--onefile` 每次启动都要把约 21.4 MB 的 `_MEIxxxx` 解包到 `%TEMP%`，这是冷启动
-中位 2.15 s、够不到 `≤2.0 s` 目标的主因（`tools/perf_coldstart.py` 的归因：
+`--onefile` 每次启动都要把 `_MEIxxxx` 解包到 `%TEMP%`，这是冷启动
+中位 2.15 s、够不到 `≤2.0 s` 目标的主因（2026-11 的 v1.1.16 实测，`tools/perf_coldstart.py` 的归因：
 源码导入只占 198 ms，其余 2,461 ms 全是解包与进程初始化）。onedir 把文件常驻在
 目录里，启动时不再解包。
 
@@ -121,7 +121,7 @@ python tools/perf_exe_measure.py \
 ## 自动化回归（pytest）
 
 ```bash
-python -m pytest              # 默认跑 unit + integration（约 15 秒）
+python -m pytest              # 默认跑 unit + integration（约 75~100 秒，随机器负载浮动）
 python -m pytest -m perf      # 性能门禁：产品语义（±15% / ±20% / ≤1.15x / <0.5s）+ 相对基线
 python -m pytest -m device    # 真机契约：先 set ANDROID_SERIAL=<adb devices 里的序列号>
 ```
@@ -161,8 +161,8 @@ python -m pytest -m device    # 真机契约：先 set ANDROID_SERIAL=<adb devic
 1. `python tests/_t_version.py --require-artifacts` —— 四处版本号一致，且 EXE/APK
    **确实存在**、不比源码旧。日常源码检查可以不带该参数（仓库不带产物时跳过），
    正式发版必须带：缺产物直接判失败，不能拿「跳过」当通过。
-2. `python -m pytest -q` —— 全量功能回归；CI 的 `unit-tests` job 已改成必过，
-   不再挂在可失败的性能任务里。
+2. `python tools/check_all.py --layer local` —— 本地确定性全门禁（含全量 pytest、
+   覆盖率门槛与静态契约）；只跑 `python -m pytest -q` 不等于全量。
 3. `python tests/_t_spec_parity.py` 与 `python tests/_t_api_parity.py` —— 跨端数据
    规格、Windows API 契约；Android 侧契约需真机 `adb forward` 后加 `--android`。
 4. `cd android && bash _jw/run.sh` —— Java 纯 JDK 套件。

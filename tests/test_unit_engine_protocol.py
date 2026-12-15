@@ -6,6 +6,7 @@
 """
 import asyncio
 import socket
+import time
 
 import pytest
 
@@ -92,7 +93,7 @@ def test_resolve_proxy_target_returns_validated_ip(monkeypatch):
     monkeypatch.setattr(W.G, "proxy_host", "0.0.0.0")
     monkeypatch.setattr(socket, "getaddrinfo",
                         lambda *a, **k: _fake_gai("93.184.216.34"))
-    assert run_async(W.resolve_proxy_target("example.com", 80)) == "93.184.216.34"
+    assert run_async(W.resolve_proxy_target("example.com", 80)) == ["93.184.216.34"]
 
 
 def test_resolve_proxy_target_skips_dns_when_bound_loopback(monkeypatch):
@@ -103,7 +104,7 @@ def test_resolve_proxy_target_skips_dns_when_bound_loopback(monkeypatch):
         raise AssertionError("绑回环时不该做 DNS 解析")
 
     monkeypatch.setattr(socket, "getaddrinfo", _boom)
-    assert run_async(W.resolve_proxy_target("localtest.me", 80)) == "localtest.me"
+    assert run_async(W.resolve_proxy_target("localtest.me", 80)) == ["localtest.me"]
 
 
 def test_resolve_proxy_target_passes_ip_literal_through(monkeypatch):
@@ -114,13 +115,78 @@ def test_resolve_proxy_target_passes_ip_literal_through(monkeypatch):
         raise AssertionError("IP 字面量不该做 DNS 解析")
 
     monkeypatch.setattr(socket, "getaddrinfo", _boom)
-    assert run_async(W.resolve_proxy_target("93.184.216.34", 80)) == "93.184.216.34"
+    assert run_async(W.resolve_proxy_target("93.184.216.34", 80)) == ["93.184.216.34"]
     assert W._proxy_target_blocked("127.0.0.1", 8899) is True
     assert W._proxy_target_blocked("127.0.0.1", 8900) is True
     # 正常业务端口不能被误伤
     monkeypatch.setattr(W.G, "proxy_host", "127.0.0.1")
     assert W._proxy_target_blocked("127.0.0.1", 8080) is False
     assert W._proxy_target_blocked("example.com", 443) is False
+
+
+def test_resolve_proxy_target_returns_all_validated_candidates(monkeypatch):
+    """多地址必须全部返回：只交回首项会丢掉 asyncio 原有的逐个尝试能力。"""
+    monkeypatch.setattr(W.G, "proxy_host", "0.0.0.0")
+    infos = _fake_gai("2001:db8::1") + _fake_gai("93.184.216.34")
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: infos)
+    assert run_async(W.resolve_proxy_target("example.com", 80)) == [
+        "2001:db8::1", "93.184.216.34"]
+
+
+def test_resolve_proxy_target_dedupes_candidates(monkeypatch):
+    monkeypatch.setattr(W.G, "proxy_host", "0.0.0.0")
+    infos = _fake_gai("93.184.216.34") + _fake_gai("93.184.216.34")
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: infos)
+    assert run_async(W.resolve_proxy_target("example.com", 80)) == ["93.184.216.34"]
+
+
+def test_open_proxy_target_falls_back_to_second_address(monkeypatch):
+    """首地址连接失败时按序尝试下一个候选，而不是直接失败（复审 11）。"""
+    monkeypatch.setattr(W.G, "proxy_host", "0.0.0.0")
+    infos = _fake_gai("198.51.100.1") + _fake_gai("93.184.216.34")
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: infos)
+    tried = []
+
+    async def fake_open(ip, port, **kw):
+        tried.append(ip)
+        if ip == "198.51.100.1":
+            raise OSError("unreachable")
+        return ("reader", "writer")
+
+    monkeypatch.setattr(asyncio, "open_connection", fake_open)
+    assert run_async(W.open_proxy_target("example.com", 80)) == ("reader", "writer")
+    assert tried == ["198.51.100.1", "93.184.216.34"]
+
+
+def test_open_proxy_target_raises_after_all_candidates_fail(monkeypatch):
+    monkeypatch.setattr(W.G, "proxy_host", "0.0.0.0")
+    infos = _fake_gai("198.51.100.1") + _fake_gai("198.51.100.2")
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: infos)
+    tried = []
+
+    async def fake_open(ip, port, **kw):
+        tried.append(ip)
+        raise OSError("unreachable")
+
+    monkeypatch.setattr(asyncio, "open_connection", fake_open)
+    with pytest.raises(OSError):
+        run_async(W.open_proxy_target("example.com", 80))
+    assert tried == ["198.51.100.1", "198.51.100.2"]
+
+
+def test_open_proxy_target_counts_resolution_in_deadline(monkeypatch):
+    """解析也吃同一个截止时间：慢 DNS 不能把 15s 拖成「解析 + 15s」。"""
+    import wn_http as WH
+
+    async def slow_resolve(host, port):
+        await asyncio.sleep(1.0)
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr(WH, "resolve_proxy_target", slow_resolve)
+    t0 = time.monotonic()
+    with pytest.raises(OSError):
+        run_async(W.open_proxy_target("example.com", 80, timeout=0.05))
+    assert time.monotonic() - t0 < 0.8
 
 
 class _FakeReader:

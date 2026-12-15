@@ -14,16 +14,15 @@
 > 不用改代码、不用装抓包工具，整台手机立刻进入该网络环境。限速、延迟、丢包参数实时可调，停止后网络瞬间恢复。
 > Windows EXE 与 Android App 操作一致；也能给**没装 App 的手机**做弱网（见[USB 手机弱网](#usb-手机弱网手机免装-app)）。
 
-**v1.1.29** · Windows（EXE） · Android 7.0+ · [下载最新版](https://github.com/45944831/weaknet/releases/latest)
+**v1.1.30** · Windows（EXE） · Android 7.0+ · [下载最新版](https://github.com/45944831/weaknet/releases/latest)
 
-> **v1.1.29**：审计缺陷修复版（build 139）。修复代理目标 DNS 解析型回环绕过、控制口畸形
-> `Content-Length` / JSON 崩溃、更新链接可被指向他人仓库；修复 64 位句柄截断造成的进程误判、
-> 退出时系统代理残留与 WPAD 丢失、USB 守护进程杀不掉与断开顺序导致的断网、延时队列满队误杀连接；
-> Android 侧修复畸形 IP/TCP 头与 MSS 越界读取、UDP 缓冲超出 MTU、连续 `\r` 拖死读循环、
-> 源端口不参与散列导致快表退化；GUI 修复共享页定时器叠加与单设丢包被误判直连。
-> 测试体系新增资产登记门禁，把 keepalive / 关窗收尾 / 退出残留纳入执行链，变异分数 91.1%，
-> 全仓敏感信息脱敏，打包 spec 显式入库。规格 hash 不变（`098a0fd5`），
-> 弱网开启/控制**未增加任何访问码或鉴权**。
+> **v1.1.30**：复审缺陷修复与包体重测版（build 140）。修复另一实例退出撤销在用的代理接管、
+> 回滚/自动检测补写失败仍丢记录、USB 恢复漏写与过早撤映射、空闲断网被判有效样本、
+> 组合直连段截断会话、Android 手动切直连仍统计与重新开始沿用上次限速、多地址回退丢失、
+> 关闭超时未覆盖尾块、回环判定跨 Python 小版本翻转；跨端对拍新发现并修复 Android
+> `/api/run` 把字符串 `"false"` 当合法值的语义漂移。测试深度补强：新增真实 EXE ↔ 真机 APK
+> 行为语义对拍、双版本行为对照、CI CPython 3.12 兼容 job，真机七相位用本版 APK 重跑 50/50。
+> 弱网开启/控制**未增加任何访问码或鉴权**，局域网共享的既有便利机制保持不变。
 >
 > 历次版本的变更说明与实测数据见 [Releases](https://github.com/45944831/weaknet/releases) 与[验证记录](docs/verification.md)。
 
@@ -51,10 +50,10 @@
 
 | 文件 | 平台 | 大小 | SHA-256（前 16 位，发布资产） |
 |---|---|---|---|
-| [`WeakNet.exe`](https://github.com/45944831/weaknet/releases/download/v1.1.29/WeakNet.exe) | Windows GUI，免装 Python，无 DOS 黑框 | 10.48 MB | `eb8554391471fd6a` |
-| [`WeakNet.apk`](https://github.com/45944831/weaknet/releases/download/v1.1.29/WeakNet.apk) | Android 7.0+ | 245 KB | `595feadc6d788f22` |
+| [`WeakNet.exe`](https://github.com/45944831/weaknet/releases/download/v1.1.30/WeakNet.exe) | Windows GUI，免装 Python，无 DOS 黑框 | 10.48 MB | `c83b1c3c2247c925` |
+| [`WeakNet.apk`](https://github.com/45944831/weaknet/releases/download/v1.1.30/WeakNet.apk) | Android 7.0+ | 245 KB | `e4126c9da57a3217` |
 
-> 上表是 **Releases v1.1.29 发布资产**的指纹，由 `tests/_t_release.py --strict` 从 Release API
+> 上表是 **Releases v1.1.30 发布资产**的指纹，由 `tests/_t_release.py --strict` 从 Release API
 > 取回字节数与 SHA-256 逐项比对。发布资产即本次本机构建并过了产物层的同一份文件，字节一致
 > （每次重打都会变，见 [验证记录](docs/verification.md)）。校验下载完整性时只与 Release 页
 > 公布的值比对，不要拿后来重打的值套发布资产。
@@ -65,25 +64,26 @@
 <summary>完整 SHA-256</summary>
 
 ```text
-eb8554391471fd6a542bd8eb9a70dd5ee9a360d06606fee308d496527e1bd204  WeakNet.exe
-595feadc6d788f2279a5b2febc977e5f9d78dcafeec99679b692e1bee866f1b2  WeakNet.apk
+c83b1c3c2247c925e6496b75a36a4cf3f0310c824b29c4a3876d6db51b672fe1  WeakNet.exe
+e4126c9da57a321760b3b6ff34699e910b3adf89cd0bb0cd973c9c9d3dd04c19  WeakNet.apk
 ```
 
-以上两项是 Releases v1.1.29 **发布资产**的完整指纹，与本机重打产物（见验证记录）不同。
+以上两项是 Releases v1.1.30 **发布资产**的完整指纹，即本轮重打并上传的同一份文件。
 
 </details>
 
 > GitHub 下载慢时可在链接前加 `https://ghfast.top/` 走镜像，例如
-> `https://ghfast.top/https://github.com/45944831/weaknet/releases/download/v1.1.29/WeakNet.exe`。
+> `https://ghfast.top/https://github.com/45944831/weaknet/releases/download/v1.1.30/WeakNet.exe`。
 
 ## 快速开始
 
 ### Windows
 
 1. 双击 `WeakNet.exe` 打开界面
-2. 选择场景（只是选中，不会开始限速）
-3. 点 **「▶ 开启限速」** 开始；点 **「⏹ 停止限速（恢复直连）」** 恢复直连
-4. 退出程序会自动解除系统代理
+2. 点 **「一键接管本机流量」** 写入系统代理
+3. 选择场景（只是选中，不会开始限速）
+4. 点 **「▶ 开启限速」** 开始；点 **「⏹ 停止限速（恢复直连）」** 恢复直连
+5. 退出程序会自动解除系统代理
 
 也可以从源码运行（Python 3.8+，GUI 需 tkinter）：
 
@@ -233,13 +233,17 @@ weaknet/
 │                       （面板 actionbar·comboeditor·header·leftcol·notes·presets·scope·share·usb；
 │                        底座 theme·text·state·keys·perf）
 ├── usb_phone.py        USB 手机弱网（adb reverse / 系统代理 / 拔线守护）
+├── usb_transport.py    USB 传输层（adb 定位与调用）
+├── usb_journal.py      USB 接管记录（owner 记录）
 ├── report_gen.py       测试报告生成（纯函数：状态快照 → Markdown）
 ├── update_check.py     GitHub 新版本检查（后台线程 + 跳转域名白名单）
 ├── version.py          版本号唯一真值（VERSION / BUILD）
+├── product_manifest.py 产品输入清单（构建指纹）
 ├── spec/spec.json      数据规格（参数 / 场景 / 组合规则）唯一真源；界面文案不在此列
 ├── tests/              pytest 用例（test_*.py）+ 历史回归脚本（_t_*.py）
 ├── tools/              性能采样、iperf3 真值、冷启动、限速校验服务端等工具脚本
-├── assets/             Windows 图标
+├── packaging/          正式打包用 PyInstaller spec（入库）
+├── assets/             图标与演示 GIF
 ├── LICENSE             MIT 许可证文本
 └── android/            Java 源码、资源、build.sh（WeakNet.apk 产物不入库）
 ```
@@ -261,10 +265,16 @@ weaknet/
 （iperf3 外部真值）、adb 写全局代理与部分 ROM 的拒绝路径。这些没有可注入替身，CI 绿灯
 不能替代真机回归，也不代表限速精度已达标。
 
-v1.1.27 实测：pytest 全量 **1426 通过 / 2 跳过 / 24 选测跳过**，覆盖率 **93%**；Java 纯 JDK **44/44**、
-真机 device 套件 **18/18**、APK 数据面与边界探针全绿；版本一致性 **18/18**（含产物新鲜度）、
-期望来源 **104 模块 / 2992 断言 / 22 镜像**、114 个变异体门禁通过。各历史版本的实测数字、产物指纹与
-已修缺陷清单见[验证记录](docs/verification.md)。
+v1.1.29 实测：pytest 全量 **1460 通过 / 2 跳过 / 24 选测跳过**，覆盖率 **93%**（92.56%）；Java 纯 JDK **31 套**全过；
+版本一致性 **18/18**（含产物新鲜度）、期望来源 **111 模块 / 3178 断言 / 22 镜像**、变异 **102/112 = 91.1%**；
+真实客户端穿代理 **6/6**（curl + Edge headless）；发版后联网验收 A **25/25**、strict **26/26**。
+真机七相位参数采集 **50/50** 跑在 v1.1.28 APK（指纹 `2fa4c917…`）上，v1.1.29 APK 重打后未重跑真机。
+各历史版本的实测数字、产物指纹与已修缺陷清单见[验证记录](docs/verification.md)。
+
+v1.1.30 实测：真机七相位 **50/50**（APK 指纹 `e4126c9d…`，与磁盘包逐字节一致）、
+跨端行为语义对拍 **17/17**、双版本行为对照 **23/23**、真实客户端穿代理 **5/5**、
+产物版本真值 **18/18**；本轮修复 v1.1.29 复审的 11 项缺陷并用真实包体复测。详情见
+[验证记录 v1.1.30 段](docs/verification.md#v1130本地包体复测--2026-12-15-复审缺陷修复--测试深度补强)。
 
 已知限制：
 
@@ -294,14 +304,14 @@ v1.1.27 实测：pytest 全量 **1426 通过 / 2 跳过 / 24 选测跳过**，�
 - [更新记录](CHANGELOG.md)：当前版本与最近发行版的用户可见变化
 - [构建与测试](docs/build.md)：两端构建、版本号约束、pytest 回归
 - [精度声明](docs/precision.md)：模拟层次、各参数真实语义、已知偏差与校准方法
-- [验证记录](docs/verification.md)：v1.1.0 – v1.1.27 实测与已修缺陷
-- [测试入口](docs/testing.md)：四层测试怎么跑、真机脚本选哪个、历史脚本约定
+- [验证记录](docs/verification.md)：v1.1.0 – v1.1.29 实测与已修缺陷
+- [测试入口](docs/testing.md)：分层测试怎么跑、真机脚本选哪个、历史脚本约定
 - [引擎架构与职责地图](docs/architecture.md)：27 个引擎模块 / 28 个职责块的边界、依赖方向、模块别名，以及拆分要付的门禁与打桩成本
 - [操作序列矩阵](docs/op-matrix.md)：12 个有副作用操作的共享资源与两两组合结论
 - [资源所有权四问](docs/ownership.md)：系统代理 / ADB 映射 / TUN 路由 / 监听端口的所有权判定
 - [平台默认值清单](docs/platform-defaults.md)：Android SDK / HTTP / DNS 不显式设置时的真实默认值，以及被默认值坑到的 9 处
 - [测试期望的来源](docs/test-truth.md)：全绿 ≠ 正确 —— 哪些期望是从实现抄来的，以及每条期望由谁保证
-- [变异测试](docs/mutation.md)：把实现改坏 114 次，测试抓住 99 次；剩下 15 个为什么可以放过
+- [变异测试](docs/mutation.md)：把实现改坏 112 次，测试抓住 102 次；剩下 10 个为什么可以放过
 - [崩溃一致性](docs/crash.md)：进程在写注册表途中被杀，原配置会不会永久丢失
 
 问题与建议请提 [Issue](https://github.com/45944831/weaknet/issues)。

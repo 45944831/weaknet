@@ -107,6 +107,23 @@ public class CtrlServer implements Runnable {
     }
 
     /** JSON 数组 → 字符串列表（没有就给个空列表，省得每个路由都判一遍 null） */
+    /** 限速开关的 enable 只认真正的布尔，与 Windows 端 /api/run 同构。
+     *
+     *  不能用 JSONObject.optBoolean：它对字符串 "false" 返回 false、对 "true"
+     *  返回 true，而 Windows 端对任何非布尔一律 400（历史缺陷 bool("false")==True
+     *  就是这么来的，见 tests/test_integration_ctrl_config.py）。两端对同一份
+     *  {"enable":"false"} 一个 200 一个 400，是跨端行为语义漂移。这里改为：
+     *  只有 JSON true/false 才返回 Boolean，其余（字符串/数字/缺省）返回 null
+     *  表示「非法」，由调用方回 400。
+     *
+     *  参数是 JSONObject.opt("enable") 的结果 Object 而非 JSONObject 本身，
+     *  这样纯 JVM 测试（android.jar 的 org.json 是运行时 Stub，new 不出来）
+     *  也能直接喂 Boolean/String/Integer/null 验证判定。null 是合法 opt 返回值，
+     *  用 Boolean 对象（可为 null）而非 boolean 原始类型表达「非法」三态。 */
+    static Boolean strictEnable(Object v) {
+        return (v instanceof Boolean) ? (Boolean) v : null;
+    }
+
     private static List<String> jsonList(JSONArray a) {
         List<String> out = new ArrayList<String>();
         if (a == null) return out;
@@ -698,10 +715,13 @@ public class CtrlServer implements Runnable {
             }
             // 限速总开关：App 启动后默认关闭，用户点「开启限速」才生效
             if (method.equals("POST") && "/api/run".equals(path)) {
-                boolean enable = false;
+                Boolean enable;
                 try {
-                    enable = new JSONObject(body).optBoolean("enable");
+                    enable = strictEnable(new JSONObject(body).opt("enable"));
                 } catch (Exception e) {
+                    enable = null;
+                }
+                if (enable == null) {
                     respond(400, JSON_CT, "{\"error\":\"bad request\"}".getBytes("UTF-8"));
                     return;
                 }

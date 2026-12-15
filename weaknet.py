@@ -300,7 +300,7 @@ from wn_http import (  # noqa: F401
     _read_msg_head, _redact_url, _req_framing_error, _resp_frame,
     _resp_keepalive, _rewrite_origin_request, _split_host_port,
     _target_forbidden, _target_host, http_keepalive_relay,
-    resolve_proxy_target)
+    open_proxy_target, resolve_proxy_target)
 
 
 

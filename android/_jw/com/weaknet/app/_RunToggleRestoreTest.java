@@ -26,7 +26,7 @@ public class _RunToggleRestoreTest {
         return p;
     }
 
-    public static void main(String[] a) {
+    public static void main(String[] a) throws Exception {
         Profile live4000 = custom(4000);
         // lastProfile 是 live 的副本（Profile.copy 内部走 JSONObject，android.jar
         // stub 在纯 JVM 会抛 Stub!，这里独立构造同值实例，语义等价）
@@ -51,6 +51,13 @@ public class _RunToggleRestoreTest {
         // ---- 非 custom key 解析失败 → lastProfile（旧行为保留）----
         r = WeakNet.resolveEnable(null, "whatever", wiped, last);
         ck("解析失败回落 lastProfile", r == last, "" + r.downKbps);
+
+        // ---- 复审 08：明确选择直连时不能被 lastProfile 覆盖 ----
+        Profile direct = new Profile();
+        direct.name = "直连（不限制）";
+        r = WeakNet.resolveEnable(direct, "direct", wiped, last);
+        ck("明确选择直连时尊重本次选择（不被 lastProfile 覆盖）",
+           r == direct && !r.hasLimits(), r.name);
 
         // ---- custom 全零 + 有 lastProfile：回落（与 Windows 同构，不假开启）----
         r = WeakNet.resolveEnable(null, "custom", new Profile(), last);
@@ -147,6 +154,22 @@ public class _RunToggleRestoreTest {
         boolean handled2 = w5.resumeIfCombo();
         ck("组合已删但回落参数有内容：保持开启",
            !handled2 && w5.limitOn, "handled=" + handled2 + " on=" + w5.limitOn);
+
+        // 跨端行为对拍发现：Windows /api/run 对任何非布尔 enable 返回 400，
+        // Android 的 optBoolean 却把字符串 "false"/"true" 当成合法值 → 200。
+        // strictEnable 对齐 Windows：只认 JSON true/false，其余返回 null（拒绝）。
+        ck("strictEnable true → TRUE",
+           Boolean.TRUE.equals(CtrlServer.strictEnable(Boolean.TRUE)), "true");
+        ck("strictEnable false → FALSE",
+           Boolean.FALSE.equals(CtrlServer.strictEnable(Boolean.FALSE)), "false");
+        ck("strictEnable 字符串 true 拒绝",
+           CtrlServer.strictEnable("true") == null, "\"true\"");
+        ck("strictEnable 字符串 false 拒绝（bool(\"false\")==True 历史坑）",
+           CtrlServer.strictEnable("false") == null, "\"false\"");
+        ck("strictEnable 数字 1 拒绝",
+           CtrlServer.strictEnable(Integer.valueOf(1)) == null, "1");
+        ck("strictEnable 缺字段(null)拒绝",
+           CtrlServer.strictEnable(null) == null, "null");
 
         System.out.println("_RunToggleRestoreTest: " + pass + " passed, " + fail + " failed");
         if (fail > 0) System.exit(1);

@@ -299,7 +299,13 @@ public final class ReportGen {
         Map<String, Object> accepted = metrics == null ? null : asMap(metrics.get("accepted"));
         if (l(accepted, "up") + l(accepted, "down") > 0) return true;
         Map<String, Object> faults = stats == null ? null : asMap(stats.get("faults"));
-        if (faults != null) for (String type : FAULT_TYPES) if (l(faults, type) > 0) return true;
+        if (faults != null) {
+            for (String type : FAULT_TYPES) {
+                // flap 是定时器驱动的：没有连接/字节时只是空闲切换，不算样本（复审 05）
+                if ("flap".equals(type)) continue;
+                if (l(faults, type) > 0) return true;
+            }
+        }
         return !status.containsKey("metrics_contract") && l(stats, "total") > 0;
     }
 
@@ -390,7 +396,13 @@ public final class ReportGen {
         // （真机 121 连接 + 24 错误把开头的「开始弱网测试」挤掉了）。有非默认参数
         // 或非直连的 last_profile 也是确凿证据，与 conclusion 口径一致。
         String profName = s(prof, "name", "");
-        boolean hasWeaknet = !scenes.isEmpty() || !injected.isEmpty() || !changed.isEmpty()
+        // 场景序列里有非直连场景才算弱网证据：只选过 / 播过「直连」时
+        // 不能凭 scenes 非空判有效（复审 05）。
+        boolean hasWeakScene = false;
+        for (String sc : scenes) {
+            if (sc != null && sc.indexOf("直连") < 0) { hasWeakScene = true; break; }
+        }
+        boolean hasWeaknet = hasWeakScene || !injected.isEmpty() || !changed.isEmpty()
                 || (profName.length() > 0 && profName.indexOf("直连") < 0);
 
         // 1. 有效性判定

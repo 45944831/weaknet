@@ -209,7 +209,7 @@ GHES 需要 `--download`。联网段在无 token 时会撞 60 次/小时的匿�
 前两轮看「操作序列」和「资源所有权」，这一轮看**默认值**：凡调平台 API 或依赖协议
 规范，先把「不显式设置时是什么」查成可引用的原文，再对照代码。完整清单（9 项
 `VpnService.Builder`、5 项运行时、10 项 HTTP、3 项 DNS，共 27 条）与来源见
-[`docs/platform-defaults.md`](platform-defaults.md)。
+[`docs/platform-defaults.md`](../platform-defaults.md)。
 
 **命中 9 项（HTTP 6 + Android 3）**：
 
@@ -261,7 +261,7 @@ GHES 需要 `--download`。联网段在无 token 时会撞 60 次/小时的匿�
 
 第九轮看「操作 × 操作」，这一轮看「资源」。对系统代理注册表、ADB 反向映射 +
 手机代理、TUN 路由、监听端口逐个问四件事：谁写 / 写前存不存原值 / 释放前比对
-不比 / 部分失败怎么回滚。方法、判定表与遗留风险见 [`docs/ownership.md`](ownership.md)。
+不比 / 部分失败怎么回滚。方法、判定表与遗留风险见 [`docs/ownership.md`](../ownership.md)。
 
 **TUN 路由与监听端口四问全过，本轮不改**。命中三项：
 

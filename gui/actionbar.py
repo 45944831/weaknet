@@ -162,7 +162,9 @@ class ActionBarMixin:
                 # 写的值」：用户中途改过一个字段时后者会变 False，但配置仍是我们
                 # 接管的，不还原就把他留在死端口上。_sysproxy_release 本身是逐
                 # 字段的，只会还原仍等于我们写入值的字段，不会覆盖别人的改动。
-                if W.sysproxy_owned() or W.sysproxy_owned_by_this_process():
+                # 先认「本进程是否拥有接管」：字段相等对另一个实例同样成立，
+                # 只用字段比较会让第二个窗口退出时拆掉第一个实例的接管（复审 02）。
+                if W.G.sysproxy_on or W.sysproxy_owned_by_this_process():
                     W.set_sysproxy(False)
                     W.log_event("config", "退出：已解除本机流量接管")
             except Exception:

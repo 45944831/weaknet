@@ -329,6 +329,36 @@ public class _ReportGenTest {
                 i15.contains("捕获 7 条连接") && i15.contains("黑洞超时×2")
                         && !i15.contains("100 条连接"), null);
 
+        // 16) 复审 05：空闲周期断网（只有 flap 事件、零连接零字节）不算有效样本
+        Map<String, Object> s16 = status();
+        s16.put("limit_on", true);
+        s16.put("profile", profile("周期断网"));
+        s16.put("events", events("测试会话 #5 开始", "@flap:网络切换：全部连接中断 1s"));
+        s16.put("session", map("seq", 5, "started_at", 1700000200L, "elapsed", 10L,
+                "total", 0L, "up", 0L, "down", 0L, "bypass", 0L,
+                "faults", map("flap", 1)));
+        Map<String, Integer> c16 = ReportGen.summarizeEvents(s16);
+        String i16 = ReportGen.join(ReportGen.interpretation(s16, c16,
+                ReportGen.sceneSequence(s16), ReportGen.testedProfile(s16)), "\n");
+        ck("空闲周期断网不算有效样本",
+                i16.contains("不能用于评估弱网效果") && !i16.contains("**有效**"), null);
+        ck("空闲周期断网结论不说存量连接参与",
+                ReportGen.build(s16).contains("尚未捕获"), null);
+
+        // 17) 复审 05：纯直连配置 + 有字节 → 基线（direct），不是「有效」
+        Map<String, Object> s17 = status();
+        s17.put("limit_on", false);
+        s17.put("profile", profile("直连（不限制）"));
+        s17.put("events", events("测试会话 #6 开始", "切换场景：直连（不限制）"));
+        s17.put("session", map("seq", 6, "started_at", 1700000300L, "elapsed", 10L,
+                "total", 0L, "up", 10L, "down", 0L, "bypass", 0L,
+                "faults", map()));
+        Map<String, Integer> c17 = ReportGen.summarizeEvents(s17);
+        String i17 = ReportGen.join(ReportGen.interpretation(s17, c17,
+                ReportGen.sceneSequence(s17), ReportGen.testedProfile(s17)), "\n");
+        ck("纯直连只标基线不判有效",
+                i17.contains("可能全程直连") && !i17.contains("**有效**"), null);
+
         System.out.println("\n结果: " + pass + " 通过 / " + fail + " 失败");
         if (fail > 0) System.exit(1);
     }

@@ -31,7 +31,9 @@ def run(ctx):
     # 清理（手机代理、系统代理、定时刷新），用户都要在关掉程序之后才发现。
     close = {}
     real_owned, real_set = W.sysproxy_owned, W.set_sysproxy
-    W.sysproxy_owned = lambda: True           # 假装本实例接管了系统代理
+    real_by_proc = W.sysproxy_owned_by_this_process
+    # 关窗判据是「本进程拥有接管」：G.sysproxy_on 或记录 PID 属于本进程
+    W.sysproxy_owned_by_this_process = lambda: True   # 假装本实例接管了系统代理
     W.set_sysproxy = lambda on: close.__setitem__("sysproxy_released", not on) or True
     try:
         app.usb_on = True
@@ -54,6 +56,7 @@ def run(ctx):
         close["crashed"] = "%s: %s" % (type(e).__name__, e)
     finally:
         W.sysproxy_owned, W.set_sysproxy = real_owned, real_set
+        W.sysproxy_owned_by_this_process = real_by_proc
     close["events"] = [e["msg"] for e in list(W.G.events)[-6:]
                        if e.get("type") == "config"]
     facts["close"] = close
@@ -98,7 +101,7 @@ def run(ctx):
 
     fake.loop = _Loop()
 
-    real_owned2, real_flush = W.sysproxy_owned, W.flush_logs
+    real_owned2, real_flush = W.sysproxy_owned_by_this_process, W.flush_logs
 
     def _owned_boom():
         raise OSError("注册表读不出来")
@@ -106,7 +109,7 @@ def run(ctx):
     def _flush_boom():
         raise OSError("日志盘满了")
 
-    W.sysproxy_owned = _owned_boom
+    W.sysproxy_owned_by_this_process = _owned_boom
     W.flush_logs = _flush_boom
     try:
         GUI.App.on_close(fake)
@@ -115,5 +118,5 @@ def run(ctx):
     except Exception as e:                     # noqa: BLE001
         defensive["crashed"] = "%s: %s" % (type(e).__name__, e)
     finally:
-        W.sysproxy_owned, W.flush_logs = real_owned2, real_flush
+        W.sysproxy_owned_by_this_process, W.flush_logs = real_owned2, real_flush
     facts["close_defensive"] = defensive

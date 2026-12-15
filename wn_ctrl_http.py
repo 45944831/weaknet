@@ -112,9 +112,15 @@ def _ctrl_host_is_loopback(host):
                                                  and rest[1:].isdigit()):
                 return False
         try:
-            return ipaddress.ip_address(h[1:end]).is_loopback
+            ip = ipaddress.ip_address(h[1:end])
         except ValueError:
             return False
+        # 项目口径只认原生回环写法：IPv4-mapped（[::ffff:127.0.0.1]）一律拒绝。
+        # 不能直接依赖 is_loopback —— CPython 3.12.4+ 把 IPv4-mapped 也算作回环，
+        # 同一份代码在不同小版本上结论不同（复审 10）。
+        if getattr(ip, "ipv4_mapped", None) is not None:
+            return False
+        return ip.is_loopback
     if ":" in h:
         # 端口不参与判定（与 Android CtrlHostCheck 同口径）：adb forward 会把
         # Host 端口改写成转发端口，要求端口一致会把调试通道挡成 403。

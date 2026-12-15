@@ -7,5 +7,5 @@
   tests/_t_version.py 断言，不靠人眼核对。
 """
 
-VERSION = "1.1.29"
-BUILD = 139
+VERSION = "1.1.30"
+BUILD = 140

@@ -479,30 +479,61 @@ def _clear_proxy(adb, serial, timeout=ADB_TIMEOUT):
 
 
 def _restore_proxy(adb, serial, prev, timeout=ADB_TIMEOUT):
-    """把代理字段还原成 prev（prev 里的空值 = 原来没有）。"""
+    """把三个代理字段逐个还原成 prev（prev 里的空值 = 原来没有）。
+
+    不能因为主字段为空就整组清空：部分 ROM 只认兼容字段
+    （global_http_proxy_host / port），把它们一并删掉等于丢掉用户原来的代理。
+    每个字段的写入/删除都要检查返回码，失败必须上报（复审 04）。
+    """
+    errs = []
     want = (prev or {}).get("http_proxy", "")
     if cleared(want):
-        return _clear_proxy(adb, serial, timeout)
-    safe = safe_proxy_value(want)
-    if not safe:
-        # 记录被篡改/损坏：宁可按「原来没有代理」清空，也不把可疑字符串
-        # 拼进设备 shell。
-        return ["原代理值不安全，已按清空处理：%r" % str(want)[:40]] + \
-            _clear_proxy(adb, serial, timeout)
-    want = safe
-    errs = []
-    try:
-        ok, txt = _put_proxy(adb, serial, want, timeout)
-        if not ok:
-            errs.append("还原原代理被拒绝：" + txt[:200])
-    except AdbError as e:
-        errs.append(str(e))
-    # 兼容字段：原来有就写回，原来没有就删掉
+        # 主字段原来没有：写 :0 触发一次同步（MIUI 会镜像到 Wi-Fi 网络配置），
+        # 再只删主字段 —— 兼容字段在下面按各自原值处理，不能被连坐清空。
+        try:
+            _put_proxy(adb, serial, ":0", timeout)
+        except AdbError as e:
+            errs.append(str(e))
+        try:
+            rc, out, err = run(adb, ["-s", serial, "shell", "settings", "delete",
+                                     "global", "http_proxy"], timeout)
+            if rc != 0:
+                errs.append("清空代理失败：" + (err or out or "")[:200])
+        except AdbError as e:
+            errs.append(str(e))
+    else:
+        safe = safe_proxy_value(want)
+        if not safe:
+            # 记录被篡改/损坏：宁可按「原来没有代理」清空，也不把可疑字符串
+            # 拼进设备 shell。
+            errs.append("原代理值不安全，已按清空处理：%r" % str(want)[:40])
+            try:
+                _put_proxy(adb, serial, ":0", timeout)
+            except AdbError as e:
+                errs.append(str(e))
+            try:
+                rc, out, err = run(adb, ["-s", serial, "shell", "settings", "delete",
+                                         "global", "http_proxy"], timeout)
+                if rc != 0:
+                    errs.append("清空代理失败：" + (err or out or "")[:200])
+            except AdbError as e:
+                errs.append(str(e))
+        else:
+            try:
+                ok, txt = _put_proxy(adb, serial, safe, timeout)
+                if not ok:
+                    errs.append("还原原代理被拒绝：" + txt[:200])
+            except AdbError as e:
+                errs.append(str(e))
+    # 兼容字段：原来有就写回，原来没有就删掉；写入结果必须检查
     for key in ("global_http_proxy_host", "global_http_proxy_port"):
         old = (prev or {}).get(key, "")
         try:
             if cleared(old):
-                run(adb, ["-s", serial, "shell", "settings", "delete", "global", key], timeout)
+                rc, out, err = run(adb, ["-s", serial, "shell", "settings", "delete",
+                                         "global", key], timeout)
+                if rc != 0:
+                    errs.append("清空 %s 失败：%s" % (key, (err or out or "")[:200]))
             else:
                 # 设备侧 shell 会二次解析这条命令：原值必须过 safe_proxy_value，
                 # 否则一条被篡改的恢复记录（含 `;`/`$()`）就能在手机上执行任意命令。
@@ -510,8 +541,10 @@ def _restore_proxy(adb, serial, prev, timeout=ADB_TIMEOUT):
                 if not safe:
                     errs.append("原值 %s 不安全，拒绝写回：%r" % (key, str(old)[:40]))
                     continue
-                run(adb, ["-s", serial, "shell", "settings", "put", "global", key, safe],
-                    timeout)
+                rc, out, err = run(adb, ["-s", serial, "shell", "settings", "put",
+                                         "global", key, safe], timeout)
+                if rc != 0:
+                    errs.append("还原 %s 被拒绝：%s" % (key, (err or out or "")[:200]))
         except AdbError as e:
             errs.append(str(e))
     return errs
@@ -519,23 +552,61 @@ def _restore_proxy(adb, serial, prev, timeout=ADB_TIMEOUT):
 
 # ---------------------------------------------------------------- 连接 / 断开
 
+def _verify_proxy_restored(adb, serial, prev, timeout=ADB_TIMEOUT):
+    """回读三个代理字段，确认是否已等于 prev（空值 = 应为空 / 已删除）。
+
+    返回 `(readback_ok, bad)`：`readback_ok=False` 表示读不到（设备掉线等），
+    此时不能判定恢复成功；`bad` 是字段不匹配或读失败的说明。
+    以最终值复核而不是只看写命令返回码：ROM 拒绝写入「本来就相同的值」时
+    返回非零，但手机状态其实已经是原样（复审 04）。
+    """
+    bad = []
+    prev = prev or {}
+    for key in PROXY_KEYS:
+        try:
+            rc, out, _e = run(adb, ["-s", serial, "shell", "settings", "get",
+                                    "global", key], timeout)
+        except AdbError as e:
+            return False, ["无法回读确认：%s" % e]
+        if rc != 0:
+            return False, ["无法回读确认：%s 读取失败" % key]
+        got = (out or "").strip()
+        want = (prev.get(key) or "").strip()
+        if cleared(want):
+            if not cleared(got):
+                bad.append("%s 仍残留：%s" % (key, got))
+        elif got != want:
+            bad.append("%s 未还原（期望 %s，实际 %s）" % (key, want, got or "(空)"))
+    return True, bad
+
+
 def _rollback(adb, serial, rec, timeout=ADB_TIMEOUT):
     """把一次没走完的接管退回原样：先还原代理字段，再撤自己建的映射。
 
     顺序不能反：映射先撤掉的话，手机上还指着它的代理会立刻变成死端口，
     中间这段时间手机是断网的。
+
+    是否删接管记录以「回读确认已恢复」为准：设备掉线或回滚失败时必须保留
+    原始快照，重新连接后才能继续恢复（复审 04）。
     """
     notes = []
+    prev = rec.get("prev") or {}
     try:
-        notes.extend(_restore_proxy(adb, serial, rec.get("prev") or {}, timeout))
+        notes.extend(_restore_proxy(adb, serial, prev, timeout))
     except Exception as e:
         notes.append("还原代理失败：%r" % (e,))
+    ok_read, bad = _verify_proxy_restored(adb, serial, prev, timeout)
+    restored = ok_read and not bad
     if rec.get("reverse_created") or rec.get("pending"):
         try:
             run(adb, ["-s", serial, "reverse", "--remove", "tcp:%d" % rec["port"]], timeout)
         except Exception as e:
             notes.append("撤端口映射失败：%r" % (e,))
-    forget(serial)
+            restored = False
+    if restored:
+        forget(serial)
+    else:
+        notes.extend(bad)
     return notes
 
 
@@ -748,8 +819,8 @@ def disconnect(adb, serial, port=None, timeout=ADB_TIMEOUT):
     stop_watch(adb, serial, timeout)
 
     # 代理字段优先于端口映射：顺序反了的话，撤完 reverse 再断线，手机会一直
-    # 指着已经没人监听的本地端口（表现为「断开后整机断网」）。先把出口恢复，
-    # 再拆隧道 —— 与 _rollback 保持同一顺序。
+    # 指着已经没人监听的本地端口（表现为「断开后整机断网」）。先把出口恢复并
+    # 回读确认，再拆隧道 —— 与 _rollback 保持同一顺序（复审 04）。
     # 代理字段：接管前有代理就还原，没有才清空
     preserved = False
     if rec:
@@ -772,13 +843,30 @@ def disconnect(adb, serial, port=None, timeout=ADB_TIMEOUT):
         except AdbError as e:
             errs.append(str(e))
 
+    # 回读校验：主字段 + 兼容字段都要对（期望值 = 接管前原值；无记录时为空）。
+    # 只有「确认手机已恢复 / 已切到别的代理」才能撤映射 —— 代理仍指着本地
+    # 端口时先撤映射会让手机立刻断网（复审 04）。
+    readback_ok = True
+    if not preserved:
+        prev = ((rec or {}).get("prev") or {}) if rec else {}
+        readback_ok, bad = _verify_proxy_restored(adb, serial, prev, timeout)
+        if readback_ok:
+            errs.extend(bad)
+        else:
+            notes.extend(bad)
+
     # 端口映射：只有「本次建的」才撤。别人建的（或接管前就有的）留着。
     # pending 也要撤：它表示「记录写完、映射可能已经建了，但没走到写代理那步」，
     # 崩溃窗口里留下的正是这种记录 —— 不撤就成永久孤儿。
     if port > 0:
         should_remove = True if rec is None else bool(
             rec.get("reverse_created") or rec.get("pending"))
-        if should_remove:
+        if not should_remove:
+            notes.append("端口映射由其它程序建立，已保留")
+        elif errs or not readback_ok:
+            # 代理恢复未确认：保留映射（本次代理仍可服务），等重连后再清
+            notes.append("代理尚未确认恢复，保留端口映射待重试")
+        else:
             try:
                 rc, out, err = run(adb, ["-s", serial, "reverse",
                                          "--remove", "tcp:%d" % port], timeout)
@@ -789,29 +877,6 @@ def disconnect(adb, serial, port=None, timeout=ADB_TIMEOUT):
                         errs.append("移除端口映射失败：" + (err or out)[:200])
             except AdbError as e:
                 errs.append(str(e))
-        else:
-            notes.append("端口映射由其它程序建立，已保留")
-
-    # 校验：读回来是 null / 空 / :0 / 原值 才算真干净
-    got, readback_ok = "", True
-    try:
-        rc, out, _e = run(adb, ["-s", serial, "shell", "settings", "get", "global",
-                                "http_proxy"], timeout)
-        got = (out or "").strip()
-        if rc != 0:
-            readback_ok = False
-        elif preserved:
-            pass                     # 刻意保留别人的值，不做「是否等于原值」的校验
-        else:
-            want = (rec or {}).get("prev", {}).get("http_proxy", "") if rec else ""
-            if cleared(want):
-                if not cleared(got):
-                    errs.append("代理字段仍残留：" + got)
-            elif (got or "").strip() != (want or "").strip():
-                errs.append("代理字段未还原（期望 %s，实际 %s）" % (want, got or "(空)"))
-    except AdbError as e:
-        readback_ok = False
-        notes.append("无法回读确认：%s" % e)
 
     if errs:
         # 有明确失败：保留记录，用户下次插回还能再清一次

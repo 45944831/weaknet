@@ -147,3 +147,43 @@ def test_scope_hit_matrix(engine, mode, names, pname, want):
     """接管范围的三态语义。查不到进程名时的取舍是产品决策，这里钉死。"""
     W.set_scope(mode, names)
     assert W.scope_hit(pname) is want
+
+
+def test_combo_direct_step_does_not_truncate_session(monkeypatch):
+    """组合里的直连段不能截断会话：4G→直连→5G 整轮 30B 都在同一次测试里（复审 06）。"""
+    import asyncio
+
+    import wn_ctrl as C
+    import wn_preset as P
+    from conftest import reset_engine_state
+
+    reset_engine_state()
+    try:
+        combo = {"id": "c1", "name": "含直连", "loop": False,
+                 "steps": [{"key": "4g", "seconds": 1},
+                           {"key": "direct", "seconds": 1},
+                           {"key": "5g", "seconds": 1}]}
+        monkeypatch.setattr(P, "find_combo",
+                            lambda cid: combo if str(cid) == "c1" else None)
+        monkeypatch.setattr(P, "scene_profile", W.build_preset_profile)
+
+        seq = iter([10, 0, 20])
+
+        async def _step(dur, cid):
+            W.G.bytes_up += next(seq)
+
+        monkeypatch.setattr(C, "_sleep_step", _step)
+
+        async def go():
+            await C.start_combo("c1")
+            await W.G.combo_task
+            return W.test_session_payload()
+
+        sess = asyncio.run(go())
+        assert sess["seq"] == 1, "直连段把会话截断了：%r" % sess
+        assert sess["up"] == 30, "整轮 10+0+20 应计入同一会话：%r" % sess
+        names = [s["profile"]["name"] for s in sess["scenes"]]
+        assert names == [W.build_preset_profile(k)["name"]
+                         for k in ("4g", "direct", "5g")], names
+    finally:
+        reset_engine_state()

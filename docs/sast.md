@@ -46,11 +46,11 @@ bandit 1.9.4 / Python 3.10.11：**18 个文件、10189 行、170 条告警**
 
 - **B110 / B112（138 条）**：全部落在清理路径上——关 socket、`transport.abort()`、
   销毁已经消失的 Tk 控件、`CloseHandle` / `CloseKey`、清临时文件。这些地方再抛一次
-  只会盖掉真正的错误。系统代理回滚那两处（`weaknet.py` 的 `_sysproxy_write` 循环）
+  只会盖掉真正的错误。系统代理回滚那两处（`wn_sysproxy.py` 的系统代理写入循环）
   虽然吞了异常，但失败已经 `log()` + `log_event("error")` 报给用户并返回 `False`。
 - **B311（18 条）**：丢包/抖动模拟（`random.random()` / `uniform`）与短 id 生成
   （`"%08x" % getrandbits(32)`）。这两类都不需要抗预测性。**PIN 不走 `random`**：
-  `new_pin()` 用的是 `secrets.randbelow(10000)`。
+  `new_share_pin()` 用的是 `secrets.randbelow(10000)`（`wn_identity.py`）。
 - **B404 / B603 / B606（3 条）**：只有 `usb_phone.py` 调 adb。参数是列表、
   无 `shell=True`、adb 路径先过 `os.path.isfile`。B606 的原文是
   "Starting a process without a shell"，本项目正是这么做的。
@@ -63,12 +63,12 @@ bandit 1.9.4 / Python 3.10.11：**18 个文件、10189 行、170 条告警**
 | 位置 | 规则 | 为什么安全 |
 | --- | --- | --- |
 | `gui/state.py` `header_view` | B104 | 只是 `proxy_host == "0.0.0.0"` 的比较，不绑定 |
-| `weaknet_gui.py` 开启局域网访问 | B104 | 用户在弹窗里确认后才执行；下一行是回读比较 |
-| `weaknet.py` `_bind_discover` | B104 | 局域网发现要收全网段广播，功能本身 |
-| `weaknet.py` `start_sharing`（3 处） | B104 | 环境共享对同网段开放，用户显式开启 |
-| `weaknet.py` `_LISTEN_HOSTS` | B104 | 白名单常量，`/api/listen` 只允许这两个值 |
-| `weaknet.py` `is_weaknet_running` | B310 | URL 由本函数写死成 `127.0.0.1:{port}` |
-| `weaknet.py` `_post_share` | B310 | scheme 写死 `http://`，ip 见下方「残留风险」 |
+| `gui/actionbar.py` `toggle_lan`（2 处） | B104 | 用户在弹窗里确认后才执行；下一行是回读比较 |
+| `wn_share.py` `_bind_discover` | B104 | 局域网发现要收全网段广播，功能本身 |
+| `wn_share.py` `start_sharing`（3 处） | B104 | 环境共享对同网段开放，用户显式开启 |
+| `wn_ctrl_api.py` `_LISTEN_HOSTS` | B104 | 白名单常量，`/api/listen` 只允许这两个值 |
+| `wn_netutil.py` `is_weaknet_running` | B310 | URL 由本函数写死成 `127.0.0.1:{port}` |
+| `wn_share.py` `_post_share` | B310 | scheme 写死 `http://`，ip 见下方「残留风险」 |
 | `update_check.py` `_open` | B310 | 地址只来自 `API_LATEST` 或开发者自设的 `WEAKNET_UPDATE_API` |
 
 `_LISTEN_HOSTS` 那一行用的是**不带 ID 的 `# nosec`**：同一语句里还有
@@ -78,7 +78,7 @@ bandit 1.9.4 / Python 3.10.11：**18 个文件、10189 行、170 条告警**
 
 ## 已知残留风险（有意接受，不改）
 
-1. **`_post_share` 的 `ip` 未强校验**（`weaknet.py`）。URL 是
+1. **`_post_share` 的 `ip` 未强校验**（`wn_share.py`）。URL 是
    `http://%s:%d/api/share`，`ip` 若含 `@` 就能把请求引到别的主机。但 `ip` 只有两个
    来源：发现广播的**源地址** `addr[0]`（不是广播报文里的字段，对端改不了），
    或本机控制口的显式调用。能调控制口的进程本来就能自己发这个 POST，
@@ -89,7 +89,7 @@ bandit 1.9.4 / Python 3.10.11：**18 个文件、10189 行、170 条告警**
 
 ## 复核节奏
 
-- 每次改 `weaknet.py` / `gui_*.py` / `update_check.py` 的 IO 相关代码，CI 自动扫。
+- 每次改引擎模块（`weaknet.py` / `wn_*.py`）/ `gui/` / `update_check.py` 的 IO 相关代码，CI 自动扫。
 - 每季度（或 bandit 大版本升级后）重跑一次全量、不看 `skips` 的扫描，确认
   `skips` 里的六条规则仍然只命中老地方：
   ```bash

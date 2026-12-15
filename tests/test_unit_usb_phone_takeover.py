@@ -255,3 +255,81 @@ def test_disconnect_without_serial_is_rejected(fake):
     res = up.disconnect("adb", "", 18902)
     assert res["ok"] is False and res["state"] == "failed"
     assert fake.calls == []
+
+
+def _seed_record(port, prev):
+    up._remember(SERIAL, {"port": port, "proxy": "127.0.0.1:%d" % port,
+                          "prev": prev, "reverse_created": True,
+                          "at": 0.0, "pid": os.getpid()})
+
+
+def test_disconnect_restores_compat_fields_when_main_proxy_empty(fake):
+    """原代理只保存在兼容字段：三个字段按各自原值恢复，不能被整组清空（复审 04）。"""
+    _seed_record(18888, {"http_proxy": "null",
+                         "global_http_proxy_host": "10.0.0.1",
+                         "global_http_proxy_port": "3128"})
+    fake.proxy["http_proxy"] = "127.0.0.1:18888"
+    fake.reverses.append(("tcp:18888", "tcp:18888"))
+
+    res = up.disconnect("adb", SERIAL, 18888)
+
+    assert res["state"] == "restored", res
+    assert fake.proxy.get("global_http_proxy_host") == "10.0.0.1"
+    assert fake.proxy.get("global_http_proxy_port") == "3128"
+    assert up.cleared(fake.proxy.get("http_proxy", "")), fake.proxy
+    assert up.record_for(SERIAL) is None
+
+
+def test_rollback_keeps_record_when_device_offline(fake):
+    """新代理写入后设备掉线：回读与回滚都失败，原始快照必须保留（复审 04）。"""
+    prev = {"http_proxy": "10.0.0.1:3128",
+            "global_http_proxy_host": "null", "global_http_proxy_port": "null"}
+    rec = {"port": 18888, "proxy": "127.0.0.1:18888", "prev": prev,
+           "reverse_created": True, "pending": False}
+    up._remember(SERIAL, rec)
+    fake.proxy["http_proxy"] = "127.0.0.1:18888"
+    fake.fail_on["settings"] = up.AdbError("device offline")
+    fake.fail_on["reverse --remove"] = up.AdbError("device offline")
+
+    notes = up._rollback("adb", SERIAL, rec)
+
+    assert notes, "回滚失败必须上报"
+    kept = up.record_for(SERIAL)
+    assert kept is not None, "设备掉线时删记录会永久丢失原代理快照"
+    assert kept["prev"]["http_proxy"] == "10.0.0.1:3128"
+
+
+def test_disconnect_keeps_mapping_when_restore_rejected(fake):
+    """设备在线但拒绝写回原代理：返回 failed，手机仍指着本地端口，映射不能撤（复审 04）。"""
+    _seed_record(18888, {"http_proxy": "10.0.0.1:3128",
+                         "global_http_proxy_host": "null",
+                         "global_http_proxy_port": "null"})
+    fake.proxy["http_proxy"] = "127.0.0.1:18888"
+    fake.reverses.append(("tcp:18888", "tcp:18888"))
+    fake.fail_on["settings put global http_proxy 10.0.0.1:3128"] = (255, "", "denied")
+
+    res = up.disconnect("adb", SERIAL, 18888)
+
+    assert res["state"] == "failed", res
+    assert fake.proxy["http_proxy"] == "127.0.0.1:18888"
+    assert fake.reverses == [("tcp:18888", "tcp:18888")], "代理没恢复前撤映射会让手机立刻断网"
+    assert up.record_for(SERIAL) is not None
+
+
+def test_disconnect_reports_partial_restore_when_compat_port_write_rejected(fake):
+    """仅兼容端口写回被拒：不能报 restored 并删记录，必须留记录重试（复审 04）。"""
+    _seed_record(18888, {"http_proxy": "10.0.0.1:3128",
+                         "global_http_proxy_host": "10.0.0.1",
+                         "global_http_proxy_port": "3128"})
+    fake.proxy["http_proxy"] = "127.0.0.1:18888"
+    fake.proxy["global_http_proxy_host"] = "10.0.0.1"
+    # 兼容端口字段已缺失（接管时被清掉），写回又被拒
+    fake.fail_on["settings put global global_http_proxy_port"] = (1, "", "write failed")
+    fake.reverses.append(("tcp:18888", "tcp:18888"))
+
+    res = up.disconnect("adb", SERIAL, 18888)
+
+    assert res["state"] == "failed", res
+    assert fake.proxy["http_proxy"] == "10.0.0.1:3128", "主字段应已恢复"
+    assert up.record_for(SERIAL) is not None, "部分失败要留记录供重试"
+    assert fake.reverses == [("tcp:18888", "tcp:18888")]

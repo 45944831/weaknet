@@ -96,14 +96,15 @@ async def _proxy_apply_faults(writer, prof, target):
     return prof
 
 
-async def _resolve_or_reject(writer, host, port, label):
-    """解析转发目标；被拒回 403、解析失败回 502，两种情况都返回 None。
+async def _open_upstream(writer, host, port, label):
+    """解析并连接转发目标；被拒回 403、解析/连接失败回 502，返回 None。
 
     两个建连分支（CONNECT 隧道 / 绝对地址 HTTP）共用同一套判定，
-    避免只修好其中一条。
+    避免只修好其中一条。多地址回退与「解析 + 尝试共用截止时间」在
+    `H.open_proxy_target` 里。
     """
     try:
-        return await H.resolve_proxy_target(host, port)
+        return await H.open_proxy_target(host, port)
     except H.TargetRejected as e:
         log_event("reject", "拒绝转发（解析后命中本机）：%s（%s）" % (label, e))
         try:
@@ -114,6 +115,14 @@ async def _resolve_or_reject(writer, host, port, label):
         return None
     except OSError as e:
         log_event("error", "%s 目标解析失败：%s" % (label, e))
+        try:
+            writer.write(UPSTREAM_502)
+            await writer.drain()
+        except Exception:
+            pass
+        return None
+    except Exception as e:
+        log_event("error", f"{label} 上游连接失败：{type(e).__name__}")
         try:
             writer.write(UPSTREAM_502)
             await writer.drain()
@@ -139,20 +148,10 @@ async def _proxy_connect_tunnel(ctx, reader, writer, target, prof):
         except Exception:
             pass
         return False
-    ip = await _resolve_or_reject(writer, host, port, label)
-    if ip is None:
+    conn = await _open_upstream(writer, host, port, label)
+    if conn is None:
         return False
-    try:
-        s_reader, s_writer = await asyncio.wait_for(
-            asyncio.open_connection(ip, port), timeout=15)
-    except Exception as e:
-        try:
-            writer.write(UPSTREAM_502)
-            await writer.drain()
-        except Exception:
-            pass
-        log_event("error", f"{label} 上游连接失败：{type(e).__name__}")
-        return False
+    s_reader, s_writer = conn
     ctx.register(writer)
     ctx.register(s_writer)
     log_event("connect", (label + " 直通（未接管）") if ctx.fixed
@@ -191,20 +190,10 @@ async def _proxy_absolute_http(ctx, reader, writer, method, target, headers,
         except Exception:
             pass
         return False
-    ip = await _resolve_or_reject(writer, host, port, label)
-    if ip is None:
+    conn = await _open_upstream(writer, host, port, label)
+    if conn is None:
         return False
-    try:
-        s_reader, s_writer = await asyncio.wait_for(
-            asyncio.open_connection(ip, port), timeout=15)
-    except Exception as e:
-        try:
-            writer.write(UPSTREAM_502)
-            await writer.drain()
-        except Exception:
-            pass
-        log_event("error", f"{label} 上游连接失败：{type(e).__name__}")
-        return False
+    s_reader, s_writer = conn
     ctx.register(writer)
     ctx.register(s_writer)
     # Expect: 100-continue / TE 非 chunked 都交给 relay 按 RFC 处理，

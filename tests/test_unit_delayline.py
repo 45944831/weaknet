@@ -112,6 +112,53 @@ def test_full_queue_with_held_block_does_not_kill_connection(monkeypatch):
     assert len(got) == 4 and set(got) == {65, 66, 67, 68}, "四块都必须交付：%r" % got
 
 
+class _BlockingWriter(_Writer):
+    """写端停在 drain()：模拟对端不读、TCP 发送缓冲塞满。"""
+
+    def __init__(self):
+        super().__init__()
+        self.release = asyncio.Event()
+
+    async def drain(self):
+        self.drains += 1
+        await self.release.wait()
+
+
+def test_aclose_timeout_covers_held_block_when_writer_blocked(monkeypatch):
+    """写端阻塞 + 队列满 + 有暂存尾块时，关闭必须按约定时限返回（复审 12）。
+
+    旧实现先 await _flush_held()（内部 q.put 无超时）再算 deadline：
+    队列满且消费者停在 drain() 上时，aclose(timeout=0.05) 会无限挂住。
+    """
+    monkeypatch.setattr(W.DelayLine, "MAX_BLOCKS", 4)
+    monkeypatch.setattr(W.DelayLine, "HOLD_SEC", 60)   # 不让押住超时自动放行
+
+    async def go():
+        w = _BlockingWriter()
+        dl = W.DelayLine(w, "blocked").start()
+        # 第 1 块进消费者，卡在 drain() 上
+        first = asyncio.create_task(dl.submit(b"A", 0, 0))
+        await asyncio.sleep(0.02)
+        # 后面的块把队列 4 个位置填满
+        fillers = [asyncio.create_task(dl.submit(b"B", 0, 0)) for _ in range(4)]
+        await asyncio.sleep(0.02)
+        # 再押住一块尾块（reorder=True 只进 _held，不占队列）
+        await dl.submit(b"C", 0, 0, reorder=True)
+        assert dl._held is not None
+        t0 = time.monotonic()
+        with pytest.raises(TimeoutError, match="did not drain"):
+            await asyncio.wait_for(dl.aclose(timeout=0.05), 1.0)
+        el = time.monotonic() - t0
+        w.release.set()
+        for t in [first] + fillers:
+            t.cancel()
+        await asyncio.gather(first, *fillers, return_exceptions=True)
+        return el
+
+    el = run_async(go())
+    assert el < 0.8, "aclose 超时未生效，耗时 %.2fs" % el
+
+
 def test_aclose_after_consumer_death_returns(monkeypatch):
     """消费者已死时的 aclose 不能等满超时。"""
     async def go():

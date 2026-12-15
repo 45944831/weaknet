@@ -488,16 +488,9 @@ public class MainActivity extends Activity {
 
     /** 施加限速：按当前 presetKey 复原场景；没有就用最后一次生效的场景 */
     private void applyLimitOn() {
-        Profile restore = profileOf(WeakNet.I.presetKey);
-        if (restore == null && "custom".equals(WeakNet.I.presetKey)) {
-            // 自定义参数：当前 profile 还带参数（用户刚拖出来的那份）就原样保留；
-            // 已被「停止」清成直连的回落 lastProfile —— 与 /api/run 同构（复测 4.1
-            // 修复：旧逻辑关→开 后取到的是被清空的直连，假开启）。纯 JVM 回归：
-            // _RunToggleRestoreTest；语义详见 WeakNet.resolveEnable 注释。
-            restore = WeakNet.I.resolveEnableRestore(null);
-        } else if (restore == null || !restore.hasLimits()) {
-            if (WeakNet.I.lastProfile != null) restore = WeakNet.I.lastProfile;
-        }
+        // 与控制接口 /api/run 共用同一套解析（resolveEnableRestore）：明确选择
+        // 「直连」时尊重本次选择，不再被 lastProfile 覆盖（复审 08）。
+        Profile restore = WeakNet.I.resolveEnableRestore(profileOf(WeakNet.I.presetKey));
         if (restore == null) {
             try {
                 restore = Profile.build("direct");

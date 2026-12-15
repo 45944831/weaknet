@@ -301,7 +301,11 @@ def has_controlled_sample(total, session, payload):
     traffic += int(accepted.get("up") or 0) + int(accepted.get("down") or 0)
     if traffic > 0:
         return True
-    if any((stats.get("faults") or {}).values()):
+    # flap 是定时器驱动的：没有任何连接 / 字节时它只是「空闲切换」，不构成
+    # 样本（复审 05：只开周期断网、等到一次切换就停止，曾被判成有效）。
+    # 其余故障（断连 / DNS / 超时 / 拒连）都由真实请求触发，保留为样本依据。
+    faults = stats.get("faults") or {}
+    if any(int(v or 0) for k, v in faults.items() if k != "flap"):
         return True
     # 老快照未记录采集合同，保留兼容；新快照有明确口径时不把空连接判有效。
     return total > 0 and "metrics_contract" not in payload

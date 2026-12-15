@@ -71,6 +71,30 @@ public class _RepairAccountingTest {
         check(((Number)w.sessionMap().get("down")).longValue() == 0, "new session has new baseline");
         w.setLimitOn(false, null);
 
+        // 复审 07：受限时记 10B → 手动切直连 → 再记 20B，会话应冻结在 10B
+        final WeakNet w3 = new WeakNet();
+        Profile slow = new Profile() {
+            public Profile copy() {
+                Profile out = new Profile(); out.name = name; out.downKbps = downKbps; return out;
+            }
+        };
+        slow.name = "慢速"; slow.downKbps = 100;
+        Profile direct = new Profile() {
+            public Profile copy() {
+                Profile out = new Profile(); out.name = name; out.downKbps = downKbps; return out;
+            }
+        };
+        direct.name = "直连";
+        w3.setLimitOn(true, slow);
+        w3.recordWritten(false, 10);
+        w3.selectScene(direct, "direct");
+        w3.recordWritten(false, 20);
+        Map<String, Object> s3 = w3.sessionMap();
+        check(!w3.limitOn, "manual direct turns limit off");
+        check("closed".equals(s3.get("state")), "manual direct freezes the session: " + s3.get("state"));
+        check(((Number) s3.get("down")).longValue() == 10,
+                "post-direct traffic not counted: " + s3.get("down"));
+
         WeakNet.I.setProfile(new Profile(), "direct");
         long before = WeakNet.I.bytesUp.get();
         boolean failed = false;

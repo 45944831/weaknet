@@ -462,3 +462,65 @@ def test_lock_write_failure_degrades_to_lockless(env, monkeypatch):
     monkeypatch.setattr(sysproxy, "log", lambda msg, *a, **k: logs.append(msg))
     assert W._sysproxy_lock_acquire() is True
     assert any("锁不可用" in m for m in logs), logs
+
+
+def test_auto_release_skips_takeover_owned_by_other_instance(env):
+    """第二个实例退出不能解除第一个实例正在使用的接管（复审 02）。"""
+    reg, state, _lock = env
+    assert W.set_sysproxy(True) is True
+    st = json.loads(state.read_text(encoding="utf-8"))
+    st["pid"] = 1                    # 记录属于另一个（仍存活的）实例
+    state.write_text(json.dumps(st), encoding="utf-8")
+    W.G.sysproxy_on = False          # 本进程从未接管
+
+    sysproxy._auto_release_sysproxy()
+
+    assert reg.values["ProxyServer"] == ("127.0.0.1:8888", 1), "别的实例的接管不能被撤销"
+    assert state.exists()
+
+
+def test_takeover_rollback_failure_keeps_record(env):
+    """写到一半失败且回滚也失败：记录必须保留，供下次启动按残留还原（复审 03）。"""
+    reg, state, _lock = env
+    reg.fail_after = 2               # 前两次写成功，之后全失败
+    assert W.set_sysproxy(True) is False
+    assert state.exists(), "回滚失败时删记录会把原值彻底弄丢"
+    st = json.loads(state.read_text(encoding="utf-8"))
+    assert st["prev"]["ProxyServer"] == list(CORP["ProxyServer"])
+
+
+def test_stale_restore_keeps_record_when_autodetect_rewrite_rejected(env, monkeypatch):
+    """系统刷新删掉 AutoDetect 后补写被拒：不能返回成功并删记录（复审 03）。"""
+    reg, state, _lock = env
+    reg.values["AutoDetect"] = (1, 4)
+    monkeypatch.setattr(sysproxy, "_notify_proxy_changed",
+                        lambda: reg.values.pop("AutoDetect", None))
+    assert W.set_sysproxy(True) is True
+    W.G.sysproxy_prev = None
+    W.G.sysproxy_written = None
+    W.G.sysproxy_on = False
+    reg.fail_on = {"AutoDetect"}     # 补写被策略拒绝
+
+    assert W.release_stale_sysproxy(8888) is False
+    assert state.exists(), "AutoDetect 没补回去，记录不能删"
+    assert "AutoDetect" not in reg.values
+
+
+def test_release_keeps_record_when_autodetect_rewrite_rejected(env, monkeypatch):
+    """正常解除时刷新后补写 AutoDetect 失败：返回失败并保留记录（复审 03）。"""
+    reg, state, _lock = env
+    reg.values["AutoDetect"] = (1, 4)
+    phase = {"release": False}
+
+    def _refresh():
+        reg.values.pop("AutoDetect", None)
+        if phase["release"]:
+            reg.fail_on = {"AutoDetect"}
+
+    monkeypatch.setattr(sysproxy, "_notify_proxy_changed", _refresh)
+    assert W.set_sysproxy(True) is True
+    phase["release"] = True
+
+    assert W.set_sysproxy(False) is False
+    assert state.exists(), "AutoDetect 没补回去，记录不能删"
+    assert "AutoDetect" not in reg.values

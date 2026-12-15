@@ -107,6 +107,27 @@ def test_bypass_alone_is_not_a_controlled_sample():
     assert not report.has_controlled_sample(0, p["session"], p)
 
 
+def test_idle_flap_only_is_not_a_controlled_sample():
+    """只开周期断网、没有任何连接/字节：空闲切换不是样本，不能判有效（复审 05）。"""
+    W.begin_test_session()
+    W.log_event("flap", "网络切换：全部连接中断 1s")
+    W.log_event("flap", "网络恢复")
+    p = W.status_payload()
+    sess = p["session"]
+    assert sess["total"] == 0 and sess["up"] == 0 and sess["down"] == 0
+    assert sess["faults"]["flap"] == 2
+    assert not report.has_controlled_sample(0, sess, p)
+    assert "尚未捕获" in report.conclusion(p, {})
+
+
+def test_request_fault_without_bytes_is_still_a_sample():
+    """真实请求因拒连/DNS 故障没有传输字节：有请求依据的故障仍算样本（复审 05）。"""
+    W.begin_test_session()
+    W.log_event("reject", "模拟拒连：http://example.com/")
+    p = W.status_payload()
+    assert report.has_controlled_sample(0, p["session"], p)
+
+
 def test_background_write_failure_reaches_close_instead_of_successful_eof():
     async def go():
         ctx = data.ConnCtx()

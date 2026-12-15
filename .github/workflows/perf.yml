@@ -165,6 +165,34 @@ jobs:
           raise SystemExit(1 if bad else 0)
           PY
 
+  # 跨 Python 小版本行为对拍（安全/协议用例）
+  # 本地与上面所有 job 都只跑 3.10，但标准库行为会随小版本变：
+  #   ipaddress 从 3.12.14 起把 ::ffff:127.0.0.1 判为 is_loopback=True，
+  #   3.10 判 False —— 依赖它的回环判定会在 3.12 上翻转。v1.1.29 复审
+  #   就是用 3.12 复现了这项，而自测在 3.10 全绿。这里用 3.12 单独跑
+  #   回环/安全/协议三组用例，让这类版本差异在 CI 暴露，不进全量矩阵。
+  py312-compat:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: 回环/安全/协议用例（3.12 行为对拍）
+        run: >-
+          python -m pytest -q
+          tests/test_security_manifest.py
+          tests/test_unit_ctrl_entry.py
+          tests/test_unit_engine_protocol.py
+
   # ---- 功能回归（必过）：与性能门禁分开 ----
   # 以前全量 pytest 塞在 perf-quick 里且 continue-on-error：功能回归失败只标红
   # 不拦合并，等于没有门禁。这里单独成 job —— 功能/契约/Java 是确定性检查，
@@ -248,9 +276,10 @@ jobs:
   # ---- 夜间 / 手动：变异测试（约 4 分钟，验证「测试真的会因实现改坏而变红」）----
   # 不进 PR：单轮约 6~7 分钟对合并门禁太重；但它是唯一能发现「断言恒真 / 测试跟着
   # 实现写」的检查，所以夜间必跑。门槛 85% 是实测值（当前 86.8%，99/114）留的余量，
-  # 剩下的 15 个幸存者都是已登记的等价变异，详见 docs/mutation.md。
+  # 剩下的 10 个幸存者已登记在 docs/mutation.md（8 个等价 + 2 个 q.put 失败回滚分支）。
   # 2026-12-12 更正：历史注释先后写过 89/99 与 98/111；引擎拆分并重设定点变异后，
-  # 当前基线为 105 通用 + 9 定点 = 114 体，99/114 = 86.8%。
+  # 当时的基线为 103 通用 + 9 定点 = 112 体，102/112 = 91.1%。
+  # 源码后续有改动，重跑前不要沿用这个分数。
   mutation:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest

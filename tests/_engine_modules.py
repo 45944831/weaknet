@@ -192,6 +192,7 @@ PATCHED = [
     ("_preset_files", "build_preset_profile", "预设文件路径（wn_preset）"),
     ("_seeded", "build_preset_profile", "种子标记（wn_preset 的可变全局）"),
     ("find_combo", "build_preset_profile", "按 id 查组合（wn_preset）"),
+    ("scene_profile", "build_preset_profile", "按 key 取场景参数（wn_preset）"),
     ("get_combos", "build_preset_profile", "组合列表（wn_preset）"),
     ("upsert_combo", "build_preset_profile", "新增/更新组合（wn_preset）"),
     # ---- L1 全局状态 G + 接管范围 + 事件 ----
@@ -215,6 +216,7 @@ PATCHED = [
     ("IDLE_REAP_INTERVAL", "flap_loop", "空闲回收间隔"),
     # ---- L4 运行时控制 ----
     ("set_profile", "set_profile", "切参数档"),
+    ("_sleep_step", "set_profile", "组合每段等待（wn_ctrl）；组合会话用例替换成立刻返回"),
     # ---- L4 设置与身份 ----
     ("_settings_file", "_settings_file", "设置文件路径"),
     # ---- L4 局域网共享与发现 ----

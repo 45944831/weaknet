@@ -518,9 +518,28 @@ class DelayLine:
         if t is None:
             return
         self.task = None
-        # 收尾前把被乱序押住的那块排进去：它一直没等到「下一块」，
-        # 不主动放行就会随连接关闭被丢掉（响应尾部的最后一块最容易命中）。
-        await self._flush_held()
+        if timeout is None:
+            # 64KB 一块、每块至少留 30s 余量；速率信息由 pipe 通过 rate_kbps 传入更准，
+            # 这里用保守的块数估算兜底（调用方一般会显式传 timeout）
+            timeout = max(30.0, self.pending / 32768.0 + 30.0)
+        # 截止时间必须在第一次等待之前定下：收尾先要放行被乱序押住的尾块，
+        # 而队列满 + 写端阻塞时那里的 `await q.put` 会一直等空位。旧实现先
+        # flush 再算 deadline，超时根本没覆盖这一步 —— 复审 12：写端停在
+        # drain()、队列满、有尾块时 aclose(timeout=0.05) 永不返回。
+        deadline = time.monotonic() + timeout
+        try:
+            # 收尾前把被乱序押住的那块排进去：它一直没等到「下一块」，
+            # 不主动放行就会随连接关闭被丢掉（响应尾部的最后一块最容易命中）。
+            await asyncio.wait_for(self._flush_held(),
+                                   timeout=max(0.01, deadline - time.monotonic()))
+        except (asyncio.TimeoutError, TimeoutError):
+            self._mark_dead()
+            await self._reap(t)
+            raise TimeoutError("delayed writes did not drain") from None
+        except BaseException:
+            # 调用方被取消：保住取消语义，同时把队列标记为死、不再有人投递
+            self._mark_dead()
+            raise
         if self.dead or t.done():
             # 消费者已经没了：没有排空的可能，立刻返回（旧实现在这里会永久阻塞）
             self._drain()
@@ -528,14 +547,10 @@ class DelayLine:
             if self.failure is not None:
                 raise self.failure
             return
-        if timeout is None:
-            # 64KB 一块、每块至少留 30s 余量；速率信息由 pipe 通过 rate_kbps 传入更准，
-            # 这里用保守的块数估算兜底（调用方一般会显式传 timeout）
-            timeout = max(30.0, self.pending / 32768.0 + 30.0)
-        deadline = time.monotonic() + timeout
         try:
             # 哨兵入队也必须限时：消费者若正好在这期间死掉，put 会一直等空位
-            await asyncio.wait_for(self.q.put(None), timeout=min(15.0, timeout))
+            await asyncio.wait_for(self.q.put(None),
+                                   timeout=max(0.01, min(15.0, deadline - time.monotonic())))
             await asyncio.wait_for(t, timeout=max(0.01, deadline - time.monotonic()))
         except (asyncio.TimeoutError, TimeoutError):
             self._mark_dead()

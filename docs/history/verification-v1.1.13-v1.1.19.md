@@ -476,7 +476,7 @@ APK：214,052 B，sha256 `11d94186…`（4.1 修复版；就绪语义版为 `154
 |---|---|
 | 基线契约 | 见上表；`same_machine(fp, ci=None)` 修复 runner 顶层 `ci` 字段不匹配导致门禁永远 `different-machine` 的问题 |
 | profiling | py-spy 火焰图（`_tmp/flame_20261113.svg`，Samples 10 / Errors 0）、`WN_SLOW_CB_MS` 慢回调探针、tracemalloc 快照对比 `_perf_mem_snapshot.json` |
-| 外部真值 | `tools/perf_iperf.py`：**8 场景 × 7 次 × 20 s `-O 3`**（直连 P1/P4/P8/UDP + 经代理 P1/P4/P8/P1-R），含 `streams_per_round` 与 `errors`（**全为空**）；最终批次（19:58，三趟共 58m28s，rc=0）**单流 @8000 = 7,988 kbps（−0.1%）、P4 = 8,010（+0.1%）、P8 = 7,939（−0.8%）、反向 = 7,991（−0.1%）、直连 UDP jitter 0.038 ms / loss 0%**；`socket.send()` / Task 泄漏 / `RuntimeError` / 失败项**全部为 0**。归档 `iperf3_external_truth_2026-11-13.json`，**完整数值表见 [精度声明 §4.1](precision.md)** |
+| 外部真值 | `tools/perf_iperf.py`：**8 场景 × 7 次 × 20 s `-O 3`**（直连 P1/P4/P8/UDP + 经代理 P1/P4/P8/P1-R），含 `streams_per_round` 与 `errors`（**全为空**）；最终批次（19:58，三趟共 58m28s，rc=0）**单流 @8000 = 7,988 kbps（−0.1%）、P4 = 8,010（+0.1%）、P8 = 7,939（−0.8%）、反向 = 7,991（−0.1%）、直连 UDP jitter 0.038 ms / loss 0%**；`socket.send()` / Task 泄漏 / `RuntimeError` / 失败项**全部为 0**。归档 `iperf3_external_truth_2026-11-13.json`，**完整数值表见 [精度声明 §4.1](../precision.md)** |
 | 偏差曲线 | **三张**（P2-1 要求的三个维度）：带宽 6 档（500→461 / 1000→973 / 4000→3,993 / 8000→7,989 / 20000→20,003 / 50000→49,990 kbps）、**高延迟+低带宽** 4 档（200ms+500→501 / 200ms+1000→953 / 200ms+4000→3,967 / 400ms+1000→984）、**丢包（停顿）** 3 档（5%+100ms@8000→8,037 / 10%+200ms@8000→7,731 / 5%+100ms@1000→973）；均为 7 次 × 20 s `-O 3`，**全部 13 个测点偏差在 ±8% 内**。归档 `iperf3_curve_2026-11-13.json` / `iperf3_curve_latency_loss_2026-11-13.json` |
 | 单位与统计口径 | 产品统一 `1 kbps = 1024 bit/s`；iperf3 SI 原始 bps 与 `kbps_1024` 同时留档；**主口径 = 接收端 `sum_received`**（见下方「测量工具缺陷」），发送端数字并列留存 |
 | 口径单测 | `tests/perf/test_iperf_extract.py` **5 passed**：钉死「主口径必须是接收端」，防止口径回退 |
@@ -546,7 +546,7 @@ iperf3 报 5,275/3,636 kbps，而**代理自计稳定在 8,083/7,935 kbps** —�
 
 **教训**：一个「看起来像产品的严重缺陷」的信号，最该先被质疑的是**测量工具本身**。
 本项目此前已有 `tun_ab.json`「两轮结论完全相反」的先例，这次靠「独立计数器对账 +
-逐流明细」才没重蹈覆辙。详见 [精度声明 §4.2](precision.md)。
+逐流明细」才没重蹈覆辙。详见 [精度声明 §4.2](../precision.md)。
 
 ### 明确未做（交付边界）
 
@@ -563,7 +563,7 @@ iperf3 报 5,275/3,636 kbps，而**代理自计稳定在 8,083/7,935 kbps** —�
 - 线上 Release 与 v1.1.16 产物均未触碰；无 commit / push。
 
 改造内容与依据见方案 §9（含第二轮 §9.5）与核查报告 §6；参数精度边界与实测偏差表见
-[精度声明](precision.md)。
+[精度声明](../precision.md)。
 
 ## v1.1.16
 

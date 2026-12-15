@@ -122,9 +122,8 @@ async def main():
     G.proxy_port = args.proxy_port
     G.lan_ip = WP.detect_lan_ip()
 
-    # 退出（含 Ctrl+C、被终止）时自动解除系统代理接管
-    atexit.register(SY._auto_release_sysproxy)
-    atexit.register(flush_logs)          # 把缓冲里还没落盘的事件写下去
+    # 退出（含 Ctrl+C、被终止）时把缓冲里还没落盘的事件写下去
+    atexit.register(flush_logs)
 
     # ---- 端口冲突处理：避免双击 EXE 时因为端口被占而直接崩溃退出 ----
     ctrl_port = args.ctrl_port
@@ -164,6 +163,11 @@ async def main():
     # 端口传 0 时 serve() 会从 socket 回读系统分配的实际控制口写回 G.ctrl_port；
     # 这里必须把它同步到局部变量，否则启动横幅仍显示 0，脚本按横幅连不上。
     ctrl_port = G.ctrl_port
+    # 退出（含 Ctrl+C、被终止）时自动解除系统代理接管。
+    # 必须等端口冲突检查与 serve() 成功之后再注册：重复启动的第二个实例在
+    # 冲突检查里就 return 了，提前注册 atexit 会让它退出时替第一个实例把
+    # 正在使用的接管解除（复审 02）。
+    atexit.register(SY._auto_release_sysproxy)
 
     url = f"http://127.0.0.1:{ctrl_port}/"
     log("=" * 58)

@@ -59,10 +59,10 @@ py -3 tools/check_all.py --layer perf               # 性能门禁（需基线�
 
 | 层 | 内容 | 外部条件 | 跳过算不算失败 |
 |---|---|---|---|
-| `local` | EOL + Python 3.8 语法 + ruff + bandit + 期望来源 + 版本/规格/API 契约 + 职责块/运行时打桩 + `_probe_crash` 崩溃一致性 + 全量 pytest（覆盖率门槛 90） | 无 | 必跑，CI 必过 |
-| `java` | Java 纯 JDK 单测 44 项（`tools/check_java.py` 包装 `android/_jw/run.sh`） | JDK + android.jar | 缺 jar 则 SKIP 并说明（环境限制） |
+| `local` | EOL + Python 3.8 语法 + ruff + bandit + 期望来源 + 版本/规格/API 契约 + 测试资产登记 + 职责块/运行时打桩 + `_probe_crash` 崩溃一致性（23 场景）+ keepalive + 关窗收尾 + 全量 pytest（覆盖率门槛 90） | 无 | 必跑，CI 必过 |
+| `java` | Java 纯 JDK 单测 31 套（`tools/check_java.py` 包装 `android/_jw/run.sh`） | JDK + android.jar | 缺 jar 则 SKIP 并说明（环境限制） |
 | `artifact` | `_t_version --require-artifacts` + `_t_exe_behavior` + `_t_exe_fresh` + `_t_exe_smoke` | **先按 [docs/build.md](docs/build.md) 重打 EXE** | 缺产物则 SKIP 并提示 |
-| `mutation` | `_t_mutation --min-score 85`（114 变异体，约 6~7 分钟） | 无，但慢 | 可用 `--skip-mutation` 跳过 |
+| `mutation` | `_t_mutation --min-score 85`（112 变异体，约 6~7 分钟） | 无，但慢 | 可用 `--skip-mutation` 跳过 |
 | `perf` | `pytest -m perf`（相对 runner 基线的带宽/时延判定） | 基线文件 + 同机指纹 | 受噪声影响，CI 都不做 PR 阻断；不进 all |
 | `release` | `_t_release` 离线 R+L；加 `--online` 跑联网 A，加 `--strict` 跑发布强校验 | GITHUB_TOKEN + 网络 + 已发版 | 联网/strict 默认 SKIP |
 | `device` | APK TUN / 手机代理 / 控制接口 / USB / 七相位 / 浸泡 24h / 真休眠 | ANDROID_SERIAL + adb + 人工合盖 | 只列命令，不假装跑过 |
@@ -70,8 +70,7 @@ py -3 tools/check_all.py --layer perf               # 性能门禁（需基线�
 > **`--layer all` 不含 perf 与 device**：perf 需基线且受机器噪声影响（CI 都不做 PR 阻断），
 > device 需真机人工；两者要显式 `--layer perf/device` 单独跑。
 
-有 `make` 的环境：`make check` = local，`make all-gates` = 前三层，`make java` = Java 单测，
-`make release-check` / `online-check` / `device-check` 对应后两层。没有就按上面命令逐条跑。
+有 `make` 的环境：`make check` = local，`make all-gates` = `--layer all`（local + java + artifact + mutation + release），`make java` = Java 单测，`make release-check` = artifact、`make online-check` = release 联网、`make device-check` = 列出真机命令。没有就按上面命令逐条跑。
 
 ## 变更影响矩阵（改了什么 → 必须补跑什么）
 

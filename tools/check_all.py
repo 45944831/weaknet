@@ -128,6 +128,11 @@ CONDITIONAL = {
 # 真机 / 长时 / 人工项目：本脚本永远只列出，不执行（防止「假装在跑」）。
 # 每条 (说明, 命令, 条件)。
 DEVICE_MANUAL = [
+    # 真实 EXE ↔ 真实 APK 的跨端行为语义对拍（复审 06/07/08 那类契约/规格层测不出的漂移）
+    ("跨端行为语义对拍", "py -3 tests/_t_behavior_parity.py", "ANDROID_SERIAL + adb + 重打的 EXE"),
+    # 上一版 ↔ 当前版 EXE 的既有能力不退化对照（锁「被改掉的旧能力」）
+    ("双版本行为对照", "py -3 tests/_t_dual_version.py --old <旧版EXE> --new WeakNet.exe",
+     "需保留上一版 EXE 包体"),
     ("APK TUN 数据面", "py -3 tests/_t_apk_tun_real.py", "ANDROID_SERIAL + adb"),
     ("手机代理 E2E", "py -3 tests/_t_phone_proxy_e2e.py", "ANDROID_SERIAL + adb"),
     ("控制接口真机", 'py -3 -m pytest -m device tests/test_device_api.py -q', "ANDROID_SERIAL + adb"),

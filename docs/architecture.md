@@ -1,41 +1,41 @@
 # 引擎架构与职责地图
 
 2026-12-11 结构拆分后、2026-12-12 真进程补测收尾：**27 个引擎模块（门面 + 26 个 `wn_*.py`）、28 个职责块**。边界以 `tests/_engine_modules.py` 为准，
-门面只剩 re-export 胶水与 `__main__`（429 行 / 全部引擎 7416 行）；下层模块不反向导入 `weaknet`，`wn_state.G` 保持唯一真值。
+门面只剩 re-export 胶水与 `__main__`（432 行 / 全部引擎 7641 行，行数统计于 v1.1.29）；下层模块不反向导入 `weaknet`，`wn_state.G` 保持唯一真值。
 
 ## 1. 当前模块与职责
 
 | 模块 | 行数 | 职责 |
 |---|---:|---|
-| `weaknet.py` | 429 | re-export 胶水、门面 `can_bind` 包装与 `__main__` 入口（全部业务块已下沉） |
+| `weaknet.py` | 432 | re-export 胶水、门面 `can_bind` 包装与 `__main__` 入口（全部业务块已下沉） |
 | `wn_conf.py` | 98 | 规格常量 |
-| `wn_base.py` | 272 | Win32 底座 |
+| `wn_base.py` | 280 | Win32 底座 |
 | `wn_spec.py` | 159 | 规格判定 |
 | `wn_state.py` | 116 | 全局状态 G |
 | `wn_proc.py` | 180 | 进程名反查 |
 | `wn_scope.py` | 105 | 接管范围 + 事件环 |
 | `wn_preset.py` | 746 | 组合文档/预设/组合存储 |
-| `wn_data.py` | 695 | 数据面（桶/上下文/延迟线/管道/隧道） |
-| `wn_http.py` | 594 | 转发目标校验；HTTP 中继 |
-| `wn_http_codec.py` | 319 | HTTP 协议层 |
+| `wn_data.py` | 703 | 数据面（桶/上下文/延迟线/管道/隧道） |
+| `wn_http.py` | 675 | 转发目标校验；HTTP 中继 |
+| `wn_http_codec.py` | 325 | HTTP 协议层 |
 | `wn_metrics.py` | 80 | 写出指标 |
 | `wn_session.py` | 124 | 会话统计 |
 | `wn_store.py` | 125 | 原子存储 |
 | `wn_notes.py` | 84 | 文案与时长格式 |
 | `wn_ports.py` | 28 | 端口探测 |
-| `wn_sysproxy.py` | 604 | 系统代理 sysproxy |
-| `wn_ctrl_http.py` | 181 | 控制 HTTP 编解码 |
+| `wn_sysproxy.py` | 657 | 系统代理 sysproxy |
+| `wn_ctrl_http.py` | 185 | 控制 HTTP 编解码 |
 | `wn_loops.py` | 71 | 后台循环（flap/空闲回收） |
-| `wn_proxy.py` | 270 | 代理入口（CONNECT 隧道与普通 HTTP 转发） |
+| `wn_proxy.py` | 325 | 代理入口（CONNECT 隧道与普通 HTTP 转发） |
 | `wn_netutil.py` | 98 | 网络工具（TCP_NODELAY/GC/端口顺延/实例探测） |
 | `wn_identity.py` | 241 | 设置与身份（用户名/PIN/分享节流） |
 | `wn_snapshot.py` | 128 | 状态快照（GUI /api/status 同源） |
 | `wn_ctrl.py` | 390 | 运行时控制（场景/组合/限速/重启） |
 | `wn_share.py` | 539 | 局域网共享与发现 |
-| `wn_ctrl_api.py` | 561 | 控制路由服务（_route 与 _h_*） |
+| `wn_ctrl_api.py` | 568 | 控制路由服务（_route 与 _h_*） |
 | `wn_serve.py` | 179 | 入口 serve/main（CLI） |
 
-最大职责块 703 行，上限 800 行。`python tests/_t_split_ready.py --map` 输出当前锚点和范围。
+最大职责块 703 行（上限 800 行）。`python tests/_t_split_ready.py --map` 输出当前锚点和范围；模块行数随版本变动，以当前源码为准。
 
 ### 1.1 源码里的模块别名速查
 
@@ -81,7 +81,7 @@
 - USB 另外拆出 `usb_transport`（adb 定位/调用）与 `usb_journal`（owner 记录）；`usb_phone` 负责接管和释放流程。
 - Android 的 `SessionTracker`、`TransferMetrics`、`ProfileSnapshot`、`StatusSnapshot` 分别负责会话、字节阶段、参数映射和快照；控制 API 与报告共享快照。
 - Android `MonoClock` 统一持续时长；`DelayLine` 的排空屏障包含 queued/held/inFlight，关闭只对未执行项记丢弃，回调不持队列锁。
-- 构建输入由 `product_manifest.py` 管理；EXE 校验入口、41 个产品模块与资源清单，APK 校验内嵌源码/资源清单。
+- 构建输入由 `product_manifest.py` 管理；EXE 校验入口、50 个产品模块（含 `gui/` 包）与资源清单，APK 校验内嵌源码/资源清单。
 
 2026-12-11 已把门面剩余 10 块全部下沉：控制路由、共享编排、运行时控制、入口均已独立成模块。
 门面 `weaknet.py` 只剩 re-export 胶水与 `__main__`，`import weaknet as W` 的旧调用路径全部保持。
