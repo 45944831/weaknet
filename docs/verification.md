@@ -95,7 +95,7 @@ README 下载表与首页同步为 v1.1.30。`version.py` 1.1.30 / build 140；A
 ### 本轮全量门禁（`tools/check_all.py`，统一 `py -3` + 项目内 TMPDIR）
 - 第一次 `--layer all`（并行真机七相位）：PASS 20 / FAIL 4 / SKIP 2，耗时 1043s。
   4 项失败复核后：keep-alive 因前序 adb forward 残留占用其硬编码控制口 18899
-  （单独重跑 11/11）、Java 与退出残留 W1~W5 因并行资源争用（单独重跑全过 34/34）、
+  （单独重跑 11/11；2026-12-16 已改为动态分配空闲端口）、Java 与退出残留 W1~W5 因并行资源争用（单独重跑全过 34/34）、
   release R+L 为升版未发布——均非产品回归。
 - 干净环境重跑 `--layer local,java,artifact,release`：**PASS 22 / FAIL 1 / SKIP 2**，
   耗时 675s（全量 pytest + 覆盖率门槛 PASS、Java PASS、artifact 5/5、release 仍 R1/R4）。
@@ -107,10 +107,13 @@ README 下载表与首页同步为 v1.1.30。`version.py` 1.1.30 / build 140；A
 ### 未覆盖 / 未跑（不算通过）
 - release 联网 A / strict：已发版后补齐 —— 本地 25/25 + 26/26，CI `release-truth`
   发布事件运行 49467523597（head `ae1aeb3`）success。本节不再列为未跑。
-- perf 层、20 分钟 / 24 小时浸泡、真休眠：不进 all，本轮未跑。
-- iOS / 多机型 / 多 ROM、Wi-Fi 手写代理直连路径、CI 在 ubuntu-latest 的真实
-  运行、签名 / 可复现构建 / 二进制与源码一致性、发行资产下载运行：无设备或
-  外部条件，未做。
+- perf 层、20 分钟 / 24 小时浸泡、真休眠：不进 all。2026-12-16 复查时已重刷本机
+  性能基线（v1.1.30 / `spec_hash bd88b72a`）并实跑 `pytest -m perf` 6 passed；
+  20 分钟 / 24 小时浸泡、真休眠仍未跑。
+- iOS / 多机型 / 多 ROM、Wi-Fi 手写代理直连路径、签名 / 可复现构建 /
+  二进制与源码一致性、发行资产下载运行：无设备或外部条件，未做。
+  （CI 在 ubuntu-latest 的 `lint-and-java` / `release-truth` 已在 v1.1.30 发版后实跑成功：
+  run 49467523513 / 49467523597；Windows 全量 pytest 未在 ubuntu 实跑。）
 - 浏览器 UI 层的报告导出自动化：仍无用例。
 
 ---
@@ -425,7 +428,7 @@ Connection/Proxy-Connection），即「代理实际发到上游多少字节」�
   漏记」会被请求头的字节蒙混过去，定点变异体 `采集-直通请求体不记账` 幸存。
   改成精确对拍后 4 个新增定点变异体全部 KILLED，变异得分 87.9% → **88.3%**（此为拆分前基线；
   引擎拆成 `wn_*.py` 后定点变异已迁移重建；当前基线见 `docs/mutation.md`
-  （2026-12-14 记录为 102/112 = 91.1%，此后源码有改动，重跑前不沿用旧分数）。
+  （2026-12-16 补测后重跑确认 104/112 = 92.9%）。
 - 一次性审计探针 13/13 通过（修复前 4 项 FAIL）；固化为常驻用例后全量回归
   **1372 passed / 2 skipped / 24 deselected**，真实客户端 5/5，无回归。
 - Android 侧核查结论：VPN 模式记账点集中在 `TcpSession` / `VpnNetService.write`，

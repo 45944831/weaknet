@@ -34,8 +34,26 @@ import urllib.request
 
 PROXY = ("127.0.0.1", 18888)
 CTRL = "http://127.0.0.1:18899"
+CTRL_PORT = 18899
 SRV_PORT = 18099
 RESULTS = []
+
+
+def pick_free_ports():
+    """动态选三个空闲端口：避免 adb forward 等占用 18899 时整个脚本假红。"""
+    sys.path.insert(0, ROOT)
+    from wn_ports import can_bind
+
+    used = set()
+
+    def pick(start):
+        for p in range(start, start + 500):
+            if p not in used and can_bind(p, "127.0.0.1"):
+                used.add(p)
+                return p
+        raise RuntimeError("找不到空闲端口（从 %d 起）" % start)
+
+    return pick(18888), pick(18899), pick(18099)
 
 
 def rec(name, ok, detail=""):
@@ -227,6 +245,12 @@ def main():
     import os
     import sys
     sys.path.insert(0, ROOT)
+    global PROXY, CTRL, CTRL_PORT, SRV_PORT
+    proxy_port, CTRL_PORT, SRV_PORT = pick_free_ports()
+    PROXY = ("127.0.0.1", proxy_port)
+    CTRL = "http://127.0.0.1:%d" % CTRL_PORT
+    print("动态端口：proxy=%d ctrl=%d origin=%d"
+          % (proxy_port, CTRL_PORT, SRV_PORT), flush=True)
     srv = Server(("127.0.0.1", SRV_PORT), Origin)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
@@ -236,7 +260,7 @@ def main():
     def engine():
         import asyncio
         asyncio.set_event_loop(loop)
-        loop.run_until_complete(W.serve("127.0.0.1", PROXY[1], 18899))
+        loop.run_until_complete(W.serve("127.0.0.1", PROXY[1], CTRL_PORT))
         loop.run_forever()
 
     threading.Thread(target=engine, daemon=True).start()

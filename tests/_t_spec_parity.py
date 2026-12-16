@@ -16,6 +16,7 @@ Android 端的运行时校验需要已安装的 App + adb forward，
 import argparse
 import ast
 import asyncio
+import functools
 import hashlib
 import json
 import os
@@ -342,7 +343,11 @@ def http_json(host, port, path):
 
 async def check_api(host, port, label):
     try:
-        st, obj = await asyncio.to_thread(http_json, host, port, "/api/params")
+        # 不用 asyncio.to_thread（3.9+）：README 声明 Python 3.8+，
+        # 默认 pytest 会通过 test_golden_scripts.py 跑本脚本。
+        loop = asyncio.get_running_loop()
+        st, obj = await loop.run_in_executor(
+            None, functools.partial(http_json, host, port, "/api/params"))
         ok = st == 200 and isinstance(obj, dict) and obj.get("spec_hash") == W.SPEC_HASH
         items = obj.get("items") if isinstance(obj, dict) else None
         ok = ok and isinstance(items, list) and len(items) == len(W.PARAM_SPECS)
@@ -353,7 +358,9 @@ async def check_api(host, port, label):
     except Exception as e:
         rec("%s /api/params 携带同一 spec_hash 与参数表" % label, False, repr(e))
     try:
-        st, obj = await asyncio.to_thread(http_json, host, port, "/api/status")
+        loop = asyncio.get_running_loop()
+        st, obj = await loop.run_in_executor(
+            None, functools.partial(http_json, host, port, "/api/status"))
         ok = st == 200 and isinstance(obj, dict) and obj.get("spec_hash") == W.SPEC_HASH
         rec("%s /api/status 携带同一 spec_hash" % label, ok,
             "status=%s hash=%s" % (st, obj.get("spec_hash")

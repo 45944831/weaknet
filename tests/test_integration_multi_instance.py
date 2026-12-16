@@ -128,15 +128,22 @@ def test_ctrl_port_taken_by_other_app_shifts_instead_of_quitting(tmp_path,
     控制口先绑、代理口后绑，第二次 bind 抛 EADDRINUSE，进程直接退出 ——
     用户看到的是双击没反应，日志里只有一句「已自动改用 8900」。
     """
-    squatter = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    squatter.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    squatter.bind(("127.0.0.1", 0))
-    squatter.listen(8)
-    port = squatter.getsockname()[1]
-    proxy = port + 1
-    if not _bindable(proxy):
-        squatter.close()
-        pytest.skip("顺延候选 %d 本机已被占用，构造不出这个组合" % proxy)
+    squatter = None
+    for _ in range(20):
+        cand = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        cand.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        cand.bind(("127.0.0.1", 0))
+        cand.listen(8)
+        cand_port = cand.getsockname()[1]
+        # 顺延候选必须空闲：port+1 被占（或越界）就换一个临时端口重来。
+        # 不能直接 skip —— 变异测试把 skip 当成「没抓到」的幸存者，端口碰巧
+        # 拥挤时会让定点变异时红时绿（2026-12-16 全量跑实测过一次）。
+        if cand_port + 1 <= 65535 and _bindable(cand_port + 1):
+            squatter, port, proxy = cand, cand_port, cand_port + 1
+            break
+        cand.close()
+    if squatter is None:
+        pytest.skip("连续 20 次都没找到「占用口 + 空闲相邻口」的组合，本机端口太挤")
     stop = threading.Event()
 
     def serve_garbage():

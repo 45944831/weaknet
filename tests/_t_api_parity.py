@@ -12,6 +12,7 @@ Android 端需要已安装的 App 与 adb forward：
 """
 import argparse
 import asyncio
+import functools
 import json
 import os
 import socket
@@ -102,8 +103,12 @@ def http_call(host, port, method, path, body=None, timeout=8):
 async def run_table(host, port, table, label):
     for name, method, path, body, want, keys in table:
         try:
-            st, obj = await asyncio.to_thread(http_call, host, port,
-                                              method, path, body)
+            # 不用 asyncio.to_thread（3.9+）：README 声明 Python 3.8+，
+            # 默认 pytest 会通过 test_golden_scripts.py 跑本脚本。
+            loop = asyncio.get_running_loop()
+            st, obj = await loop.run_in_executor(
+                None, functools.partial(http_call, host, port,
+                                        method, path, body))
         except Exception as e:
             rec("%s %s" % (label, name), False, repr(e))
             continue

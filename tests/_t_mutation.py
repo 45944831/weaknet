@@ -19,7 +19,7 @@
 
 用法
 ----
-    python tests/_t_mutation.py                 # 跑默认抽样（99 个变异体，约 6 分钟）
+    python tests/_t_mutation.py                 # 跑默认抽样（112 个变异体，约 6 分钟）
     python tests/_t_mutation.py --list          # 只列出变异体，不跑
     python tests/_t_mutation.py --only Bucket.consume
     python tests/_t_mutation.py --json _tmp/mutation.json
@@ -158,7 +158,7 @@ TARGETED = [
 def tests_for(qualname):
     """每个函数跑能观察到它的最小用例集。
 
-    全集跑一遍要 10 秒，99 个变异体就是 16 分钟；按文件收窄后单轮 3~5 分钟。
+    全集跑一遍要 10 秒，112 个变异体就是 16 分钟；按文件收窄后单轮 3~5 分钟。
 
     **不要用 `-k` 按测试名收窄**：新加的用例只要名字不含关键字就被跳过，
     于是「补了断言仍然 SURVIVED」—— 本探针第一版就这样误报过两个幸存者
@@ -324,15 +324,36 @@ def clean_cache(d):
             shutil.rmtree(p, ignore_errors=True)
 
 
+_BASETEMP_SEQ = 0
+
+
+def _next_basetemp(d):
+    """每次 pytest 调用给一个全新的 --basetemp。
+
+    pytest 默认在结束时清理 `%TEMP%/pytest-of-<user>/` 下的临时目录；用例多时
+    一次删几百个文件会触发本机安全钩子的批量删除拦截，进程卡在清理阶段直到
+    超时（表现为「基线未通过（timeout）」）。pytest 对显式指定的 basetemp
+    不在结束时删除；每次换新路径也避免下一次启动时 rm_rf 上一轮目录。
+    """
+    global _BASETEMP_SEQ
+    _BASETEMP_SEQ += 1
+    return str(d / ("_basetemp_%d" % _BASETEMP_SEQ))
+
+
 def run_tests(d, test_files, timeout):
     env = {k: v for k, v in __import__("os").environ.items()
            if k != "PYTHONPATH"}
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    # 子进程自己的临时文件也收进临时树，随 make_tree 的目录一起清掉。
+    tmpdir = d / "_tmp"
+    tmpdir.mkdir(exist_ok=True)
+    env["TMPDIR"] = env["TEMP"] = env["TMP"] = str(tmpdir)
     # 变异体经常把循环条件改坏 → 死循环。默认 30s 的 run_async 超时会把
-    # 一轮 99 个变异体拖到一小时；5s 足以区分「慢」和「卡死」。
+    # 一轮 112 个变异体拖到一小时；5s 足以区分「慢」和「卡死」。
     env["WN_TEST_TIMEOUT"] = "5"
     cmd = [sys.executable, "-m", "pytest", "-x", "-q", "--tb=no",
-           "-p", "no:cacheprovider"] + test_files
+           "-p", "no:cacheprovider",
+           "--basetemp=" + _next_basetemp(d)] + test_files
     t0 = time.time()
     try:
         p = subprocess.run(cmd, cwd=str(d), env=env, timeout=timeout,
@@ -356,6 +377,8 @@ def main():
     ap.add_argument("--cap", type=int, default=0, help="覆盖每个函数的上限（0=用默认）")
     ap.add_argument("--timeout", type=int, default=20,
                     help="单个变异体的硬超时；CPU 死循环时 run_async 的取消无法生效")
+    ap.add_argument("--baseline-timeout", type=int, default=60,
+                    help="基线 4 个测试文件的超时；正常约 14s，留足余量避免负载误判")
     ap.add_argument("--json", default="")
     ap.add_argument("--min-score", type=float, default=0.0,
                     help="低于该分数返回 1（CI 门禁用；等价变异要人工判定，"
@@ -385,7 +408,7 @@ def main():
         status, detail, secs = run_tests(
             d, ["tests/test_unit_engine.py", "tests/test_unit_delayline.py",
                 "tests/test_unit_http_framing_rules.py",
-                "tests/test_integration_http_framing.py"], args.timeout)
+                "tests/test_integration_http_framing.py"], args.baseline_timeout)
         if status != "survived":
             print("基线未通过（%s %s），变异测试无意义，先修测试。" % (status, detail))
             return 2

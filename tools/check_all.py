@@ -87,8 +87,8 @@ LAYERS = {
         # 补跑后分别 11/11 与 15/15 通过，纳入日常门禁防止回归。
         ("keep-alive 定向（KA-1~11）", ["tests/_t_keepalive.py"]),
         ("关窗收尾（C1~C4）", ["tests/_t_close_states.py"]),
-        ("全量 pytest + 覆盖率（门槛 90）",
-         ["-m", "pytest", "--cov", "--cov-report=term-missing", "--cov-fail-under=90"]),
+        ("全量 pytest + 覆盖率（门槛 94）",
+         ["-m", "pytest", "--cov", "--cov-report=term-missing", "--cov-fail-under=94"]),
     ],
     "java": [
         ("Java 纯 JDK 单测", ["tools/check_java.py"]),

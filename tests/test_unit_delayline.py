@@ -628,3 +628,505 @@ def test_aclose_propagates_cancellation():
         return dl.dead
 
     assert run_async(go()) is True
+
+
+# ---------------------------------------------------------------- 错误与收尾分支
+#
+# 以下用例补的是「出错时计数与状态仍要正确」的路径：入队失败要回滚 pending、
+# 消费者死后的 failure 要传给收尾方、取消要保住取消语义、清理动作不能半途而废。
+
+class _DiscardWriter(_Writer):
+    """记录 discard(n) 调用的 writer：用来验证丢弃字节的记账。"""
+
+    def __init__(self):
+        super().__init__()
+        self.discarded = 0
+
+    def discard(self, n):
+        self.discarded += n
+
+
+def test_submit_put_failure_rolls_back_pending_and_discard():
+    """入队时抛 BaseException（取消/队列关闭）：pending 与丢弃计数都要回滚。"""
+    async def go():
+        w = _DiscardWriter()
+        dl = W.DelayLine(w, "put-fail").start()
+        orig = dl.q.put
+
+        async def boom(_item):
+            raise asyncio.CancelledError()
+
+        dl.q.put = boom
+        with pytest.raises(asyncio.CancelledError):
+            await dl.submit(b"x" * 16, 0.05, W.G.gen)
+        pending, discarded = dl.pending, w.discarded
+        dl.q.put = orig
+        await dl.aclose(timeout=1)
+        return pending, discarded, w.data()
+
+    pending, discarded, data = run_async(go())
+    assert pending == 0, "入队失败后 pending 没回滚：%d" % pending
+    assert discarded == 16, "入队失败后丢弃字节没记账：%d" % discarded
+    assert data == b""
+
+
+def test_submit_dead_with_failure_raises_failure():
+    """消费者已死且记了 failure：submit 直接抛 failure，不能静默丢弃。"""
+    async def go():
+        dl = W.DelayLine(_Writer(), "dead-fail")
+        dl.dead = True
+        dl.failure = ConnectionError("writer gone")
+        with pytest.raises(ConnectionError, match="writer gone"):
+            await dl.submit(b"x", 0, 0)
+        return dl.pending
+
+    assert run_async(go()) == 0
+
+
+def test_submit_put_sets_dead_with_failure_raises():
+    """入队期间消费者退出并留下 failure：put 返回后要抛 failure 并清掉队列。"""
+    async def go():
+        dl = W.DelayLine(_Writer(), "put-dead")      # 不 start：无消费者
+        orig = dl.q.put
+
+        async def put_then_die(item):
+            await orig(item)
+            dl.dead = True
+            dl.failure = OSError("flush failed")
+
+        dl.q.put = put_then_die
+        with pytest.raises(OSError, match="flush failed"):
+            await dl.submit(b"x" * 8, 0.05, W.G.gen)
+        return dl.pending, dl.q.qsize()
+
+    pending, qsize = run_async(go())
+    assert (pending, qsize) == (0, 0)
+
+
+def test_flush_peer_dead_discards_and_raises():
+    """_flush 发现对端已死：丢弃计数并抛 ConnectionError，不能对着死 socket 写。"""
+    class _Closing(_Writer):
+        def __init__(self):
+            super().__init__()
+            self.discarded = 0
+
+        def is_closing(self):
+            return True
+
+        def discard(self, n):
+            self.discarded += n
+
+    async def go():
+        w = _Closing()
+        dl = W.DelayLine(w, "flush-dead")
+        with pytest.raises(ConnectionError):
+            await dl._flush(b"x" * 12)
+        return w.discarded
+
+    assert run_async(go()) == 12
+
+
+def test_flush_held_put_failure_rolls_back():
+    """放行被押住的块时入队失败：pending 与丢弃计数回滚，并抛出取消。"""
+    async def go():
+        w = _DiscardWriter()
+        dl = W.DelayLine(w, "held-fail")
+        dl._held = (b"y" * 10, 0, 0)
+        dl.pending = 10
+
+        async def boom(_item):
+            raise asyncio.CancelledError()
+
+        dl.q.put = boom
+        with pytest.raises(asyncio.CancelledError):
+            await dl._flush_held()
+        return dl.pending, w.discarded, dl._held
+
+    pending, discarded, held = run_async(go())
+    assert (pending, discarded, held) == (0, 10, None)
+
+
+def test_flush_held_drains_when_dead_after_put():
+    """入队期间消费者退出（dead 已置位）：刚入队的块要立刻 drain 掉。"""
+    async def go():
+        w = _DiscardWriter()
+        dl = W.DelayLine(w, "held-dead")
+        dl._held = (b"z" * 8, 0, 0)
+        dl.pending = 8
+        dl.dead = True
+        await dl._flush_held()
+        return dl.pending, w.discarded, dl.q.qsize()
+
+    assert run_async(go()) == (0, 8, 0)
+
+
+def test_flush_held_later_returns_when_held_cleared(monkeypatch):
+    """押住超时兜底醒来时块已被放行（held=None）：直接返回，不重复入队。"""
+    monkeypatch.setattr(W.DelayLine, "HOLD_SEC", 0.01)
+
+    async def go():
+        w = _Writer()
+        dl = W.DelayLine(w, "held-later")
+        dl._held_task = asyncio.create_task(dl._flush_held_later())
+        dl._held = None
+        await dl._held_task
+        return w.data()
+
+    assert run_async(go()) == b""
+
+
+class _PendingFake:
+    """只实现 done() 的假任务：用来在无事件循环的同步上下文触发 RuntimeError。"""
+
+    def done(self):
+        return False
+
+
+def test_schedule_reap_noop_for_none_done_and_no_running_loop():
+    """_schedule_reap 对 None / 已完成任务 / 无运行循环都必须安静返回。"""
+    assert W.DelayLine._schedule_reap(None) is None
+
+    async def done_task():
+        return 1
+
+    async def go():
+        t = asyncio.create_task(done_task())
+        await t
+        W.DelayLine._schedule_reap(t)
+        return t.done()
+
+    assert run_async(go()) is True
+    assert W.DelayLine._schedule_reap(_PendingFake()) is None
+
+
+def test_reap_handles_timeout_and_propagates_cancellation(monkeypatch):
+    """_reap：等待超时要返回（不能把连接拆除拖死）；调用方被取消要向上传播。"""
+    async def never():
+        await asyncio.sleep(10)
+
+    async def go():
+        real_wait_for = asyncio.wait_for
+
+        async def timeout_wait_for(aw, timeout):
+            aw.cancel()
+            raise asyncio.TimeoutError()
+
+        t = asyncio.create_task(never())
+        monkeypatch.setattr(asyncio, "wait_for", timeout_wait_for)
+        try:
+            await W.DelayLine._reap(t)
+            await asyncio.sleep(0)
+            cancelled = t.cancelled()
+        finally:
+            monkeypatch.setattr(asyncio, "wait_for", real_wait_for)
+        await asyncio.gather(t, return_exceptions=True)
+
+        async def cancel_wait_for(aw, timeout):
+            aw.cancel()
+            raise asyncio.CancelledError()
+
+        t2 = asyncio.create_task(never())
+        monkeypatch.setattr(asyncio, "wait_for", cancel_wait_for)
+        raised = False
+        try:
+            await W.DelayLine._reap(t2)
+        except asyncio.CancelledError:
+            raised = True
+        finally:
+            monkeypatch.setattr(asyncio, "wait_for", real_wait_for)
+            t2.cancel()
+            await asyncio.gather(t2, return_exceptions=True)
+        return cancelled, raised
+
+    cancelled, raised = run_async(go())
+    assert cancelled is True and raised is True
+
+
+def test_aclose_flush_held_timeout_marks_dead_and_raises(monkeypatch):
+    """队列满 + 写端阻塞 + 有押住的尾块：_flush_held 超时要判死并抛 TimeoutError。"""
+    monkeypatch.setattr(W.DelayLine, "MAX_BLOCKS", 2)
+    monkeypatch.setattr(W.DelayLine, "HOLD_SEC", 60)
+
+    async def go():
+        w = _BlockingWriter()
+        dl = W.DelayLine(w, "aclose-held-timeout").start()
+        # 第一块入队后被消费者取走、卡在 drain()；随后两块把队列填满
+        first = asyncio.create_task(dl.submit(b"A", 0.01, W.G.gen))
+        await asyncio.sleep(0.03)
+        fillers = [asyncio.create_task(dl.submit(b"B", 0.01, W.G.gen)) for _ in range(2)]
+        await asyncio.sleep(0.03)
+        await dl.submit(b"C", 0.01, W.G.gen, reorder=True)
+        assert dl._held is not None and dl.q.full()
+        with pytest.raises(TimeoutError, match="did not drain"):
+            await asyncio.wait_for(dl.aclose(timeout=0.05), 1.0)
+        dead = dl.dead
+        w.release.set()
+        for t in [first] + fillers:
+            t.cancel()
+        await asyncio.gather(first, *fillers, return_exceptions=True)
+        return dead
+
+    assert run_async(go()) is True
+
+
+def test_aclose_cancel_during_flush_held_propagates(monkeypatch):
+    """调用方在 aclose 等 _flush_held 时被取消：标记 dead 并传播 CancelledError。"""
+    monkeypatch.setattr(W.DelayLine, "MAX_BLOCKS", 2)
+    monkeypatch.setattr(W.DelayLine, "HOLD_SEC", 60)
+
+    async def go():
+        w = _BlockingWriter()
+        dl = W.DelayLine(w, "aclose-cancel-held").start()
+        first = asyncio.create_task(dl.submit(b"A", 0.01, W.G.gen))
+        await asyncio.sleep(0.03)
+        fillers = [asyncio.create_task(dl.submit(b"B", 0.01, W.G.gen)) for _ in range(2)]
+        await asyncio.sleep(0.03)
+        await dl.submit(b"C", 0.01, W.G.gen, reorder=True)
+        assert dl._held is not None and dl.q.full()
+        closer = asyncio.create_task(dl.aclose(timeout=5))
+        await asyncio.sleep(0.05)
+        closer.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await closer
+        dead = dl.dead
+        w.release.set()
+        for t in [first] + fillers:
+            t.cancel()
+        await asyncio.gather(first, *fillers, return_exceptions=True)
+        return dead
+
+    assert run_async(go()) is True
+
+
+def test_aclose_raises_failure_when_consumer_died():
+    """消费者因写失败退出后 aclose 要把 failure 抛给调用方，不能伪装正常收尾。"""
+    class _BoomWriter(_Writer):
+        def write(self, data):
+            raise OSError("write boom")
+
+    async def go():
+        dl = W.DelayLine(_BoomWriter(), "consumer-fail").start()
+        await dl.submit(b"x", 0.01, W.G.gen)
+        await asyncio.sleep(0.05)
+        with pytest.raises(OSError, match="write boom"):
+            await dl.aclose(timeout=1)
+        return dl.dead, dl.failure is not None
+
+    dead, has_failure = run_async(go())
+    assert dead is True and has_failure is True
+
+
+def test_abort_writer_swallows_transport_and_close_errors():
+    """abort_writer：transport.abort 与 close 各自抛错都不能中断另一个动作。"""
+    calls = []
+
+    class _BadTransport:
+        def abort(self):
+            calls.append("abort")
+            raise RuntimeError("transport gone")
+
+    class _BadWriter:
+        transport = _BadTransport()
+
+        def close(self):
+            calls.append("close")
+            raise RuntimeError("close gone")
+
+    D.abort_writer(_BadWriter())
+    assert calls == ["abort", "close"]
+
+
+def test_connctx_cleanup_swallows_close_error_and_unregisters():
+    """cleanup 时某个 writer 关闭失败也要继续清理其余 writer 并移出 contexts。"""
+    calls = []
+
+    class _W:
+        def __init__(self, name, boom=False):
+            self.name, self.boom = name, boom
+
+        def close(self):
+            calls.append(self.name)
+            if self.boom:
+                raise RuntimeError("close gone")
+
+    ctx = D.ConnCtx("cleanup-err")
+    ctx.register(_W("ok"))
+    ctx.register(_W("bad", boom=True))
+    assert ctx in W.G.contexts
+    ctx.cleanup()
+    assert calls == ["ok", "bad"]
+    assert ctx not in W.G.contexts
+
+
+class _OnceReader:
+    def __init__(self, cancel=False):
+        self.cancel = cancel
+        self.done = False
+
+    async def read(self, n):
+        if self.done:
+            return b""
+        self.done = True
+        if self.cancel:
+            raise asyncio.CancelledError()
+        return b""
+
+
+class _Sink:
+    def __init__(self):
+        self.writes = []
+        self.eof = False
+
+    def write(self, data):
+        self.writes.append(bytes(data))
+
+    async def drain(self):
+        pass
+
+    def write_eof(self):
+        self.eof = True
+
+    def close(self):
+        pass
+
+    def is_closing(self):
+        return False
+
+
+def test_run_tunnel_skips_cancelled_pipe_task():
+    """某一方向的任务被取消：不能当失败拆掉另一方向，让对端正常跑完。"""
+    async def go():
+        ctx = D.ConnCtx("tunnel-cancel")
+        c_r, c_w = _OnceReader(cancel=True), _Sink()
+        s_r, s_w = _OnceReader(), _Sink()
+        await asyncio.wait_for(
+            D.run_tunnel(ctx, c_r, s_w, s_r, c_w, W.default_profile()), 2.0)
+        return c_w.eof, s_w.eof
+
+    assert run_async(go()) == (True, False)
+
+
+def test_run_tunnel_breaks_when_idle_over_60s(monkeypatch):
+    """半关闭后等待另一方向：空闲超过 60s 就拆连接，不能永久挂着。"""
+    class _IdleReader:
+        async def read(self, n):
+            await asyncio.sleep(30)
+            return b""
+
+    real_wait = asyncio.wait
+
+    async def fake_wait(tasks, timeout=None, return_when=None):
+        return set(), set(tasks)
+
+    async def go():
+        ctx = D.ConnCtx("tunnel-idle")
+        ctx.last_active = time.monotonic() - 61
+        monkeypatch.setattr(asyncio, "wait", fake_wait)
+        try:
+            t0 = time.monotonic()
+            await D.run_tunnel(ctx, _IdleReader(), _Sink(), _IdleReader(), _Sink(),
+                               W.default_profile())
+            return time.monotonic() - t0
+        finally:
+            monkeypatch.setattr(asyncio, "wait", real_wait)
+
+    assert run_async(go()) < 2.0
+
+
+def test_bucket_consume_zero_bytes_is_noop():
+    """consume(0)：循环不进入，不应睡也不应报错。"""
+    async def go():
+        b = W.Bucket(1000)
+        await b.consume(0)
+        return b.kbps
+
+    assert run_async(go()) == 1000
+
+
+def test_release_held_without_timer_flushes_directly():
+    """没有押住定时器（t=None）时直接放行，不能 AttributeError。"""
+    async def go():
+        w = _Writer()
+        dl = W.DelayLine(w, "release-notimer")
+        dl._held = (b"A", 0, 0)
+        dl.pending = 1
+        dl._held_task = None
+        await dl._release_held()
+        return dl.q.qsize(), dl.pending
+
+    assert run_async(go()) == (1, 1)
+
+
+def test_schedule_reap_swallows_reap_exception(monkeypatch):
+    """_swallow 里 _reap 抛 BaseException（如取消）要被吞掉，不能留未处理异常。"""
+    calls = []
+
+    async def boom(_t):
+        calls.append(1)
+        raise asyncio.CancelledError()
+
+    async def go():
+        monkeypatch.setattr(W.DelayLine, "_reap", staticmethod(boom))
+        W.DelayLine._schedule_reap(_PendingFake())
+        await asyncio.sleep(0.01)
+        return len(calls)
+
+    assert run_async(go()) == 1
+
+
+def test_run_tunnel_continues_after_wait_timeout_when_not_idle(monkeypatch):
+    """等待超时但连接刚活跃过（<=60s）：继续等，不能误拆。"""
+    real_wait = asyncio.wait
+    state = {"n": 0}
+
+    async def fake_wait(tasks, timeout=None, return_when=None):
+        state["n"] += 1
+        if state["n"] == 1:
+            return set(), set(tasks)
+        return await real_wait(tasks, timeout=1, return_when=asyncio.FIRST_COMPLETED)
+
+    async def go():
+        ctx = D.ConnCtx("tunnel-active")
+        monkeypatch.setattr(asyncio, "wait", fake_wait)
+        try:
+            await asyncio.wait_for(
+                D.run_tunnel(ctx, _OnceReader(), _Sink(), _OnceReader(), _Sink(),
+                             W.default_profile()), 2.0)
+            return state["n"]
+        finally:
+            monkeypatch.setattr(asyncio, "wait", real_wait)
+
+    assert run_async(go()) >= 2
+
+
+def test_pipe_finally_estimates_drain_timeout_from_backlog(monkeypatch):
+    """限速档下收尾要按积压量估算排空超时，慢档位下固定 30s 会丢尾部。"""
+    monkeypatch.setitem(W.G.profile, "down_kbps", 8000)
+    monkeypatch.setitem(W.G.profile, "latency_down_ms", 50)
+    monkeypatch.setitem(W.G.profile, "jitter_ms", 0)
+    monkeypatch.setattr(W.G, "bucket_down", None)
+
+    class _OneChunk:
+        def __init__(self):
+            self.done = False
+
+        async def read(self, n):
+            if self.done:
+                return b""
+            self.done = True
+            return b"x" * 4096
+
+    class _Ctx:
+        fixed = False
+        label = "backlog"
+        prof = None
+
+        def touch(self):
+            pass
+
+        def abort_all(self):
+            pass
+
+    w = _Writer()
+    run_async(W.pipe(_OneChunk(), w, W.G.profile, "down", _Ctx()))
+    assert w.data() == b"x" * 4096

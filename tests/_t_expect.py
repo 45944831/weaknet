@@ -247,10 +247,19 @@ SOURCES = {
     "test_unit_usb_phone.py": ["平台真值", "产品决策"],
     "test_unit_usb_phone_takeover.py": ["平台真值", "产品决策"],
     "test_unit_usb_phone_watch.py": ["平台真值", "产品决策"],
+    # 错误注入：adb 失败 / 记录写失败 / 回滚失败时「映射该撤的撤、记录该退的退、
+    # 无法确认恢复时保留记录」来自模块文档承诺的清理契约
+    "test_unit_usb_phone_errors.py": ["平台真值", "产品决策"],
     "test_unit_usb_takeover.py": ["平台真值", "产品决策"],
     # 接管后半程按节拆出，真值来源与原文件相同
     "test_unit_usb_takeover_recovery.py": ["平台真值", "产品决策"],
     "test_unit_usb_takeover_residue.py": ["平台真值", "产品决策"],
+    # 小模块异常/边界路径：期望来自各函数文档承诺的兜底语义（异常转返回值、
+    # 状态回滚、按 0 处理），以及 update_check 的域名白名单契约
+    "test_unit_coverage_edges.py": ["现状契约", "产品决策"],
+    # 核心小模块异常/边界路径：规格读取失败要报可读错误、锁忙抛 TimeoutError、
+    # 坏 burst_len 按 1 处理、组合切换停旧任务、报告解读坏数值按 0 兜底
+    "test_unit_core_edges.py": ["现状契约", "产品决策"],
 }
 
 # 镜像断言登记：(文件, 被测符号) → 为什么可以这样比

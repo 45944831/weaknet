@@ -129,10 +129,10 @@ jobs:
           cd android
           bash _jw/run.sh
 
-  # ---- Python 3.8 语法兼容（README 声明 3.8+，但所有 job 都跑 3.10）----
-  # 只校验语法：feature_version 不管「3.9 才有的 API」（如 dict | dict、
-  # str.removeprefix），那类问题要靠真跑 3.8 才能发现，成本高、先不做。
-  # 拦住的是 3.10+ 才合法的语法（match、括号化上下文管理器等）被悄悄写进来。
+  # ---- Python 3.8 兼容（README 声明 3.8+，但所有 job 都跑 3.10）----
+  # 与 local 层共用 tools/check_py38.py：语法用 feature_version=(3, 8)，
+  # 另加一层常用 3.9+ API 的 AST 扫描（asyncio.to_thread / removeprefix /
+  # functools.cache 等）。不是穷举；完整差异仍需真跑 3.8。
   py38-syntax:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -143,37 +143,18 @@ jobs:
         with:
           python-version: "3.10"
 
-      - name: 全仓 *.py 语法兼容 3.8
-        shell: bash
-        run: |
-          python - <<'PY'
-          import ast, pathlib
-          # 构建中间产物 / 归档 / 本地 SDK 不参与（体积大且不是仓库源码）
-          SKIP = ("_build", "_archive", "_tmp", "_joblog_extract",
-                  "android/sdk", "__pycache__", ".git/", "site-packages")
-          bad = []
-          for p in pathlib.Path(".").rglob("*.py"):
-              s = p.as_posix()
-              if any(k in s for k in SKIP):
-                  continue
-              try:
-                  ast.parse(p.read_text(encoding="utf-8"), filename=s,
-                            feature_version=(3, 8))
-              except (SyntaxError, UnicodeDecodeError) as e:
-                  bad.append("%s: %s" % (s, e))
-          print("\n".join(bad) if bad else "Python 3.8 语法校验通过")
-          raise SystemExit(1 if bad else 0)
-          PY
+      - name: 全仓 *.py 兼容 3.8（语法 + 常用 3.9+ API）
+        run: python tools/check_py38.py
 
-  # 跨 Python 小版本行为对拍（安全/协议用例）
+  # 跨 Python 小版本行为对拍（全部 unit 用例）
   # 本地与上面所有 job 都只跑 3.10，但标准库行为会随小版本变：
   #   ipaddress 从 3.12.14 起把 ::ffff:127.0.0.1 判为 is_loopback=True，
   #   3.10 判 False —— 依赖它的回环判定会在 3.12 上翻转。v1.1.29 复审
-  #   就是用 3.12 复现了这项，而自测在 3.10 全绿。这里用 3.12 单独跑
-  #   回环/安全/协议三组用例，让这类版本差异在 CI 暴露，不进全量矩阵。
+  #   就是用 3.12 复现了这项，而自测在 3.10 全绿。这里用 3.12 跑全部
+  #   unit 用例，让这类版本差异在 CI 暴露，不进全量矩阵。
   py312-compat:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -186,12 +167,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
 
-      - name: 回环/安全/协议用例（3.12 行为对拍）
-        run: >-
-          python -m pytest -q
-          tests/test_security_manifest.py
-          tests/test_unit_ctrl_entry.py
-          tests/test_unit_engine_protocol.py
+      - name: 全量 unit 用例（3.12 行为对拍）
+        run: python -m pytest -q -m unit
 
   # ---- 功能回归（必过）：与性能门禁分开 ----
   # 以前全量 pytest 塞在 perf-quick 里且 continue-on-error：功能回归失败只标红
@@ -215,21 +192,32 @@ jobs:
       - name: 期望来源检查
         run: python tests/_t_expect.py --list
 
+      # 这三项在 local 层里，但 pytest 的 python_files=test_*.py 收不到 _t_*.py；
+      # 不显式跑的话「本地必须过」的检查在 CI 是缺的（本地红/CI 绿可以同时发生）。
+      - name: 测试资产登记（防死测试）
+        run: python tests/_t_inventory.py
+
+      - name: keep-alive 定向（KA-1~11）
+        run: python tests/_t_keepalive.py
+
+      - name: 关窗收尾（C1~C4）
+        run: python tests/_t_close_states.py
+
       - name: 全量功能回归（带覆盖率）
         # 覆盖率不是「越高越好」的虚荣指标，这里只用它防倒退：
         # 2026-12-04 实测 61.0%（weaknet.py 72%、report_gen 94%、GUI 逻辑层偏低）；
         # 补 GUI 回调 / 控制接口 / USB 接管 / 主题层后到 82.0%；
         # 再补 keep-alive 转发、代理入口守卫、系统代理异常分支、请求解析后到
         # 84.7%（weaknet.py 86%、gui/*.py 84%~99%、weaknet_gui.py 69%）。
-        # 门槛设 82% 留约 2.7 点余量，避免平台差异误红；
-        # 补测把实测值推上去之后再抬门槛。
+        # 门槛设 94% 留约 0.9 点余量（2026-12-16 补测后实测 94.87%），避免平台差异误红。
+        # 补测前为 92.52%（门槛 90 留 2.5 点）；新增边界/异常路径用例后收紧到 94。
         # 口径见 .coveragerc：排除 tests/ 与 tools/，否则测试代码自己覆盖
         # 自己会把总数刷到 72%，看不出真正的盲区。
         # WN_E2E_SYSPROXY=1 让端到端用例连系统代理接管一起跑：runner 是一次性的，
         # 本机开发时默认不开（那条用例会写真实注册表）。
         env:
           WN_E2E_SYSPROXY: "1"
-        run: python -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov --cov-fail-under=90
+        run: python -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov --cov-fail-under=94
 
       - name: 上传覆盖率报告
         if: always()
@@ -273,15 +261,12 @@ jobs:
           path: _tmp/soak_*.csv
           retention-days: 14
 
-  # ---- 夜间 / 手动：变异测试（约 4 分钟，验证「测试真的会因实现改坏而变红」）----
-  # 不进 PR：单轮约 6~7 分钟对合并门禁太重；但它是唯一能发现「断言恒真 / 测试跟着
-  # 实现写」的检查，所以夜间必跑。门槛 85% 是实测值（当前 86.8%，99/114）留的余量，
-  # 剩下的 10 个幸存者已登记在 docs/mutation.md（8 个等价 + 2 个 q.put 失败回滚分支）。
-  # 2026-12-12 更正：历史注释先后写过 89/99 与 98/111；引擎拆分并重设定点变异后，
-  # 当时的基线为 103 通用 + 9 定点 = 112 体，102/112 = 91.1%。
-  # 源码后续有改动，重跑前不要沿用这个分数。
+  # ---- 夜间 / 手动 / 发版：变异测试（约 6~7 分钟，验证「测试真的会因实现改坏而变红」）----
+  # 不进 PR：单轮 6~7 分钟对合并门禁太重；但它是唯一能发现「断言恒真 / 测试跟着
+  # 实现写」的检查，所以夜间与发版必跑。门槛 85% 是实测值留的余量，
+  # 当前基线见 docs/mutation.md（2026-12-16 补测后重跑 104/112 = 92.9%）。
   mutation:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'release'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

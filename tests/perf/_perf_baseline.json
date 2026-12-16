@@ -1,5 +1,5 @@
 {
-  "build": 126,
+  "build": 140,
   "ci": false,
   "dependencies": {
     "certifi": "2022.12.7",
@@ -9,7 +9,7 @@
   },
   "fingerprint": {
     "cpu_count": 12,
-    "host": "local",
+    "host": "renan",
     "machine": "AMD64",
     "platform": "Windows-10-10.0.26100-SP0",
     "python": "3.10.11"
@@ -50,56 +50,56 @@
     "bw_8000_kbps": {
       "direction": "higher_better",
       "fail": 0.15,
-      "max": 8591.504981617194,
-      "median": 8258.0645161426,
-      "min": 8253.904282173957,
+      "max": 8066.96208768872,
+      "median": 8003.908158314094,
+      "min": 8003.908158200296,
       "n": 7,
-      "p95": 8591.504981617194,
+      "p95": 8066.96208768872,
       "unit": "kbps",
       "warn": 0.05
     },
     "bw_concurrent8_kbps": {
       "direction": "higher_better",
       "fail": 0.15,
-      "max": 8070.935960711473,
+      "max": 8062.992125958383,
       "median": 7945.683802225363,
-      "min": 7937.984496073886,
+      "min": 7945.683802001067,
       "n": 7,
-      "p95": 8070.935960711473,
+      "p95": 8062.992125958383,
       "unit": "kbps",
       "warn": 0.05
     },
     "rtt_400ms_s": {
       "direction": "lower_better",
       "fail": 0.2,
-      "max": 0.4220000000204891,
-      "median": 0.40599999998812564,
+      "max": 0.40700000000651926,
+      "median": 0.40600000001722947,
       "min": 0.40599999998812564,
       "n": 7,
-      "p95": 0.4220000000204891,
+      "p95": 0.40700000000651926,
       "unit": "s",
       "warn": 0.1
     },
     "stop_release_s": {
       "direction": "lower_better",
       "fail": 0.2,
-      "max": 0.23499999998603016,
-      "median": 0.21900000001187436,
-      "min": 0.2029999999795109,
+      "max": 0.15700000000651926,
+      "median": 0.15599999998812564,
+      "min": 0.15599999998812564,
       "n": 7,
-      "p95": 0.23499999998603016,
+      "p95": 0.15700000000651926,
       "unit": "s",
       "warn": 0.1
     }
   },
   "repeats": 7,
   "schema": 2,
-  "spec_hash": "6a95fc73",
+  "spec_hash": "bd88b72a",
   "unit_convention": {
     "MiB": "1 MiB = 1048576 B",
     "kbps": "1 kbps = 1024 bit/s",
     "steady_window": "整段响应从首字节到末字节，不剔除慢启动；计时从 sendall 开始"
   },
-  "version": "1.1.16",
+  "version": "1.1.30",
   "warmup": 0
 }

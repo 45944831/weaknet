@@ -223,8 +223,9 @@ Python 模块属性无法代理：符号搬进兄弟模块后，`setattr(W, "_pr
 * **`W.nap = instant` 这种直接属性赋值**：`test_unit_keepalive_relay_recovery`
   用它把黑洞等待换成立即返回。`http_keepalive_relay` 搬走后持有自己的 `nap`
   副本，给门面赋值不再影响它，用例真的睡了 600 秒（`TimeoutError`）。
-  已改为 `H.nap`。**`_t_patch_runtime` 只扫 `setattr(...)`，扫不到这种写法**
-  —— 这是门禁已知盲点，新增直接赋值时需人工确认目标模块。
+  已改为 `H.nap`。`_t_patch_runtime` 现在同时扫描 `setattr(...)` 与直接属性赋值
+  （`Assign` / `AnnAssign`），`W.nap = ...` 这类写法会被门禁覆盖
+  （见 `_t_patch_runtime.py` 的直接赋值分支）。
 
 ### 3.3 为什么不能靠注释锚点固化边界
 

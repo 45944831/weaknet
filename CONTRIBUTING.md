@@ -59,7 +59,7 @@ py -3 tools/check_all.py --layer perf               # 性能门禁（需基线�
 
 | 层 | 内容 | 外部条件 | 跳过算不算失败 |
 |---|---|---|---|
-| `local` | EOL + Python 3.8 语法 + ruff + bandit + 期望来源 + 版本/规格/API 契约 + 测试资产登记 + 职责块/运行时打桩 + `_probe_crash` 崩溃一致性（23 场景）+ keepalive + 关窗收尾 + 全量 pytest（覆盖率门槛 90） | 无 | 必跑，CI 必过 |
+| `local` | EOL + Python 3.8 语法 + ruff + bandit + 期望来源 + 版本/规格/API 契约 + 测试资产登记 + 职责块/运行时打桩 + `_probe_crash` 崩溃一致性（23 场景）+ keepalive + 关窗收尾 + 全量 pytest（覆盖率门槛 94） | 无 | 必跑，CI 必过 |
 | `java` | Java 纯 JDK 单测 31 套（`tools/check_java.py` 包装 `android/_jw/run.sh`） | JDK + android.jar | 缺 jar 则 SKIP 并说明（环境限制） |
 | `artifact` | `_t_version --require-artifacts` + `_t_exe_behavior` + `_t_exe_fresh` + `_t_exe_smoke` | **先按 [docs/build.md](docs/build.md) 重打 EXE** | 缺产物则 SKIP 并提示 |
 | `mutation` | `_t_mutation --min-score 85`（112 变异体，约 6~7 分钟） | 无，但慢 | 可用 `--skip-mutation` 跳过 |

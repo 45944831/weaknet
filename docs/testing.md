@@ -16,10 +16,10 @@ py -3 tools/check_all.py --layer all --skip-mutation  # 全部可自动层
 
 | 层 | 内容 | 条件 / 跳过语义 |
 |---|---|---|
-| `local` | EOL + Python 3.8 语法 + ruff + bandit + 5 契约 + `_t_patch_runtime` + `_probe_crash` + 全量 pytest（覆盖率门槛 90） | 无外部依赖，CI 必过 = 日常所说的「全量」 |
+| `local` | EOL + Python 3.8 兼容（语法 + 常用 3.9+ API）+ ruff + bandit + 期望来源登记 + 测试资产登记 + 5 契约（版本/规格/API/职责块/打桩运行时）+ 崩溃一致性 + keep-alive 定向 + 关窗收尾 + 全量 pytest（覆盖率门槛 94） | 无外部依赖，CI 必过 = 日常所说的「全量」（CI 已逐项覆盖这 16 项） |
 | `java` | Java 纯 JDK 单测 31 套（`tools/check_java.py` 包装 `android/_jw/run.sh`） | JDK + android.jar；缺 jar 则 SKIP（环境限制）；CI lint-and-java 必跑 |
 | `artifact` | `_t_version --require-artifacts` + `_t_exe_behavior` + `_t_exe_fresh` + `_t_exe_smoke` | 需先重打 EXE，缺产物 SKIP 不算失败但要说明 |
-| `mutation` | `_t_mutation --min-score 85`（114 变异体，约 6~7 分钟） | 慢，可 `--skip-mutation`，但夜间 job 必跑 |
+| `mutation` | `_t_mutation --min-score 85`（112 变异体，约 6~7 分钟） | 慢，可 `--skip-mutation`，但夜间与发版 job 必跑 |
 | `perf` | `pytest -m perf`（相对 runner 基线的带宽/时延判定） | 需基线文件 + 同机指纹；受噪声影响，CI 都不做 PR 阻断，不进 all |
 | `release` | `_t_release` 离线 R+L；`--online` 联网 A；`--strict` 发布强校验 | GITHUB_TOKEN + 网络 + 已发版；联网/strict 默认 SKIP |
 | `device` | APK TUN / 手机代理 / 控制接口 / USB / 七相位 / 浸泡 24h / 真休眠 | ANDROID_SERIAL + adb + 人工；只列命令，不假装跑过 |
@@ -91,18 +91,22 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 `report_gen.py` 等），排除 `tests/` 与 `tools/`。不排除的话测试代码自己
 覆盖自己，总数会从 60% 虚高到 72%，看不出真正的盲区。
 
-**当前实测（2026-12-14 v1.1.29 全量门禁）：生产模块 93%（92.56%）**（含分支，
-8375 语句 + 2510 分支，1460 passed / 2 skipped / 24 deselected）。
+**当前实测（2026-12-16 补测后）：生产模块 95%（94.87%）**（含分支，
+8465 语句 + 2550 分支，1584 passed / 2 skipped / 24 deselected）。
 历史基线：2026-12-09 为 92.11%（1366 passed），拆分后 92.32%（1398 passed），
-2026-12-11 补测后为 92.70%（8206 语句 / 1411 passed），2026-12-12 为 93%（1426 passed）。
-CI 的 `unit-tests` job 用 `--cov-fail-under=90` 防倒退；当前 93% 留了 3 个点余量。
+2026-12-11 补测后为 92.70%（8206 语句 / 1411 passed），2026-12-12 为 93%（1426 passed），
+2026-12-14 v1.1.29 为 92.56%（1460 passed），2026-12-16 v1.1.30 为 92.52%（1477 passed），
+2026-12-16 补测异常/边界路径后为 94.87%（1584 passed；缺失行 383 / 分支未全 168）。
+CI 的 `unit-tests` job 用 `--cov-fail-under=94` 防倒退；当前 94.87% 留了约 0.9 个点余量。
 
 > **拆分后模块基准变了，别再按旧文件名读这张表。** `weaknet.py` 已从整块引擎降为
 > **432 行门面**，业务分散到 26 个 `wn_*.py`。当前覆盖率较低的模块是
-> `usb_phone.py` 84%、`gui/notes.py` 84%、`gui/share.py` 87%、`gui/usb.py` 89%、
-> `weaknet_gui.py` 90%、`gui/theme.py` 90%（DWM 改标题栏那条 `except` 与
-> `tk.TclError` 兜底跑不到）；这些缺口多是**真机 adb / 真窗口几何 / 防御性 except
-> 兜底**，硬补会引入脆弱测试（断言打在 mock 上），保持现状（见下节）。
+> `gui/notes.py` 84%、`gui/share.py` 87%、`gui/usb.py` 89%、`weaknet.py` 89%、
+> `weaknet_gui.py` 90%、`gui/leftcol.py` 91%，其余未满 100% 的模块都在 92% 以上
+> （`usb_phone.py` / `usb_transport.py` / `gui/theme.py` / `wn_session.py` /
+> `wn_identity.py` / `update_check.py` 等 20 个文件已 100%）。剩余缺口多是
+> **真机 adb / 真窗口几何 / 防御性 except 兜底**，硬补会引入脆弱测试（断言打在
+> mock 上），保持现状（见下节）。
 > 历史补测过程（v1.1.27 拆分前）见 `docs/verification.md` 的对应版本段。
 
 `weaknet_gui.py` 与 `gui/*` 的覆盖不是「界面没法测」：建窗、点按钮、关窗都在
@@ -304,6 +308,8 @@ py -3 tests/_t_layout_negctl.py      # 布局的 8 个变异
 > `tests/perf/baseline.py` 的 `compare()` 返回 `stale-baseline`（不判 ok/fail）并提示重刷 ——
 > 参数或版本变更后历史中位数已不可比。重刷：`WN_PERF_UPDATE_BASELINE=1 py -3 -m pytest -m perf`；
 > 不要手改 `tests/perf/_perf_baseline.json` 里的数字。
+> 2026-12-16 已按 v1.1.30（`spec_hash bd88b72a`）在本机重刷仓库基线，`pytest -m perf`
+> 不再全部落 `stale-baseline`；换机器 / 换 Python 版本仍按指纹判 `different-machine`（只提示不判定）。
 >
 > **跑 perf 不会写历史归档（2026-12-12 修正）**：`test_slow_callbacks.py` 原先每次运行都
 > 覆盖已跟踪的 `tests/perf/archive/v1.1.16/slow_callbacks_2026-11-13.json`，改掉 date/purpose，
@@ -313,16 +319,17 @@ py -3 tests/_t_layout_negctl.py      # 布局的 8 个变异
 ## 2. 静态检查
 
 ```bash
-py -3 tools/check_py38.py          # Python 3.8 语法兼容（README 声明 3.8+）
+py -3 tools/check_py38.py          # Python 3.8 兼容（语法 + 常用 3.9+ API；README 声明 3.8+）
 py -3 -m ruff check .              # E/F：未定义名、未使用导入、语法级问题
 py -3 -m bandit -c bandit.yaml -r . -q   # SAST：urlopen 来源 / subprocess / 绑 0.0.0.0
 ```
 
 `check_py38.py` 用 `ast.parse(feature_version=(3, 8))` 拦住 3.10+ 才合法的语法
-（match、括号化上下文管理器等）。CI 所有 job 都跑 3.10，这道门禁是「声明 3.8+」
-的唯一自动保证；它不管 3.9 才有的 **API**（`dict | dict`、`str.removeprefix`），
-那类要真跑 3.8 才能发现。原仅存在于 CI 的 py38-syntax job，2026-12-12 抽成脚本
-进 `local` 层。
+（match、括号化上下文管理器等），并额外扫描常用 3.9+ API（`asyncio.to_thread`、
+`str.removeprefix`、`functools.cache`、`math.lcm`、`zoneinfo` 等）——这些语法能过
+3.8 的 `ast.parse`，但运行时会 `AttributeError`。扫描只覆盖低误报的一小撮，不是
+穷举；完整差异仍需真跑 3.8。CI 的 `py38-syntax` job 与本脚本共用同一入口
+（2026-12-16 起不再在 workflow 里内联一份语法检查），本地 `local` 层也跑它。
 
 只开 `E`、`F`，不做风格强制。`tests/_*.py` 是探针脚本，排版类规则已豁免；
 `F821`（未定义名）在所有文件上仍然生效。
@@ -427,7 +434,9 @@ android/sdk/cmdline-tools/latest/bin/lint.bat \
 > `write_block(s_writer, hdr, ctx, "up")`，调用形态变了，定点变异要按新形态重建（如删掉
 > `write_block` 行换成 `pass`，或把经 `MeteredWriter` 的 `dl.submit` 换成裸 writer 直写以
 > 模拟「数据照发但不记账」）。改完必须 `python tests/_t_mutation.py --list` 确认能列出全部
-> 变异体，再跑 9 个定点项确认全 KILLED。当前基线 **102/112 = 91.1%**（无效 0），9 定点全 100% KILLED。
+> 变异体，再跑 9 个定点项确认全 KILLED。当前基线 **104/112 = 92.9%**（无效 0，2026-12-16 补测回滚分支后），9 定点全 100% KILLED。
+> 变异脚本内部调 pytest 时已加每次唯一的 `--basetemp`，并把子进程临时目录收进临时树；
+> 否则在本机批量删除钩子下基线会卡在 pytest 清理阶段被误判为超时（2026-12-16 修复）。
 >
 > **写法约定**：`old`/`new` 用相邻字符串字面量分行拼接（每行一个 `\n`，保留源码缩进），
 > 不要压成一整行 repr —— review 时需要逐行看出改了哪几行。改完可对照
@@ -496,7 +505,7 @@ py -3 -m pytest -m device tests/test_device_usb.py -q   # 电脑侧把手机接�
   门禁写进分层入口 ——
   - `local` 增 Python 3.8 语法兼容（`tools/check_py38.py`，原仅 CI py38-syntax job）、
     崩溃一致性探针 `tests/_probe_crash.py`（原 CI unit-tests 必跑，却被误归到 device 只列不跑）、
-    覆盖率门槛 `--cov-fail-under=90`（原仅 CI 带）；
+    覆盖率门槛 `--cov-fail-under=90`（原仅 CI 带；2026-12-16 补测后提到 94）；
   - 新增 `java` 层（`tools/check_java.py` 包装 `android/_jw/run.sh`；当时文档误写 44 项，实际 30 套，现为 31 套；`WN_JW_OUT` 指向
     `_tmp/` 唯一目录，避开沙箱批量删除拦截；**不做事后清理**，否则删 class 文件会把退出码改成 1）；
   - 新增 `perf` 层（`pytest -m perf`，需基线、受噪声，故意不进 `all`）；

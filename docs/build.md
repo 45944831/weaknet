@@ -30,7 +30,7 @@ bash build.sh
 > （现象：内容明明变了，`aapt2 dump badging` 出来的版本号一直是旧值）。脚本已带上该参数，
 > 并在构建末尾自动断言，验证方式：`aapt2 dump badging WeakNet.apk | head -1` 应显示
 > 与 `version.py` 的 `VERSION` / `BUILD` 一致的 `versionName` / `versionCode`
-> （当前为 `1.1.29` / `139`；版本号只认 `version.py`，此处数值仅作参考，升级后以真值为准）。
+> （版本号只认 `version.py`，此处不写死数值，避免升版后过时）。
 
 构建脚本对 javac / d8 / aapt2 的失败一律「日志落盘 + 明确报错 + 退出」：不接 `tail` 管道，
 避免管道的退出码掩盖真实失败；d8 之后还会确认 `classes.dex` 真的存在。
