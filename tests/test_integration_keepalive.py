@@ -9,6 +9,10 @@
 共享连接辅助在 `tests/_keepalive_support.py`。
 """
 
+import pytest
+
+pytestmark = pytest.mark.integration
+
 from support import HttpReader, send_plain
 from _keepalive_support import _free_port, _get, _host_of, _open  # noqa: F401,E402
 

@@ -8,6 +8,10 @@
 
 真值来源：文件系统本身（平台真值）；「构建输入缺失必须失败」是产品决策。
 """
+
+import pytest
+
+pytestmark = pytest.mark.unit
 from pathlib import Path
 
 import product_manifest as PM

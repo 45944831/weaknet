@@ -7,6 +7,10 @@
   * 1xx 优先于 HEAD/204/304 —— 对 HEAD 的 103 仍是过渡响应；
   * Connection / TE 是 `#token`，不能拿子串当判定。
 """
+
+import pytest
+
+pytestmark = pytest.mark.unit
 import weaknet as W
 
 

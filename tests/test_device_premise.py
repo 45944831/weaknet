@@ -8,6 +8,10 @@
   * 没有 tun → no-tun，不能误报成「绕过」；
   * DoT（opportunistic/hostname）必须标 dns_may_bypass_tun。
 """
+
+import pytest
+
+pytestmark = pytest.mark.unit
 import os
 import sys
 

@@ -141,6 +141,8 @@ from gui.notes import NotesMixin
 from gui.scope import ScopeMixin
 from gui.share import ShareMixin
 from gui.usb import UsbMixin
+from gui.rules import RulesMixin
+from gui.chart import ChartMixin
 from gui.leftcol import LeftColMixin
 from gui.header import HeaderMixin
 from gui.presets import PresetsMixin
@@ -163,7 +165,7 @@ from gui import perf as P
 import report_gen as R
 
 class App(LeftColMixin, HeaderMixin, PresetsMixin, ComboEditorMixin, ActionBarMixin,
-          NotesMixin, ScopeMixin, ShareMixin, UsbMixin):
+          NotesMixin, ScopeMixin, ShareMixin, UsbMixin, RulesMixin, ChartMixin):
 
 
     def __init__(self, root, loop, ctrl_port):
@@ -714,6 +716,10 @@ class App(LeftColMixin, HeaderMixin, PresetsMixin, ComboEditorMixin, ActionBarMi
             self._rate = ((g.bytes_down - self._last[1]) / dt,
                           (g.bytes_up - self._last[2]) / dt)
             self._last = (now, g.bytes_down, g.bytes_up)
+            # 实时曲线采样：与顶栏同源、与刷新同频；窗口没开也采，点开即有历史
+            self.chart_sample(self._rate)
+            if getattr(self, "_chart_win", None) is not None:
+                self.chart_draw()
 
         self.refresh_header()
         self._sync_run_btn()      # 其它端（控制接口/共享推送）也可能开关了限速

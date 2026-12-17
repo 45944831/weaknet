@@ -52,3 +52,31 @@ def test_main_text_json_and_summary(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["events"] == 4
     assert TL.main(["--log", str(tmp_path / "missing.log")]) == 2
     assert "时间线错误" in capsys.readouterr().err
+
+
+def test_render_gantt_has_lanes_markers_and_escaping():
+    ev = TL.parse_log(LOG)
+    svg = TL.render_gantt(ev)
+    assert svg.startswith("<svg") and svg.endswith("</svg>")
+    assert "config" in svg and "connect" in svg and "reject" in svg
+    assert svg.count("<circle") == 4, "每条事件都应是时间轴上的一个标记"
+    assert "10:00:00" in svg and "10:01:05" in svg
+    # 消息里的尖括号必须转义，否则会破坏 SVG 结构
+    bad = [{"time": "10:00:00", "type": "x", "msg": "<script>x</script>", "session": 1}]
+    assert "<script>" not in TL.render_gantt(bad)
+    assert "&lt;script&gt;" in TL.render_gantt(bad)
+
+
+def test_render_gantt_empty_and_invalid_time():
+    assert "无事件" in TL.render_gantt([])
+    bad = [{"time": "bad", "type": "x", "msg": "x", "session": None}]
+    assert "无事件" in TL.render_gantt(bad)
+
+
+def test_main_gantt_to_file(tmp_path, capsys):
+    p = tmp_path / "weaknet.log"
+    p.write_text("".join(LOG), encoding="utf-8")
+    out = tmp_path / "timeline.svg"
+    assert TL.main(["--log", str(p), "--gantt", "--out", str(out)]) == 0
+    assert "时间线已写入" in capsys.readouterr().out
+    assert out.read_text(encoding="utf-8").lstrip().startswith("<svg")

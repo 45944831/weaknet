@@ -6,6 +6,10 @@
 假手机与 dev 夹具在 `tests/_usb_takeover_support.py`。
 """
 
+import pytest
+
+pytestmark = pytest.mark.unit
+
 
 import usb_phone as UP
 from _usb_takeover_support import (  # noqa: F401,E402,F811

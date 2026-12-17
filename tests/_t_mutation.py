@@ -340,6 +340,21 @@ def _next_basetemp(d):
     return str(d / ("_basetemp_%d" % _BASETEMP_SEQ))
 
 
+SLOW_TEST_MARKERS = ("test_gui_cb_", "test_integration_multi_instance")
+SLOW_TARGET_FLOOR = 90
+
+
+def target_timeout(test_files, base):
+    """按目标测试文件决定超时：带慢夹具的放宽下限，普通目标用 base 抓死循环。
+
+    `test_gui_cb_*` 的 cb fixture 单 setup 就约 30s，`test_integration_multi_instance`
+    要多进程启动；统一 20s 会在测试真正跑完前判超时，把「杀死」假记一次、
+    掩盖真实幸存者。只对这两类放宽，其余保持 base 不变。
+    """
+    slow = any(any(mark in t for mark in SLOW_TEST_MARKERS) for t in test_files)
+    return max(base, SLOW_TARGET_FLOOR) if slow else base
+
+
 def run_tests(d, test_files, timeout):
     env = {k: v for k, v in __import__("os").environ.items()
            if k != "PYTHONPATH"}
@@ -426,7 +441,8 @@ def main():
             rel = m.get("file", "weaknet.py")
             (d / rel).write_text(m["src"], encoding="utf-8")
             clean_cache(d)
-            st, detail, secs = run_tests(d, m["tests"], args.timeout)
+            st, detail, secs = run_tests(d, m["tests"],
+                                          target_timeout(m["tests"], args.timeout))
             m2 = {k: m[k] for k in ("func", "line", "old", "new")}
             m2.update({"status": st, "detail": detail, "secs": round(secs, 2)})
             results.append(m2)

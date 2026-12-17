@@ -5,6 +5,10 @@
 共享的构造/桩类在 `tests/_share_engine_support.py`；tmp_store 夹具由 conftest
 提供。真值来源：收件箱裁决与冲突处理是产品决策，协议字段是协议真值。
 """
+
+import pytest
+
+pytestmark = pytest.mark.integration
 import weaknet as W
 
 from _share_engine_support import _inbox  # noqa: E402

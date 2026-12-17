@@ -8,6 +8,10 @@
 `tests/_keepalive_relay_support.py`。
 """
 
+import pytest
+
+pytestmark = pytest.mark.unit
+
 import asyncio
 
 import weaknet as W

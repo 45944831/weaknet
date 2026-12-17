@@ -5,6 +5,10 @@
 存档来自磁盘、进程列表来自系统表。它们的共同点是「坏数据不能让功能整体失效」——
 一条坏记录不该让整个组合列表消失，一个畸形段不该让整支组合入库。
 """
+
+import pytest
+
+pytestmark = pytest.mark.unit
 import json
 
 import weaknet as W

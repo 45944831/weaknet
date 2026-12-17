@@ -14,6 +14,8 @@ import asyncio
 
 import pytest
 
+pytestmark = pytest.mark.unit
+
 import weaknet as W
 import wn_sysproxy
 import wn_ctrl_api

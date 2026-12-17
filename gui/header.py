@@ -7,8 +7,13 @@ App 通过多继承复用：面板之间通过 self.X() 互调，MRO 负责解�
 import tkinter as tk
 import queue
 import weaknet as W
+import i18n_runtime as I18N
 from gui.theme import (ACCENT, BTN2, CARD, LINE, TEXT, MUTED, OK, ERR, FONT, FONT_B, FONT_T)
 import update_check as UC
+
+# 多语言核心界面示例：默认中文时 t() 恒等返回，界面文案与以前逐字一致；
+# 只有显式设 WEAKNET_LANG=en 才把已登记的术语翻成英文，缺词仍回退中文。
+TR = I18N.make()
 
 class HeaderMixin:
     """顶部通栏与版本更新。仅供 App 多继承使用，不单独实例化。"""
@@ -20,7 +25,7 @@ class HeaderMixin:
         head = tk.Frame(top, bg=CARD)
         head.pack(fill="x", padx=14, pady=(12, 6))
         tk.Label(head, text="WeakNet", font=FONT_T, bg=CARD, fg=ACCENT).pack(side="left")
-        tk.Label(head, text="App 弱网测试工具", font=FONT, bg=CARD, fg=MUTED).pack(side="left", padx=(8, 0))
+        tk.Label(head, text=TR.t("App 弱网测试工具"), font=FONT, bg=CARD, fg=MUTED).pack(side="left", padx=(8, 0))
         # 版本号：默认灰色；线上有更新时整串变红并附上新版本号，点一下打开下载页
         self.lab_version = tk.Label(head, text="v%s" % W.VERSION, font=FONT,
                                     bg=CARD, fg=MUTED, cursor="hand2")
@@ -72,6 +77,17 @@ class HeaderMixin:
                                  fg=TEXT, relief="flat", padx=12, pady=6,
                                  cursor="hand2", command=self.toggle_tun)
         self.btn_tun.pack(side="left", padx=(8, 0))
+        # 按域名规则（高级）：差异化参数/连接级故障的可视化入口，默认空规则
+        # 不改行为。放在诊断展开区，不打扰只用内置场景的普通用户。
+        self.btn_rules = tk.Button(btns, text="按域名规则", font=FONT, bg=BTN2,
+                                   fg=TEXT, relief="flat", padx=12, pady=6,
+                                   cursor="hand2", command=self.open_rules)
+        self.btn_rules.pack(side="left", padx=(8, 0))
+        # 实时速率曲线（可选）：点开二级窗看最近 30 秒上下行，与顶栏同源。
+        self.btn_chart = tk.Button(btns, text="实时曲线", font=FONT, bg=BTN2,
+                                   fg=TEXT, relief="flat", padx=12, pady=6,
+                                   cursor="hand2", command=self.open_chart)
+        self.btn_chart.pack(side="left", padx=(8, 0))
         self.btn_lan = tk.Button(btns, text="开启局域网访问", font=FONT, bg=BTN2,
                                  fg=TEXT, relief="flat", padx=12, pady=6,
                                  cursor="hand2", command=self.toggle_lan)
@@ -91,6 +107,7 @@ class HeaderMixin:
         self.stat = {}
         for k, label in [("scene", "当前场景"), ("conns", "连接"), ("active", "活跃"),
                          ("down", "下行"), ("up", "上行"), ("gate", "闸门")]:
+            label = TR.t(label)
             cell = tk.Frame(srow, bg=CARD)
             cell.pack(side="left", padx=(0, 18))
             tk.Label(cell, text=label, font=FONT, bg=CARD, fg=MUTED).pack(side="left")

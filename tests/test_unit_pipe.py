@@ -9,6 +9,8 @@ import asyncio
 
 import pytest
 
+pytestmark = pytest.mark.unit
+
 import weaknet as W
 import wn_loops as L
 from support import run_async

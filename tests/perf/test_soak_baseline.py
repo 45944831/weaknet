@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.perf
+
 ROOT = Path(__file__).resolve().parents[2]
 SOAK = ROOT / "tests" / "perf" / "soak.py"
 TMP = ROOT / "_tmp"

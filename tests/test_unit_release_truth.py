@@ -5,6 +5,10 @@
 README 下载表里两个资产的 SHA-256 全是错的，而 462 项回归全绿 —— 因为没有任何
 断言碰过 README。所以这里用改坏的 README 逐条验证判定确实会红。
 """
+
+import pytest
+
+pytestmark = pytest.mark.unit
 import _t_release as T
 from version import VERSION
 

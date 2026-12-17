@@ -23,6 +23,12 @@ name: perf
 # Windows runner 的 Python 默认按 cp1252 输出，pytest 里中文用例名与 golden 脚本的
 # 中文说明会 UnicodeEncodeError（本机 GBK/UTF-8 控制台不暴露）。脚本层已各自
 # reconfigure，这里再兜一层，防止新脚本漏配。
+# 顶层最小权限：默认只有读。需要写 Release 资产的 job（perf-release-baseline）
+# 在自己的 job 级用 contents: write 覆盖，其余 job 不需要写权限。
+# 过去未声明时 GITHUB_TOKEN 沿用仓库默认权限，范围过大。
+permissions:
+  contents: read
+
 env:
   PYTHONIOENCODING: utf-8
 
@@ -129,10 +135,13 @@ jobs:
           cd android
           bash _jw/run.sh
 
-  # ---- Python 3.8 兼容（README 声明 3.8+，但所有 job 都跑 3.10）----
+  # ---- Python 3.8 兼容（README 声明 3.8+）----
   # 与 local 层共用 tools/check_py38.py：语法用 feature_version=(3, 8)，
   # 另加一层常用 3.9+ API 的 AST 扫描（asyncio.to_thread / removeprefix /
-  # functools.cache 等）。不是穷举；完整差异仍需真跑 3.8。
+  # functools.cache 等）。过去这里用 3.10 解释器做静态检查，只是语法门禁、
+  # 不是运行时证据；改为直接用真 3.8 解释器执行该脚本（纯标准库，无三方依赖），
+  # 让「README 声明 3.8+」有真实解释器背书。pytest 套件仍只跑 3.10/3.12
+  # ——pytest 9 要求 3.9+，3.8 上跑全套会陷入依赖兼容泥潭，无必要。
   py38-syntax:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -141,9 +150,9 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: "3.8"
 
-      - name: 全仓 *.py 兼容 3.8（语法 + 常用 3.9+ API）
+      - name: 真 3.8 解释器执行兼容检查（语法 + 常用 3.9+ API）
         run: python tools/check_py38.py
 
   # 跨 Python 小版本行为对拍（全部 unit 用例）
@@ -283,6 +292,16 @@ jobs:
 
       - name: 变异测试
         run: python tests/_t_mutation.py --min-score 85 --json mutation-report.json
+
+      - name: 归档变异报告（幸存者明细）
+        # 夜间/手动/发版后才跑变异，平时看不到幸存者是谁；归档后可在
+        # workflow 运行页直接下载，不必重跑 6~7 分钟。
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-report-${{ github.run_id }}
+          path: mutation-report.json
+          if-no-files-found: error
+          retention-days: 30
 
   # ---- PR 快速子集：只跑性能项、只跑 3 次，标红但不拦合并 ----
   perf-quick:

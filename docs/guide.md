@@ -294,14 +294,15 @@ App 固定竖屏，不随手机方向旋转；设置浮层点 ✕、点外部或
 | `wn_plot.py` | 由轨迹 JSON 生成吞吐 / 故障随时间变化的 SVG 曲线（无第三方依赖） | `py -3 tools/wn_plot.py --trace trace.json --out curve.svg` |
 | `wn_compare.py` | 两份会话快照 A/B 对比，输出 Markdown 与可选指标 JSON | `py -3 tools/wn_compare.py --a before.json --b after.json --out diff.md --emit-measures delta.json` |
 | `wn_config.py` | 自定义场景 / 组合的模板导出与校验导入（默认只校验，`--apply` 才下发） | `py -3 tools/wn_config.py export --out tpl.json`；`import --file tpl.json`；`import --file tpl.json --apply` |
-| `wn_timeline.py` | 从 `weaknet.log` 导出全量事件时间线（突破 GUI 最近 60 条限制） | `py -3 tools/wn_timeline.py --type disconnect --summary`；`--since 12:00:00 --grep 隧道` |
-| `wn_i18n.py` | 术语表覆盖检查与翻译 CSV 导出（英文界面/报告基础） | `py -3 tools/wn_i18n.py check`；`py -3 tools/wn_i18n.py csv --out terms.csv` |
+| `wn_timeline.py` | 从 `weaknet.log` 导出全量事件时间线（突破 GUI 最近 60 条限制），`--gantt` 输出按事件类型分泳道的 SVG 甘特图 | `py -3 tools/wn_timeline.py --type disconnect --summary`；`--gantt --out timeline.svg` |
+| `wn_i18n.py` | 术语表覆盖检查与翻译 CSV 导出（英文界面/报告基础）；核心界面示例见 `i18n_runtime.py` | `py -3 tools/wn_i18n.py check`；`py -3 tools/wn_i18n.py csv --out terms.csv` |
 
 口径：
 - `wn_trace` 录制的是参数快照序列（可含临时自定义参数），回放用 `/api/profile` 施加参数、`/api/run` 开关限速，不依赖内置组合 key。
 - `wn_har` 只读 HAR 文件，不发起网络请求；默认对 URL/查询串做脱敏，`--no-redact` 才输出原文。
 - `wn_config` 导入不会创建内置预设，只写自定义场景与组合，与 GUI 走同一条校验路径；`spec_hash` 不一致默认拒绝，`--allow-other-spec` 才放行。
 - `wn_compare` / `wn_plot` / `wn_timeline` 均为离线处理文件；`wn_timeline` 输出可用于长测事后定位，不影响运行中的引擎。
+- 多语言：默认中文（恒等变换，零门槛）；`WEAKNET_LANG=en` 时核心界面按 `i18n/glossary.json` 查表翻译，缺词回退中文。全量 GUI 英文需同步金样测试与双端规格，属另一次发版范围。
 
 ### 按目标差异化与连接级故障（Windows）
 

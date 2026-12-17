@@ -11,6 +11,10 @@
 
 全部走裸 socket，不经过任何客户端封装 —— 要验的正是「代理对畸形输入的反应」。
 """
+
+import pytest
+
+pytestmark = pytest.mark.integration
 import socket
 import time
 

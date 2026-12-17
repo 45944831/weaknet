@@ -1,5 +1,7 @@
 """Fail closed on incomplete rounds, unready devices and corrupt bodies."""
 import pytest
+
+pytestmark = pytest.mark.unit
 import _t_20261116_param as param
 import _t_param_infra as infra
 

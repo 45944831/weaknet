@@ -1,5 +1,7 @@
 """Receiver read boundaries must not bias the steady-state bandwidth estimate."""
 import pytest
+
+pytestmark = pytest.mark.unit
 from live.measurement import steady_rate
 
 

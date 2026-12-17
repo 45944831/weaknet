@@ -11,6 +11,8 @@
 """
 import pytest
 
+pytestmark = pytest.mark.unit
+
 import weaknet as W
 import wn_scope as SC
 from support import run_async

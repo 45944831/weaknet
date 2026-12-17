@@ -5,6 +5,8 @@ import sys
 
 import pytest
 
+pytestmark = pytest.mark.unit
+
 import wn_store as store
 import usb_journal
 

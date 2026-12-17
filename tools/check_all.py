@@ -15,9 +15,9 @@
 
 分层（用 --list 看完整命令）
 --------------------------
-* local      本地确定性门禁（16 项）：EOL + Python 3.8 兼容（语法 + 常用 3.9+ API）
-              + ruff + bandit + 期望来源登记 + 测试资产登记 + 5 个契约
-              （版本 / 规格 / API / 职责块 / 打桩运行时）+ 崩溃一致性
+* local      本地确定性门禁（17 项）：EOL + Python 3.8 兼容（语法 + 常用 3.9+ API）
+              + ruff + bandit + 期望来源登记 + 测试 marker 归属 + 测试资产登记
+              + 5 个契约（版本 / 规格 / API / 职责块 / 打桩运行时）+ 崩溃一致性
               + keep-alive + 关窗收尾 + 全量 pytest（覆盖率门槛 94）。
               无设备、无网络、无产物，这是日常改动的「本地全量」，CI 必过。
 * java       Java 纯 JDK 单测：CI lint-and-java 必过，本地用 tools/check_java.py
@@ -73,6 +73,9 @@ LAYERS = {
         ("ruff 静态检查", ["-m", "ruff", "check", "."]),
         ("bandit 安全扫描", ["-m", "bandit", "-c", "bandit.yaml", "-r", ".", "-q"]),
         ("期望来源登记", ["tests/_t_expect.py", "--list"]),
+        # marker 归属：每个 test_*.py 必须有 unit/integration/perf/device 档位。
+        # 二次复查发现曾有 358 条无 marker，CI 3.12「全量 unit」实际只跑一半。
+        ("测试 marker 归属", ["tests/_t_markers.py"]),
         # 测试资产登记：杜绝「写了 _t_*.py 但永不在执行链」的死测试。
         # 每个 _t_*.py 必须被本文件编排、被 import 复用、或显式 @probe 标注。
         ("测试资产登记（防死测试）", ["tests/_t_inventory.py"]),

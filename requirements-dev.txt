@@ -2,7 +2,9 @@
 #
 # 本地装：py -3 -m pip install -r requirements-dev.txt
 # 国内网络可用镜像：-i https://pypi.tuna.tsinghua.edu.cn/simple
-pytest>=8,<9
+# pytest 8 与 9 均已实测全绿（本机 9.2.0 / pytest-cov 7.1.0 / coverage 7.16.2）；
+# 原先写 <9 会让 CI 装 8.x，与本地及 perf 基线记录的 9.2.0 不一致。放宽到 <10。
+pytest>=8,<10
 pytest-cov>=5
 coverage>=7
 ruff>=0.6

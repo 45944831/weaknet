@@ -5,6 +5,10 @@
 也可能有同名但 id 不同的自定义场景。映射错了的表现是「组合能收下但播不了」，
 或者更糟：**把对方的场景覆盖成同名的本地场景**。
 """
+
+import pytest
+
+pytestmark = pytest.mark.unit
 import weaknet as W
 
 

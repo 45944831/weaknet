@@ -31,6 +31,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.perf
+
 from support import HttpReader, connect_via_proxy
 
 pytestmark = pytest.mark.perf

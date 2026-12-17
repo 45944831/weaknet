@@ -18,6 +18,7 @@ v1.1.26 / v1.1.25 / v1.1.24；更早的版本段与 2026-12-10 / 12-11 的阶段
 
 ### 本页保留（v1.1.24 – v1.1.30）
 
+- 收尾能力落地 · 2026-12-17（未发版：规则 GUI / 实时曲线 / 时间线甘特图 / i18n 运行时 / 工程化遗留）
 - 能力扩展 · 2026-12-17 P0-1 Windows 整机接管（TUN，未发版；真驱动未验证）
 - 覆盖率第三档 · 2026-12-17（可选补测，未发版：notes/share/usb 纯逻辑与防御分支）
 - 能力扩展 · 2026-12-17 P1/P2/P3 落地（未发版：规则层 / 连接级故障 / 7 个 CLI 工具）
@@ -111,6 +112,49 @@ mixin，不碰 30s 的 `cb` 子进程探针）：`gui/notes.py` 84→87%、`gui/
   **有意不覆盖**：强行打桩只会测到替身本身，且 headless 的 ready / 超时 / ALREADY
   逻辑早由 `_cb_probe`（`_sec_20`）覆盖并在默认套件消费，另有 e2e 启动分支层。
 - 只新增测试与门禁登记，**未改产品代码**，故 EXE / APK 不受影响；未提交、未推送、未发版。
+
+## 收尾能力落地 · 2026-12-17（本地未发版）
+
+用户「可以做的全部落地」确认范围后，除已单列的 TUN 按进程过滤（暂不做、标注边界）
+外的四项能力，加工程化遗留五项，一并落地。版本号仍 **v1.1.30 / build 140**。
+
+**能力**
+- `#330` 规则层 GUI 编辑面板：`gui/rules.py` `RulesMixin`，诊断区「按域名规则」
+  入口。纯函数 `rule_summary` / `rule_to_form` / `form_to_rule` 以 `/api/rules`
+  契约为真值；表单把状态码转 int（`normalize_rule` 要求），故障用显式 dict
+  （避免 `True` 被 `int(True)=1` 当成 pct=1）；完整 17 项参数仍由 API/CLI 编辑。
+- `#331` GUI 实时速率曲线：`gui/chart.py`，诊断区「实时曲线」二级窗。定容环形
+  缓冲（60 点 ≈ 30 秒）、纵轴 1/2/5×10^n 取整、假 widget 驱动的 Canvas 视图；
+  与顶栏上下行同源（`refresh()` 的 `self._rate`），窗口关着只采样不画、零开销。
+- `#332` 报告时间线图形化：`tools/wn_timeline.py --gantt`，按事件类型分泳道的
+  SVG 甘特图，纯标准库、消息经 `xml.sax.saxutils.escape` 转义。
+- `#333` 多语言框架 + 核心界面示例：`i18n_runtime.py`（默认中文恒等、
+  `WEAKNET_LANG=en` 查表、缺词回退、未知语言静默回中文，零门槛），
+  `i18n/glossary.json` 补 23 条核心界面术语，`gui/header.py` 顶栏示范翻译。
+  全量 GUI 英文需同步金样与双端规格，属另一次发版范围。
+- `#334` 工程化遗留五项：所有 `test_*.py` 补文件级 `pytestmark` + 新增
+  `tests/_t_markers.py` 纳入 local 层（现 17 项）；`requirements-dev.txt` 放宽到
+  `pytest>=8,<10`；`_t_mutation.py` 慢目标超时放宽到 90s（4 条单测）；
+  `perf.yml` 顶层 `permissions: contents: read` + 真 Python 3.8 job + 变异报告归档。
+
+**实测**
+- 全量 pytest（重打 EXE 后）**1755 passed / 2 skipped / 24 deselected**，覆盖
+  **94.35%**（9772 语句 / 484 缺失 / 2996 分支 / 208 半分支，门槛 94 成立）；
+  新增 `gui/chart.py` / `gui/rules.py` / `i18n_runtime.py` 由纯逻辑单测 +
+  `tests/test_unit_gui_views_tier4.py`（假 widget 直驱 Tk 视图路径）覆盖。
+- 期望来源 **132 模块 / 3922 断言 / 22 镜像**；marker 门禁 132 文件四档全归属；
+  职责块 8/8（55 打桩符号）、期望登记、打桩运行时、API 契约 12/12 全过。
+- `local` 静态项：ruff / bandit / Python 3.8 语法 + 常用 API / EOL 全过。
+  **EXE 已重打**（`source_sha256=dc7cca85…`），版本门禁 `_t_version --require-artifacts`
+  **18/18**（EXE 内嵌 55 模块与源码语义一致）；APK 未改、保持原产物。
+- 关窗防御：`test_close_survives_every_cleanup_failing` 覆盖新增的
+  `close_rules` / `close_chart`（替身缺方法时跳过），单独重跑全过。
+- 偶发假红：`test_repair_store::test_concurrent_process_transactions_do_not_lose_updates`
+  在全量并发跑时 25s 超时失败一次，单独重跑 4.94s 通过——满载时序敏感，非产品缺陷。
+  **报告以「静态项全过 + 全量 pytest 单独跑 + flake 单独重跑」为准。**
+- 边界：`TUN` 按进程过滤（NETWORK 层无 processId）暂不做；真 WinDivert 驱动 I/O、
+  java / perf / release / device 层、浸泡 / 真休眠 / iOS 多机型均未跑，不称全量通过。
+- 本轮改动**未提交、未推送、未打 tag、未发版**。
 
 ## 能力扩展 · 2026-12-17 P1/P2/P3 落地（本地未发版）
 

@@ -269,13 +269,24 @@ SOURCES = {
     "test_unit_wn_config.py": ["产品决策", "spec/spec.json"],
     "test_unit_wn_timeline.py": ["产品决策", "实测真值"],
     "test_unit_wn_i18n.py": ["产品决策", "spec/spec.json"],
+    # 多语言运行时：语言解析/查表/回退是构造数据的实测，核心译文真值在 glossary.json
+    "test_unit_i18n_runtime.py": ["产品决策", "i18n/glossary.json"],
     "test_unit_rules.py": ["产品决策", "现状契约"],
     "test_integration_rules.py": ["产品决策", "实测真值"],
+    # 规则 GUI 纯逻辑：表单↔规则转换以 wn_rules.normalize_rule 契约为真值，
+    # 故障默认值与状态码 int 化是「用户填的表单必须能被 normalize 接受」的产品决策。
+    "test_unit_rules_gui.py": ["产品决策", "wn_rules.py"],
+    # 实时曲线：容量/缩放/坐标是构造数据的纯函数实测，速率真值来自 GUI 已有的 _rate
+    "test_unit_chart.py": ["实测真值", "现状契约"],
+    # GUI 视图构建路径（规则/曲线面板）：数据来自 wn_rules 归一化规则，
+    # 控件内容是「按数据摆进去」的构造真值，用假 widget 直接驱动。
+    "test_unit_gui_views_tier4.py": ["实测真值", "产品决策"],
     # P0-1 整机接管：IPv4 报文结构与 RST 按 RFC 构造（协议真值），
     # 非管理员/缺驱动的降级与不开新门槛按产品决策，包级损伤时序是构造包实测。
     "test_unit_tun.py": ["平台真值", "产品决策", "RFC 1071"],
     "test_integration_tun.py": ["产品决策", "实测真值"],
     "test_unit_coverage_tier3.py": ["现状契约", "产品决策"],
+    "test_unit_mutation_timeout.py": ["产品决策", "现状契约"],
 }
 
 # 镜像断言登记：(文件, 被测符号) → 为什么可以这样比

@@ -11,6 +11,8 @@
 
 import pytest
 
+pytestmark = pytest.mark.unit
+
 import weaknet as W
 from support import run_async
 from _keepalive_relay_support import (  # noqa: F401,E402

@@ -159,6 +159,11 @@ class ActionBarMixin:
             self.close_param_note()     # 单个参数的「！」小窗同理
             self.close_combo_editor()   # 组合编辑器可能还开着（没保存的内容随之丢弃）
             self.close_shortcuts()      # 快捷键说明窗
+            # 规则/曲线窗（测试替身未必带这两个 mixin，缺方法就跳过）
+            for _closer in ("close_rules", "close_chart"):
+                _fn = getattr(self, _closer, None)
+                if _fn is not None:
+                    _fn()
             try:
                 # 刚点「连接」就关窗：先让在途 adb 操作落地（最多 3 秒），
                 # 否则可能在进程退出后才把代理写进手机，没人再清

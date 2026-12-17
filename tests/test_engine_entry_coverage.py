@@ -15,6 +15,8 @@ import types
 
 import pytest
 
+pytestmark = pytest.mark.unit
+
 import wn_ports as WP
 import wn_serve as SV
 import wn_store as ST

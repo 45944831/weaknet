@@ -9,6 +9,10 @@
   自己时，第一次请求会失败，必须靠直连再试一次；漏了这条，用户会看到
   「端口被占用」，实际是自己的代理在挡。
 """
+
+import pytest
+
+pytestmark = pytest.mark.unit
 import asyncio
 import urllib.request
 

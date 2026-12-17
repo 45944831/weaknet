@@ -4,6 +4,10 @@
 这些用例守住的是「判定规则本身」：中位数/p95 的口径、方向归一、
 跨机不下结论、基线缺失不误报。规则错了，后面所有性能结论都是假的。
 """
+
+import pytest
+
+pytestmark = pytest.mark.unit
 import json
 
 from perf import baseline as B

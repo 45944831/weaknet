@@ -13,6 +13,10 @@ live 脚本默认值）。单文件检查挡不住别的路径重新引入，这
 
 真值来源：产品决策（隐私红线，不随实现变化）。
 """
+
+import pytest
+
+pytestmark = pytest.mark.unit
 import io
 from pathlib import Path
 
