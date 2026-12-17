@@ -18,6 +18,7 @@ v1.1.26 / v1.1.25 / v1.1.24；更早的版本段与 2026-12-10 / 12-11 的阶段
 
 ### 本页保留（v1.1.24 – v1.1.30）
 
+- 能力扩展 · 2026-12-17 P1/P2/P3 落地（未发版：规则层 / 连接级故障 / 7 个 CLI 工具）
 - v1.1.30（已发版）· 2026-12-15 复审缺陷修复 + 测试深度补强
 - v1.1.29（第二十四轮）· 2026-12-14 审计缺陷修复 + 测试可信度发版
 - v1.1.28（工程化版本）· 2026-12-12 分层门禁与测试口径修正
@@ -39,6 +40,48 @@ v1.1.26 / v1.1.25 / v1.1.24；更早的版本段与 2026-12-10 / 12-11 的阶段
 | [实物验证 · 2026-12-10](history/device-validation-20261210.md) | 本地打包、EXE 拉通、Android 真机前提核验 |
 | [本地修复 · 2026-12-11](history/repair-20261211.md) | 门面十块全量下沉后的最新本地验收 |
 | [本地修复 · 2026-12-10](history/repair-20261210.md) | 审核修复与继续拆分的本地验收 |
+
+---
+
+## 能力扩展 · 2026-12-17 P1/P2/P3 落地（本地未发版）
+
+版本号仍为 v1.1.30 / build 140；本轮**未提交、未推送、未发版**。产品代码新增
+Windows 端规则层与连接级故障，EXE 已本地重打并过版本门禁；APK 未改、保持原产物。
+
+**能力**
+- P1-4 断言式验收：`tools/weaknet_check.py`（`--url`/`--snapshot`/`--measure`/`--rules`，
+  退出码 0 通过 / 1 失败 / 2 输入错误，无鉴权）。
+- P1-5 按目标主机/端口差异化参数：`wn_rules.py` + `POST·GET /api/rules`（opt-in，
+  默认空规则零行为变化；精确主机 > 通配、带端口 > 不带端口；规则只影响新连接）。
+  数据面 `pipe` / `http_keepalive_relay` 均读取 `ctx.prof_override`。
+- P1-6 轨迹录制/回放：`tools/wn_trace.py record/plan/replay`。
+- P2-7 HAR 瀑布与指标：`tools/wn_har.py report/metrics`（默认脱敏 URL）。
+- P2-8 轨迹 SVG 曲线：`tools/wn_plot.py`（无第三方依赖）。
+- P2-9 连接级故障注入：规则 `faults` 的 `status`（指定 HTTP 状态码）/ `rst` /
+  `half_open`（挂起后断开）/ `slow_body`（下行每块延迟），在代理入口直接执行，
+  不改 `spec.json` 与 `spec_hash`。
+- P2-10 跨会话 A/B 对比：`tools/wn_compare.py`（可 `--emit-measures` 供验收工具消费）。
+- P3-11 配置模板导入导出：`tools/wn_config.py export/import`（默认只校验，`--apply` 才下发）。
+- P3-12 长测事件时间线回溯：`tools/wn_timeline.py`（突破 GUI 最近 60 条）。
+- P3-13 英文界面/报告基础：`i18n/glossary.json` + `tools/wn_i18n.py check/csv`。
+
+**实测**
+- `tools/check_all.py --layer local`：**16/16 PASS**；pytest **1638 passed / 2 skipped /
+  24 deselected**，覆盖率 **94.89%**（8691 语句 / 391 缺失 / 2668 分支 / 176 半分支，
+  门槛 94 成立）；`wn_rules.py` 95%。
+- 期望来源 **124 模块 / 3608 断言 / 22 镜像**；职责块 8/8（29 块 / 28 引擎模块）、
+  API 契约 12/12、双端规格 23/23、崩溃探针 23 场景、keep-alive 11/11、关窗 15/15 全过。
+- 新增单测/集成：`test_unit_rules.py`（11）、`test_integration_rules.py`（8，真实代理
+  链路验证状态码 / RST / 半开 / 慢响应体与规则延迟）及 7 个 CLI 工具单测。
+- EXE 重打后 `tests/_t_version.py` **18/18**（EXE 内嵌 57 项清单 / 51 个模块与源码一致）。
+
+**未跑 / 边界**
+- 已跑 `local`（16/16）、`mutation`（1/1，104/112 = 92.9%）、`artifact`（5/5：版本 18/0、
+  EXE 行为 4/0、新鲜度、冒烟 7/0、退出残留 34/0）三层；`java`、`perf`、`release`、
+  `device` 层本轮未重跑，不称「全量通过」。
+- `/api/rules` 仅 Windows 端支持，Android 无此路由；规则只作用于新建连接，不追杀在途连接。
+- `slow_body` 为下行每块延迟近似，不是逐字节限速；`rst`/`half_open` 在代理入口执行，
+  不覆盖未接管（直通）流量。
 
 ---
 

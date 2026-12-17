@@ -221,6 +221,7 @@ weaknet/
 ├── wn_ctrl_http.py     控制口 HTTP 编解码与来源校验
 ├── wn_loops.py         后台循环（抖动 / 空闲连接回收）
 ├── wn_proxy.py         代理入口（CONNECT 隧道 + 普通 HTTP 转发）
+├── wn_rules.py         按目标主机/端口规则与连接级故障（/api/rules，Windows-only opt-in）
 ├── wn_netutil.py       网络工具（TCP_NODELAY / GC / 端口顺延）
 ├── wn_identity.py      设置与身份（用户名 / PIN / 分享节流）
 ├── wn_snapshot.py      状态快照（GUI /api/status 同源）
@@ -306,7 +307,7 @@ v1.1.30 实测：真机七相位 **50/50**（APK 指纹 `e4126c9d…`，与磁�
 - [精度声明](docs/precision.md)：模拟层次、各参数真实语义、已知偏差与校准方法
 - [验证记录](docs/verification.md)：v1.1.0 – v1.1.29 实测与已修缺陷
 - [测试入口](docs/testing.md)：分层测试怎么跑、真机脚本选哪个、历史脚本约定
-- [引擎架构与职责地图](docs/architecture.md)：27 个引擎模块 / 28 个职责块的边界、依赖方向、模块别名，以及拆分要付的门禁与打桩成本
+- [引擎架构与职责地图](docs/architecture.md)：28 个引擎模块 / 29 个职责块的边界、依赖方向、模块别名，以及拆分要付的门禁与打桩成本
 - [操作序列矩阵](docs/op-matrix.md)：12 个有副作用操作的共享资源与两两组合结论
 - [资源所有权四问](docs/ownership.md)：系统代理 / ADB 映射 / TUN 路由 / 监听端口的所有权判定
 - [平台默认值清单](docs/platform-defaults.md)：Android SDK / HTTP / DNS 不显式设置时的真实默认值，以及被默认值坑到的 9 处

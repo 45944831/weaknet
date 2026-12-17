@@ -133,6 +133,9 @@ class ConnCtx:
         # 判为直通的连接误掐掉。handle_proxy 判定完成后置 False。
         self.bypass_pending = True
         self.prof = None       # fixed 时使用的固定 profile（BYPASS_PROFILE）
+        # 按目标主机/端口匹配的规则 profile（P1-5）。只在本连接出生时选定，
+        # 不追杀在途连接；None 表示跟随全局 G.profile。
+        self.prof_override = None
         self.last_active = time.monotonic()   # 最后一次有数据流动，供空闲回收
         # 一出生就登记：否则「请求头读到一半就晾着」的连接在 register() 之前
         # 不存在于 G.contexts，空闲回收看不见它，30s 头超时到了也不会被关掉。
@@ -604,9 +607,10 @@ async def pipe(reader, writer, prof, direction, ctx):
             n = len(data)
             ctx.touch()                     # 有数据流动：刷新空闲计时
             _record_stage(ctx, direction, n, "accepted")
-            # 直通连接用固定 profile，其余实时跟随 G.profile（切场景后立即生效）。
+            # 直通连接用固定 profile，其余实时跟随 G.profile（切场景后立即生效）；
+            # 若这条连接命中了按主机/端口下发的规则，则以规则 profile 为准。
             # 必须用 ctx 而非全局：pipe 是并发的，多条连接同时跑，全局会互相串味。
-            prof = ctx.prof if ctx.fixed else G.profile
+            prof = ctx.prof if ctx.fixed else (getattr(ctx, "prof_override", None) or G.profile)
             if not ctx.fixed:
                 # 全局共享令牌桶：一条链路一份带宽，并发连接分摊而不是各拿一份。
                 # 直通连接不参与（否则它会把全局桶的速率刷成 0，等于给所有人解限速）。
@@ -622,7 +626,7 @@ async def pipe(reader, writer, prof, direction, ctx):
             if not ctx.fixed and loss.hit(loss_rate(prof, direction),
                                           prof.get("loss_burst_len", 1), G.gen):
                 await nap(prof["stall_ms"] / 1000.0 * (0.5 + random.random()), G.gen)
-                prof = G.profile
+                prof = getattr(ctx, "prof_override", None) or G.profile
             # 随机断连 -> 立即掐断整条连接（两侧 RST/FIN）
             if prof["disconnect_pct"] and random.random() * 100 < prof["disconnect_pct"]:
                 log_event("disconnect", "模拟断连：" + ctx.label)
@@ -632,6 +636,11 @@ async def pipe(reader, writer, prof, direction, ctx):
             # 只在建连时等一次的话，HTTP keep-alive / 视频流 / WebSocket 这类
             # 长连接里除了第一个请求，后面的数据全是零延迟，延迟参数等于没设。
             rp = prof.get("reorder_pct", 0) or 0
+            # 规则注入的慢响应体：下行每块延迟 slow_body_ms 毫秒（仅规则命中时存在）
+            if direction == "down" and not ctx.fixed:
+                sbm = prof.get("slow_body_ms", 0)
+                if sbm:
+                    await nap(sbm / 1000.0, G.gen)
             _record_stage(ctx, direction, n, "scheduled")
             await dl.submit(data, _latency_delay(prof, direction), G.gen,
                             reorder=bool(rp) and random.random() * 100 < rp)

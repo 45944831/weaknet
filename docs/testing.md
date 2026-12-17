@@ -91,16 +91,19 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 `report_gen.py` 等），排除 `tests/` 与 `tools/`。不排除的话测试代码自己
 覆盖自己，总数会从 60% 虚高到 72%，看不出真正的盲区。
 
-**当前实测（2026-12-16 补测后）：生产模块 95%（94.87%）**（含分支，
-8465 语句 + 2550 分支，1584 passed / 2 skipped / 24 deselected）。
+**当前实测（2026-12-17 P1/P2/P3 能力落地后）：生产模块 95%（94.89%）**（含分支，
+8691 语句 + 2668 分支，1638 passed / 2 skipped / 24 deselected）。
 历史基线：2026-12-09 为 92.11%（1366 passed），拆分后 92.32%（1398 passed），
 2026-12-11 补测后为 92.70%（8206 语句 / 1411 passed），2026-12-12 为 93%（1426 passed），
 2026-12-14 v1.1.29 为 92.56%（1460 passed），2026-12-16 v1.1.30 为 92.52%（1477 passed），
-2026-12-16 补测异常/边界路径后为 94.87%（1584 passed；缺失行 383 / 分支未全 168）。
-CI 的 `unit-tests` job 用 `--cov-fail-under=94` 防倒退；当前 94.87% 留了约 0.9 个点余量。
+2026-12-16 补测异常/边界路径后为 94.87%（1584 passed），
+再补断言式验收工具后为 94.85%（1595 passed），
+2026-12-17 落地 P1/P2/P3 能力（规则层 / 连接级故障 / 7 个 CLI 工具）后为 94.89%
+（1638 passed；缺失行 391 / 分支未全 176，新增模块 `wn_rules.py` 95%）。
+CI 的 `unit-tests` job 用 `--cov-fail-under=94` 防倒退；当前 94.89% 留了约 0.9 个点余量。
 
 > **拆分后模块基准变了，别再按旧文件名读这张表。** `weaknet.py` 已从整块引擎降为
-> **432 行门面**，业务分散到 26 个 `wn_*.py`。当前覆盖率较低的模块是
+> **432 行门面**，业务分散到 27 个 `wn_*.py`。当前覆盖率较低的模块是
 > `gui/notes.py` 84%、`gui/share.py` 87%、`gui/usb.py` 89%、`weaknet.py` 89%、
 > `weaknet_gui.py` 90%、`gui/leftcol.py` 91%，其余未满 100% 的模块都在 92% 以上
 > （`usb_phone.py` / `usb_transport.py` / `gui/theme.py` / `wn_session.py` /
@@ -425,6 +428,15 @@ android/sdk/cmdline-tools/latest/bin/lint.bat \
 | 版本真值一致性 | `tests/_t_version.py` |
 | 发布数字真值（README 的字节数 / SHA-256 / 套件数） | `tests/_t_release.py --online` |
 | 测试期望来源（防「改实现 → 改期望 → 绿」） | `tests/_t_expect.py` |
+| 断言式验收（快照 → PASS/FAIL + CI 退出码） | `tools/weaknet_check.py`（`--url` 实时 / `--snapshot` 离线，`--assert` / `--measure` / `--rules`；0 通过、1 失败、2 输入错误） |
+| 轨迹录制 / 回放（P1-6） | `tools/wn_trace.py record/plan/replay` |
+| HAR 逐请求瀑布与指标（P2-7） | `tools/wn_har.py report/metrics --har <file>` |
+| 轨迹 → SVG 曲线（P2-8） | `tools/wn_plot.py --trace <json> --out <svg>` |
+| 跨会话 A/B 对比（P2-10） | `tools/wn_compare.py --a <json> --b <json> [--emit-measures]` |
+| 配置模板导入导出（P3-11） | `tools/wn_config.py export/import`（默认只校验，`--apply` 才下发） |
+| 长测事件时间线回溯（P3-12） | `tools/wn_timeline.py --log weaknet.log` |
+| 术语表覆盖检查 / 翻译 CSV（P3-13） | `tools/wn_i18n.py check/csv` |
+| 按目标主机/端口规则与连接级故障（P1-5 / P2-9） | `POST /api/rules`（Windows-only，opt-in 默认空规则；`wn_rules.py` 单测 + `test_integration_rules.py` 真实链路） |
 | 变异测试（测试能不能抓住改坏的实现） | `tests/_t_mutation.py`（103 通用 + 9 定点 = 112 个变异体，约 6~7 分钟；`--min-score 85` 做门禁） |
 
 > **定点变异必须随拆分迁移（2026-12-11 踩坑）**：`TARGETED` 里的 `old` 串写死了当时所在的

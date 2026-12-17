@@ -273,7 +273,7 @@ async def _forward_req_body(c_reader, s_writer, headers, ctx):
         if not ctx.fixed:
             bucket = G.bucket_up
             if bucket is not None:
-                bucket.sync(G.profile.get("up_kbps", 0))
+                bucket.sync((getattr(ctx, "prof_override", None) or G.profile).get("up_kbps", 0))
                 await bucket.consume(len(block))
         await write_block(s_writer, block, ctx, "up")
 
@@ -502,13 +502,13 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
             # 和挂死连接没区别，60s 后被误杀（请求已发完、正文还在传）。
             ctx.touch()
             return
-        p = G.profile
+        p = getattr(ctx, "prof_override", None) or G.profile
         # 与 pipe() 相同的丢包/断连判定：明文 keep-alive 的 GET/HEAD/DELETE
         # 过去只吃带宽+延迟，完全不吃 loss_pct/disconnect_pct，故障计数与
         # 实际表现不一致。每块重读 G.profile，切场景立即生效。
         if loss.hit(loss_rate(p, "down"), p.get("loss_burst_len", 1), G.gen):
             await nap(p["stall_ms"] / 1000.0 * (0.5 + random.random()), G.gen)
-            p = G.profile
+            p = getattr(ctx, "prof_override", None) or G.profile
         if p["disconnect_pct"] and random.random() * 100 < p["disconnect_pct"]:
             log_event("disconnect", "模拟断连：" + ctx.label)
             ctx.abort_all()
@@ -518,6 +518,9 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
             bucket.sync(p.get("down_kbps", 0))
             await bucket.consume(len(block))
         _record_stage(ctx, "down", len(block), "scheduled")
+        sbm = p.get("slow_body_ms", 0)
+        if sbm:
+            await nap(sbm / 1000.0, G.gen)
         rp = p.get("reorder_pct", 0) or 0
         await dl.submit(block, _latency_delay(p, "down"), G.gen,
                         reorder=bool(rp) and random.random() * 100 < rp)
@@ -568,7 +571,7 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
                 # 漏记的后果是「事件时间线里看得见 502、报告的故障次数却是 0」
                 # （实测：keep-alive 第 2 个请求被拒，reject 增量为 0）。
                 # 首请求走 handle_proxy 那一份判定，两条路径的文案保持一致。
-                p2 = ctx.prof if ctx.fixed else G.profile
+                p2 = ctx.prof if ctx.fixed else (getattr(ctx, "prof_override", None) or G.profile)
                 if not ctx.fixed:
                     if p2["reject_pct"] and random.random() * 100 < p2["reject_pct"]:
                         c_writer.write(UPSTREAM_502)
@@ -579,7 +582,7 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
                         log_event("timeout", "模拟黑洞（无响应）：" + _redact_url(target)[:80])
                         if not await nap(600, G.gen):
                             return
-                        p2 = G.profile
+                        p2 = getattr(ctx, "prof_override", None) or G.profile
                         log_event("config", "黑洞解除，恢复处理：" + _redact_url(target)[:40])
                     if (p2["dns_fail_pct"] and not _is_ip_literal(_target_host(target))
                             and random.random() * 100 < p2["dns_fail_pct"]):
@@ -605,12 +608,12 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
             ctx.label = f"{cur_target[0]}:{cur_target[1]}"
 
             # ---------- 转发请求头（吃上行延迟） ----------
-            prof = ctx.prof if ctx.fixed else G.profile
+            prof = ctx.prof if ctx.fixed else (getattr(ctx, "prof_override", None) or G.profile)
             hdr = _rewrite_origin_request(method, path, headers)
             if not ctx.fixed:
                 d = _latency_delay(prof, "up")
                 while d > 0 and await nap(d, G.gen):
-                    prof = G.profile        # 期间切换了场景/停止：按新参数重算
+                    prof = getattr(ctx, "prof_override", None) or G.profile
                     d = _latency_delay(prof, "up")
 
             # ---------- 发请求 + 读响应头（幂等且无体时才允许重试） ----------
@@ -625,7 +628,7 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
                 try:
                     _record_stage(ctx, "up", len(hdr), "accepted")
                     if not ctx.fixed and G.bucket_up is not None:
-                        G.bucket_up.sync(G.profile.get("up_kbps", 0))
+                        G.bucket_up.sync((getattr(ctx, "prof_override", None) or G.profile).get("up_kbps", 0))
                         await G.bucket_up.consume(len(hdr))
                     await write_block(s_writer, hdr, ctx, "up")
                     # 请求头也是真实穿过代理的上行字节，必须记账：漏掉这一行，
@@ -707,7 +710,8 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
         return
     finally:
         # 排空延迟队列再收尾，否则响应尾部的最后几块会被丢（与 pipe() 同规则）
-        rate_kbps = 0 if ctx.fixed else G.profile.get("down_kbps", 0)
+        rate_kbps = 0 if ctx.fixed else (
+            getattr(ctx, "prof_override", None) or G.profile).get("down_kbps", 0)
         if rate_kbps and dl.pending:
             need = dl.pending * 8.0 / (rate_kbps * BITS_PER_KBPS) + 30.0
         else:

@@ -1,6 +1,6 @@
 # 引擎架构与职责地图
 
-2026-12-11 结构拆分后、2026-12-12 真进程补测收尾：**27 个引擎模块（门面 + 26 个 `wn_*.py`）、28 个职责块**。边界以 `tests/_engine_modules.py` 为准，
+2026-12-11 结构拆分后、2026-12-17 补规则层收尾：**28 个引擎模块（门面 + 27 个 `wn_*.py`）、29 个职责块**。边界以 `tests/_engine_modules.py` 为准，
 门面只剩 re-export 胶水与 `__main__`（432 行 / 全部引擎 7641 行，行数统计于 v1.1.29）；下层模块不反向导入 `weaknet`，`wn_state.G` 保持唯一真值。
 
 ## 1. 当前模块与职责
@@ -15,8 +15,8 @@
 | `wn_proc.py` | 180 | 进程名反查 |
 | `wn_scope.py` | 105 | 接管范围 + 事件环 |
 | `wn_preset.py` | 746 | 组合文档/预设/组合存储 |
-| `wn_data.py` | 703 | 数据面（桶/上下文/延迟线/管道/隧道） |
-| `wn_http.py` | 675 | 转发目标校验；HTTP 中继 |
+| `wn_data.py` | 727 | 数据面（桶/上下文/延迟线/管道/隧道） |
+| `wn_http.py` | 723 | 转发目标校验；HTTP 中继 |
 | `wn_http_codec.py` | 325 | HTTP 协议层 |
 | `wn_metrics.py` | 80 | 写出指标 |
 | `wn_session.py` | 124 | 会话统计 |
@@ -26,13 +26,14 @@
 | `wn_sysproxy.py` | 657 | 系统代理 sysproxy |
 | `wn_ctrl_http.py` | 185 | 控制 HTTP 编解码 |
 | `wn_loops.py` | 71 | 后台循环（flap/空闲回收） |
-| `wn_proxy.py` | 325 | 代理入口（CONNECT 隧道与普通 HTTP 转发） |
+| `wn_proxy.py` | 334 | 代理入口（CONNECT 隧道与普通 HTTP 转发） |
+| `wn_rules.py` | 250 | 按目标主机/端口的差异化参数与连接级故障（opt-in，`/api/rules`） |
 | `wn_netutil.py` | 98 | 网络工具（TCP_NODELAY/GC/端口顺延/实例探测） |
 | `wn_identity.py` | 241 | 设置与身份（用户名/PIN/分享节流） |
 | `wn_snapshot.py` | 128 | 状态快照（GUI /api/status 同源） |
 | `wn_ctrl.py` | 390 | 运行时控制（场景/组合/限速/重启） |
 | `wn_share.py` | 539 | 局域网共享与发现 |
-| `wn_ctrl_api.py` | 568 | 控制路由服务（_route 与 _h_*） |
+| `wn_ctrl_api.py` | 592 | 控制路由服务（_route 与 _h_*） |
 | `wn_serve.py` | 179 | 入口 serve/main（CLI） |
 
 最大职责块 703 行（上限 800 行）。`python tests/_t_split_ready.py --map` 输出当前锚点和范围；模块行数随版本变动，以当前源码为准。

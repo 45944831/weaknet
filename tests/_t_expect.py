@@ -260,6 +260,17 @@ SOURCES = {
     # 核心小模块异常/边界路径：规格读取失败要报可读错误、锁忙抛 TimeoutError、
     # 坏 burst_len 按 1 处理、组合切换停旧任务、报告解读坏数值按 0 兜底
     "test_unit_core_edges.py": ["现状契约", "产品决策"],
+    # 断言式验收：规则格式/退出码/指标来源按工具契约定义
+    "test_unit_acceptance_check.py": ["产品决策", "实测真值"],
+    "test_unit_wn_trace.py": ["产品决策", "实测真值"],
+    "test_unit_wn_har.py": ["产品决策", "协议真值"],
+    "test_unit_wn_plot.py": ["产品决策", "实测真值"],
+    "test_unit_wn_compare.py": ["产品决策", "实测真值"],
+    "test_unit_wn_config.py": ["产品决策", "spec/spec.json"],
+    "test_unit_wn_timeline.py": ["产品决策", "实测真值"],
+    "test_unit_wn_i18n.py": ["产品决策", "spec/spec.json"],
+    "test_unit_rules.py": ["产品决策", "现状契约"],
+    "test_integration_rules.py": ["产品决策", "实测真值"],
 }
 
 # 镜像断言登记：(文件, 被测符号) → 为什么可以这样比

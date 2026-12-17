@@ -30,6 +30,22 @@ python weaknet.py --proxy-port 8888 --ctrl-port 8899
 
 **「事件日志」标题右侧的「导出报告」**：测完点它，把当前状态快照（版本、spec 哈希、场景、非默认参数、流量统计、事件汇总、GUI 帧统计）渲染成一份开发可读的 Markdown，存到你选的路径，默认文件名带时间戳不会覆盖上一次。报告里专门写了「口径说明」——逐包延迟、丢包是停顿不是 TCP 重传、字节只算被接管的连接——避免开发按错误模型去解读数字。日志本身只是流水账，报告才是给人看的结论。
 
+### 断言式验收（CI / 命令行）
+
+报告是给人读的；要回答「这次弱网测试算不算过」，用 `tools/weaknet_check.py`。它只读快照、不改弱网状态、不加任何鉴权，把结果变成退出码：**0 通过 / 1 断言失败 / 2 输入错误**（第 2 类不能被 CI 当成通过）。
+
+```bash
+py -3 tools/weaknet_check.py --url http://127.0.0.1:8899/api/status \
+    --assert 'data_valid==1' --assert 'session.total>=1' \
+    --assert 'session.faults.reject<=1' --measure app.json --json
+```
+
+- `--snapshot status.json` 离线读快照；`--url` 显式读实时控制接口（默认不联网）。
+- `--assert '指标 运算符 数值'` 可重复；运算符 `<= < >= > == !=`。复杂规则写进 `--rules rules.json`（数组或 `{"asserts": [...]}`）。
+- 指标来自快照：`session.total/up/down/bypass/elapsed/participants`、`session.faults.<类型>`、`session.metrics.<阶段>.<方向>`、`stats.*`；派生的 `data_valid`（本次有接管连接且确实施加了弱网/故障）、`fault_rate`（注入故障数 / 连接数，**不是 App 错误率**）、`limit_on`。
+- 引擎没有「首屏耗时」这类业务指标：由被测 App 或自动化脚本把数字写进 `--measure app.json`（如 `{"first_paint_ms": 2800}`），再用 `--assert 'first_paint_ms<=3000'` 判定。未知指标直接报输入错误，不会静默当 0 放行。
+- 每条结果和汇总都带快照编号、会话号与规格哈希，便于 CI 日志追溯；`--json` 输出结构化结果。
+
 ### 手机（USB 弱网，免装 APK）
 
 Windows 端可以直接给**插在 USB 上的 Android 手机**施加弱网，手机上不需要装任何东西：
@@ -266,6 +282,49 @@ App 固定竖屏，不随手机方向旋转；设置浮层点 ✕、点外部或
 - 两端都支持环境共享：桌面版入口在「⭐ 我的自定义」标题旁，App 端同样在「⭐ 我的自定义」标题旁。协议一致，Windows ↔ Android 可互推
 
 对应接口：`GET·POST /api/me`、`GET /api/peers`、`POST /api/push`、`GET /api/inbox`、`POST /api/inbox/resolve`。
+
+### 命令行工具（录制 / 报告 / 对比 / 配置 / 回溯）
+
+以下工具都在 `tools/` 下，默认只读本机控制口（`http://127.0.0.1:8899`），不加鉴权、不自动改系统代理，输出文件由 `--out` 指定：
+
+| 工具 | 用途 | 示例 |
+| --- | --- | --- |
+| `wn_trace.py` | 轮询控制口录制场景/参数时间序列；转调度或真实回放 | `py -3 tools/wn_trace.py record --duration 60 --interval 1 --out trace.json`；`plan --trace trace.json`；`replay --trace trace.json` |
+| `wn_har.py` | 导入浏览器/抓包 HAR，生成逐请求阶段耗时瀑布与验收指标 | `py -3 tools/wn_har.py report --har site.har --out har.md`；`metrics --har site.har` |
+| `wn_plot.py` | 由轨迹 JSON 生成吞吐 / 故障随时间变化的 SVG 曲线（无第三方依赖） | `py -3 tools/wn_plot.py --trace trace.json --out curve.svg` |
+| `wn_compare.py` | 两份会话快照 A/B 对比，输出 Markdown 与可选指标 JSON | `py -3 tools/wn_compare.py --a before.json --b after.json --out diff.md --emit-measures delta.json` |
+| `wn_config.py` | 自定义场景 / 组合的模板导出与校验导入（默认只校验，`--apply` 才下发） | `py -3 tools/wn_config.py export --out tpl.json`；`import --file tpl.json`；`import --file tpl.json --apply` |
+| `wn_timeline.py` | 从 `weaknet.log` 导出全量事件时间线（突破 GUI 最近 60 条限制） | `py -3 tools/wn_timeline.py --type disconnect --summary`；`--since 12:00:00 --grep 隧道` |
+| `wn_i18n.py` | 术语表覆盖检查与翻译 CSV 导出（英文界面/报告基础） | `py -3 tools/wn_i18n.py check`；`py -3 tools/wn_i18n.py csv --out terms.csv` |
+
+口径：
+- `wn_trace` 录制的是参数快照序列（可含临时自定义参数），回放用 `/api/profile` 施加参数、`/api/run` 开关限速，不依赖内置组合 key。
+- `wn_har` 只读 HAR 文件，不发起网络请求；默认对 URL/查询串做脱敏，`--no-redact` 才输出原文。
+- `wn_config` 导入不会创建内置预设，只写自定义场景与组合，与 GUI 走同一条校验路径；`spec_hash` 不一致默认拒绝，`--allow-other-spec` 才放行。
+- `wn_compare` / `wn_plot` / `wn_timeline` 均为离线处理文件；`wn_timeline` 输出可用于长测事后定位，不影响运行中的引擎。
+
+### 按目标差异化与连接级故障（Windows）
+
+`POST /api/rules` 可以只对指定主机/端口施加参数或故障（**opt-in，默认空规则 = 零行为变化**）：
+
+```bash
+curl -X POST http://127.0.0.1:8899/api/rules -H 'Content-Type: application/json' -d '{
+  "rules": [
+    {"match": "*.example.com", "profile": {"down_kbps": 200}},
+    {"match": "api.example.com", "port": 443,
+     "profile": {"latency_down_ms": 400},
+     "faults": {"status": {"code": 503, "pct": 20}, "rst": 10,
+                "half_open": {"pct": 5, "hang_ms": 30000},
+                "slow_body": {"ms": 800, "pct": 50}}}
+  ]
+}'
+```
+
+- 匹配：精确主机 `api.example.com`、通配 `*.example.com`、带端口 `host:443` 或 `port` 字段；优先级「精确 > 通配，带端口 > 不带端口」，同档按声明顺序。主机名大小写与末尾点不敏感。
+- `profile` 以全零参数为基底，只覆盖规则里写的参数（未知参数名整批 400，避免拼写错误静默失效）；规则是这条连接自己的完整参数集，不再跟随全局场景。
+- `faults` 连接级故障：`status` 直接返回指定状态码并关闭；`rst` 立即断开（不发响应）；`half_open` 挂起 `hang_ms` 后断开（默认 60000）；`slow_body` 响应体下行每块延迟 `ms` 毫秒。概率均为 0-100，缺省 100。
+- 规则只影响**新建立的连接**（在代理入口选定），中途改规则不追杀在途连接；切全局场景也不会改写已命中的规则连接。
+- 仅 Windows 端支持；Android 没有 `/api/rules` 路由，跨端对拍时需显式跳过。`GET /api/rules` 查询当前规则。
 
 ---
 

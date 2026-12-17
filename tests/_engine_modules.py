@@ -4,7 +4,7 @@
 为什么需要它
 ------------
 拆分前 `weaknet.py` 是 6241 行 / 254 个 def / 17 个职责块；拆分后门面 429 行，
-28 个职责块分散在 27 个引擎模块（`ENGINE_MODULES` / `BLOCKS` 是当前真源）。
+29 个职责块分散在 28 个引擎模块（`ENGINE_MODULES` / `BLOCKS` 是当前真源）。
 当时真正的成本不在「搬代码」，而在**门禁与打桩**：
 
 * 5 个门禁把 `weaknet.py` 这个文件名写死了（`_t_expect.load_symbols`、
@@ -21,7 +21,7 @@
 --------
 * **块用锚点符号定义，不用行号。** 行号会随任何一次增删漂移，写死等于给自己
   埋一个必然腐化的门禁。锚点是「这一块的第一个顶层定义」，代码增删不影响它。
-* **拆分前 `ENGINE_MODULES` 只有一个 `weaknet.py`，现在列全 27 个引擎模块。**
+* **拆分前 `ENGINE_MODULES` 只有一个 `weaknet.py`，现在列全 28 个引擎模块。**
   门禁按这个清单工作，而不是按 `weaknet.py` 这个名字——新增模块时在这里加一行，
   门禁自动跟上。
 * **不递归、不做包目录。** `_t_version` 的 C5 用 `os.listdir(ROOT)` 取源码，
@@ -59,7 +59,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ENGINE_MODULES = ["weaknet.py", "wn_conf.py", "wn_base.py", "wn_spec.py",
                   "wn_state.py", "wn_proc.py", "wn_scope.py", "wn_preset.py",
                   "wn_data.py", "wn_http.py", "wn_http_codec.py", "wn_metrics.py",
-                  "wn_session.py", "wn_store.py", "wn_notes.py", "wn_ports.py", "wn_sysproxy.py", "wn_ctrl_http.py", "wn_loops.py", "wn_proxy.py", "wn_netutil.py", "wn_identity.py", "wn_snapshot.py", "wn_ctrl.py", "wn_share.py", "wn_ctrl_api.py", "wn_serve.py"]
+                  "wn_session.py", "wn_store.py", "wn_notes.py", "wn_ports.py", "wn_sysproxy.py", "wn_ctrl_http.py", "wn_loops.py", "wn_proxy.py", "wn_rules.py", "wn_netutil.py", "wn_identity.py", "wn_snapshot.py", "wn_ctrl.py", "wn_share.py", "wn_ctrl_api.py", "wn_serve.py"]
 
 # 门面模块：serve/main 已下沉到 wn_serve.py，门面 re-export 全部旧符号，
 # 使 `import weaknet` / `import weaknet as W` 的既有调用路径零改动。
@@ -121,6 +121,8 @@ BLOCKS = [
     ("L1 原子存储", "atomic_write", "wn_store.py", "原子替换、跨进程事务锁"),
     ("L3 代理入口", "read_proxy_headers", "wn_proxy.py",
      "请求头读取上限、handle_proxy：CONNECT 隧道与普通 HTTP 转发入口"),
+    ("L3 按目标规则", "normalize_rule", "wn_rules.py",
+     "按主机/端口挑选连接参数；连接级故障别名映射到已有引擎动作"),
     ("L4 后台循环", "flap_loop", "wn_loops.py",
      "flap_loop 抖动、idle_reap_loop 空闲回收（打桩打 wn_loops）"),
     ("L4 运行时控制（场景/组合/限速/重启）", "set_profile", "wn_ctrl.py",

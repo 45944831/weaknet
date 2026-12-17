@@ -14,6 +14,7 @@ import wn_state as S
 import wn_data as D
 import wn_http as H
 import wn_proc as P
+import wn_rules as RULES
 import wn_spec as SP
 from wn_ctrl_http import MAX_HEADER_BYTES, MAX_HEADER_LINES
 import wn_scope as SC
@@ -71,7 +72,7 @@ async def _proxy_peer_and_scope(writer):
     return pname
 
 
-async def _proxy_apply_faults(writer, prof, target):
+async def _proxy_apply_faults(writer, prof, target, ctx=None):
     """施加拒连 / 黑洞 / DNS 故障；返回更新后的 profile，None 表示连接已结束。"""
     if prof["reject_pct"] and random.random() * 100 < prof["reject_pct"]:
         writer.write(UPSTREAM_502)
@@ -83,7 +84,7 @@ async def _proxy_apply_faults(writer, prof, target):
         # 挂起期间若用户切换场景 / 点停止，立即放行，按新参数继续处理。
         if not await SC.nap(600, G.gen):
             return None
-        prof = G.profile
+        prof = getattr(ctx, "prof_override", None) or G.profile
         log_event("config", "黑洞解除，恢复处理：" + _redact_url(target)[:40])
     # DNS 故障只影响需要解析域名的连接；IP 字面量不经过 DNS。
     if (prof["dns_fail_pct"] and not _is_ip_literal(_target_host(target))
@@ -275,11 +276,30 @@ async def handle_proxy(reader, writer):
 
         # 直通连接用固定全零参数：不注入任何弱网效果，也不随场景切换而变化
         prof = ctx.prof if ctx.fixed else G.profile
+        rule = None
+        if not ctx.fixed and RULES.RULES:
+            # 按目标主机/端口挑选这条连接的参数：只在新连接出生时选一次，
+            # 后续数据块由 pipe 读 ctx.prof_override，切全局场景不会改写它。
+            rule_host, rule_port = "", 0
+            if method == "CONNECT":
+                rule_host, rule_port = _split_host_port(target, 443)
+            elif target.startswith("http://") or target.startswith("https://"):
+                u = urllib.parse.urlsplit(target)
+                rule_host = u.hostname or ""
+                rule_port = u.port or (443 if u.scheme == "https" else 80)
+            rule = RULES.match_rule(rule_host, rule_port)
+            if rule:
+                ctx.prof_override = rule["profile"]
+                prof = rule["profile"]
         if ctx.fixed:
             ctx.label = "直通·" + (pname or "未知进程")
 
+        # ---- 规则注入的连接级故障（状态码 / RST / 半开 / 慢响应体）----
+        if rule is not None and not await RULES.apply_faults(writer, ctx, rule, target):
+            return
+
         # ---- 故障模拟（每连接判定）----
-        prof = await _proxy_apply_faults(writer, prof, target)
+        prof = await _proxy_apply_faults(writer, prof, target, ctx)
         if prof is None:
             return
 

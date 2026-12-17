@@ -23,6 +23,7 @@ import wn_ctrl as CT
 import wn_sysproxy as SY
 import wn_netutil as NU
 import wn_proc as PR
+import wn_rules as RULES
 import wn_ctrl_http as CH
 from wn_base import IS_WIN
 from wn_conf import (PARAM_SPECS, PIN_LEN, PRESETS,
@@ -103,6 +104,29 @@ async def _h_presets(writer, method, body):
 async def _h_params(writer, method, body):
     # 参数规格：两端由同一份 spec.json 生成，脚本/CI 用它做深度比对
     CH._json_ok(writer, {"spec_hash": SPEC_HASH, "items": PARAM_SPECS})
+
+
+@_route("/api/rules")
+async def _h_rules(writer, method, body):
+    """按目标主机/端口的差异化参数（opt-in，默认空规则=零行为变化）。
+
+    POST {"rules":[...]} 整批替换；任一条非法则整批拒绝，避免半套规则生效。
+    Android 端当前没有这条路由：跨端对拍时需显式跳过，不能当成双端同构能力。
+    """
+    if method == "POST":
+        data = CH._parse_json(body)
+        if not isinstance(data, dict) or not isinstance(data.get("rules"), list):
+            CH._json_err(writer, 400, "bad request")
+            return
+        try:
+            rules = RULES.set_rules(data["rules"])
+        except ValueError as e:
+            CH._json_err(writer, 400, str(e))
+            return
+        log_event("config", "按域名规则已更新（%d 条）" % len(rules))
+        CH._json_ok(writer, {"ok": True, "rules": rules})
+    else:
+        CH._json_ok(writer, {"rules": RULES.get_rules()})
 
 
 @_route("/api/upresets")

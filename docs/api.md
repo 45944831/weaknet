@@ -60,6 +60,7 @@ adb reverse tcp:8899 tcp:8899
 | `*` | `/api/targets` | 当前接管范围 |
 | `*` | `/api/scope` | GET 查询范围，POST 更新 |
 | `*` | `/api/run` | GET 查询限速开关；POST `{"enable": true/false}` 切换 |
+| `*` | `/api/rules` | Windows-only：GET 查询按目标主机/端口的规则；POST `{"rules":[...]}` 整批替换（opt-in，默认空规则） |
 
 ### 配置与动作
 
@@ -77,6 +78,7 @@ adb reverse tcp:8899 tcp:8899
 | POST | `/api/push` | 向对端推送共享载荷；Android 也接受 `/api/share/push` |
 | POST | `/api/inbox/resolve` | 处理收件箱条目；Android 也接受 `/api/share/inbox` 的 POST |
 | POST | `/api/share/name` | Android-only：修改共享身份名 |
+| POST | `/api/rules` | Windows-only：`{"rules":[{"match":"api.example.com","port":443,"profile":{"down_kbps":200},"faults":{"status":503,"rst":10,"half_open":{"pct":5,"hang_ms":60000},"slow_body":{"ms":800,"pct":50}}}]}`；任一条非法整批 400。`faults` 为连接级故障（状态码 / RST / 半开 / 慢响应体），`profile` 以全零参数为基底覆盖。规则只影响新建立的连接 |
 
 ### 平台差异
 
@@ -85,6 +87,7 @@ adb reverse tcp:8899 tcp:8899
 | `/api/vpn` | 501（由 GUI 管理 TUN/VPN） | POST 控制 VPN 接管 |
 | `/api/float`、`/api/float/show` | 501 | 悬浮窗状态 / 显示 |
 | `/api/sysproxy` | 接管系统代理 | 兼容入口，具体行为以设备实现为准 |
+| `/api/rules` | 按目标主机/端口规则与连接级故障 | 无此路由（404） |
 | `/`、`/index.html` | 返回纯文本说明（网页控制台已下线） | 无此路径 |
 
 控制口是「本机管理面」，不是公网服务。把端口映射到局域网或公网不会自动加上鉴权，反而会绕过 Host 校验的语义；不要这样做。
