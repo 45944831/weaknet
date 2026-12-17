@@ -1,6 +1,6 @@
 # 引擎架构与职责地图
 
-2026-12-11 结构拆分后、2026-12-17 补规则层收尾：**28 个引擎模块（门面 + 27 个 `wn_*.py`）、29 个职责块**。边界以 `tests/_engine_modules.py` 为准，
+2026-12-11 结构拆分后、2026-12-17 补规则层与 Windows 整机接管：**29 个引擎模块（门面 + 28 个 `wn_*.py`）、31 个职责块**。边界以 `tests/_engine_modules.py` 为准，
 门面只剩 re-export 胶水与 `__main__`（432 行 / 全部引擎 7641 行，行数统计于 v1.1.29）；下层模块不反向导入 `weaknet`，`wn_state.G` 保持唯一真值。
 
 ## 1. 当前模块与职责
@@ -28,6 +28,7 @@
 | `wn_loops.py` | 71 | 后台循环（flap/空闲回收） |
 | `wn_proxy.py` | 334 | 代理入口（CONNECT 隧道与普通 HTTP 转发） |
 | `wn_rules.py` | 250 | 按目标主机/端口的差异化参数与连接级故障（opt-in，`/api/rules`） |
+| `wn_tun.py` | 878 | Windows 整机接管（TUN）：WinDivert ctypes 后端、IPv4 包解析/RST、包级损伤引擎与开关生命周期（需管理员 + 官方驱动） |
 | `wn_netutil.py` | 98 | 网络工具（TCP_NODELAY/GC/端口顺延/实例探测） |
 | `wn_identity.py` | 241 | 设置与身份（用户名/PIN/分享节流） |
 | `wn_snapshot.py` | 128 | 状态快照（GUI /api/status 同源） |
@@ -53,6 +54,7 @@
 | `H` | `wn_http` | HTTP 目标校验与中继 |
 | `P` | `wn_preset` | 多数文件如此；**例外**：`wn_proxy.py` 与部分进程反查测试里 `P = wn_proc` |
 | `PX` | `wn_proxy` | 代理 accept 侧 |
+| `Tun` / `TUN` | `wn_tun` | 整机接管（本机测试里统一用 `Tun`，门面 re-export 为 `W.tun_*`） |
 | `SP` | `wn_spec` | 规格判定与直通档 |
 | `SC` / `L` | `wn_scope` | 接管范围、事件环、可打断睡眠 |
 | `LO` | `wn_loops` | flap / 空闲回收后台循环 |

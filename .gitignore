@@ -36,6 +36,10 @@ tests/*.json
 android/sdk/
 android/cmdline.zip
 
+# ===== WinDivert 官方驱动（LGPLv3，用户自行下载，不入库）=====
+# 整机接管（--tun）可选依赖；tools/fetch_windivert.py 下载到此处。
+/drivers/
+
 # ===== 签名文件（构建时自动生成，不入仓库）=====
 *.keystore
 *.jks

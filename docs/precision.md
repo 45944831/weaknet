@@ -48,9 +48,21 @@
 
 ### 1.1 接管范围：Android 侧只有 IPv4（2026-11-16）
 
-**Windows 侧只接管走 HTTP/HTTPS 代理的 TCP**。UDP、QUIC（HTTP/3）、ICMP 不经过隧道，
-完全不受弱网影响 —— 测这些协议请用 Android 端。GUI 顶栏和导出的报告都会常显这条口径，
-不要拿 Windows 的结果得出「弱网下视频也没事」这类结论。
+**Windows 侧有两种接管路径，口径必须分清**：
+
+1. **代理模式（默认）**：只接管走 HTTP/HTTPS 代理的 TCP。UDP、QUIC（HTTP/3）、ICMP
+   不经过隧道，完全不受弱网影响。顶栏与报告的「覆盖协议」行按默认口径显示。
+2. **整机接管 TUN（P0-1，可选）**：`weaknet --tun`、GUI「整机接管（TUN）」按钮或
+   `POST /api/tun {"enable":true}` 开启后，用 WinDivert 在 Windows 网络层按 **IPv4 IP 包**
+   施加延迟/抖动/丢包/限速/乱序与连接级故障，**IPv4 的 TCP/UDP/ICMP（含 QUIC）都受影响**。
+   此时代理层自动直通（同一份流量不会被削弱两次），顶栏与报告换成 TUN 口径。
+
+启用 TUN 需要**管理员权限**与官方 WinDivert 2.2 驱动（`python tools/fetch_windivert.py`
+下载到 `drivers/windivert/`，或设 `WEAKNET_WINDIVERT_DIR`）。缺任一条件时 `enable()`
+返回明确原因，代理模式照常可用，**不增加任何访问码 / token / 鉴权步骤**。
+限制：**IPv6 与回环流量不接管**；TUN 的丢包是真丢包（TCP 会重传），与代理模式的
+「停顿模拟丢包」语义不同；`/api/rules`（按主机/端口规则、HTTP 状态码/慢响应体）
+仍只在代理模式生效；NETWORK 层拿不到进程 ID，TUN 不按 `scope` 的进程名单过滤。
 
 Android 的 TUN 由 `VpnNetService` 的 Builder 创建，当前只声明 IPv4：
 
@@ -520,12 +532,22 @@ Windows 理论上限 +24%、Android 上限 **+98%**，两端差 4 倍，与 §5�
 - 不模拟链路层的 MTU 分片、PMTUD 失败、ECN、AQM（`tail-drop`/`RED`）行为。
 - 不模拟中间设备（NAT 超时、代理劫持、运营商 QoS）。
 - 不模拟真实丢包引发的拥塞控制差异（CUBIC/BBR 的反应曲线）。
-- **不接管 IPv6、DoH、DoT**（见 §1.1）；相关结论只能限定在 IPv4 子集。
-- **丢包仍是停顿语义，只是在停顿的时机上引入了相关性**：`loss_burst_len` 用的是
+- **不接管 IPv6**（见 §1.1）；相关结论只能限定在 IPv4 子集。代理模式不解析 DoH/DoT
+  的内容；TUN 模式能按 IPv4 包延迟/丢弃它们的 TCP/UDP 流量，但不做 TLS 解密，
+  不能据此声称「解析了 DNS 语义」。
+- **桌面端只提供 Windows 版**：没有 macOS / Linux 桌面客户端。Windows 的整机接管依赖
+  WinDivert 内核驱动，系统代理接管走 `winreg` 注册表，均为 Windows 专属；要移植需重做
+  `pf`/`utun` 或 `iptables`/`gsettings`/`networksetup` 路径、打包签名与 GUI 适配。
+  这项能力（P0-3）因缺少目标 OS 真机环境、无法验收而**有意暂不做**——不在无测试条件的
+  情况下交付未经验证的跨平台代码。IPv6 双端隧道（P0-2）同理，需完整 v6 头/ICMPv6/NAT
+  实现与双栈真机验证，当前一并暂缓；见 `docs/verification.md`。
+- **代理模式丢包仍是停顿语义，只是在停顿的时机上引入了相关性**：`loss_burst_len` 用的是
   两状态马尔可夫链（与 netem 的 Gilbert-Elliot 同思路，但参数化不同 —— 我们用「平均
   突发块数」而非 netem 的 p13/p14/p23/p31 四概率），命中后的表现仍是 `stall_ms`
   停顿，**不会**触发 TCP 重传，也不等价于 netem 的真实丢包。要做状态丢包对照，
   只能在 Linux 侧用 `tc netem loss state` 做外部参照，不能声称两端等价。
+  **整机接管 TUN 模式例外**：那里丢的是真实 IP 包，TCP 会重传；两种模式的丢包结果
+  不可直接对拍，报告会注明当前是哪种口径。
 - **乱序是相邻交换、深度 1**：不是任意重排，也不模拟真实链路的队列调度；
   用它验证「应用能否容忍包序颠倒」可以，用它标定乱序分布不可以。
 - 不声称单向时延。iperf3 的 UDP jitter 是 RFC 3550 相邻到达时间差，

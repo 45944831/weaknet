@@ -19,6 +19,7 @@ import wn_share as SH
 import wn_identity as ID
 import wn_ctrl_api as API
 import wn_sysproxy as SY
+import wn_tun as TUN
 import wn_netutil as NU
 import wn_ports as WP
 from wn_base import (FROZEN, _log_flush_loop, flush_logs, log)
@@ -114,6 +115,8 @@ async def main():
                     help="代理端口（默认 %d）" % DEFAULT_PROXY_PORT)
     ap.add_argument("--ctrl-port", type=int, default=DEFAULT_CTRL_PORT,
                     help="控制台端口（默认 %d）" % DEFAULT_CTRL_PORT)
+    ap.add_argument("--tun", action="store_true",
+                    help="启动后开启整机接管（Windows TUN / WinDivert，需管理员与驱动）")
     args = ap.parse_args()
 
     _enable_slow_callback_probe()
@@ -168,6 +171,15 @@ async def main():
     # 冲突检查里就 return 了，提前注册 atexit 会让它退出时替第一个实例把
     # 正在使用的接管解除（复审 02）。
     atexit.register(SY._auto_release_sysproxy)
+
+    # 兼容按旧参数表构造 Namespace 的脚本/测试（没有 tun 字段就当未开启）
+    if getattr(args, "tun", False):
+        tun_res = TUN.enable()
+        atexit.register(TUN.disable)
+        if tun_res.get("ok"):
+            log("  整机接管 :  已开启（IPv4 TCP/UDP/ICMP 按包损伤；IPv6 不在范围内）")
+        else:
+            log("  整机接管 :  开启失败 —— " + (tun_res.get("reason") or "未知原因"))
 
     url = f"http://127.0.0.1:{ctrl_port}/"
     log("=" * 58)

@@ -18,6 +18,8 @@ v1.1.26 / v1.1.25 / v1.1.24；更早的版本段与 2026-12-10 / 12-11 的阶段
 
 ### 本页保留（v1.1.24 – v1.1.30）
 
+- 能力扩展 · 2026-12-17 P0-1 Windows 整机接管（TUN，未发版；真驱动未验证）
+- 覆盖率第三档 · 2026-12-17（可选补测，未发版：notes/share/usb 纯逻辑与防御分支）
 - 能力扩展 · 2026-12-17 P1/P2/P3 落地（未发版：规则层 / 连接级故障 / 7 个 CLI 工具）
 - v1.1.30（已发版）· 2026-12-15 复审缺陷修复 + 测试深度补强
 - v1.1.29（第二十四轮）· 2026-12-14 审计缺陷修复 + 测试可信度发版
@@ -42,6 +44,73 @@ v1.1.26 / v1.1.25 / v1.1.24；更早的版本段与 2026-12-10 / 12-11 的阶段
 | [本地修复 · 2026-12-10](history/repair-20261210.md) | 审核修复与继续拆分的本地验收 |
 
 ---
+
+## 能力扩展 · 2026-12-17 P0-1 Windows 整机接管（TUN，本地未发版）
+
+用户决定只落地 P0-1；**P0-2 IPv6、P0-3 macOS/Linux 暂不做**。经核查代码后确认：
+无真机 / 目标 OS / 管理员+驱动测试条件时，这两项写出来也无法验收——IPv6 需完整
+v6 头/ICMPv6/NAT 与双栈真机验证（直接加 `::/0` 会让双栈 App 断网），跨平台需重做
+`pf`/`utun` / `iptables` / `networksetup` 路径、打包签名与 GUI 适配。按「不交付
+未经验证代码」的口径有意暂缓，边界已写入 `docs/precision.md` §5 与 README。
+P0-1 实现为新增 `wn_tun.py`（WinDivert ctypes 后端 + IPv4 包解析/RST + 包级损伤引擎
++ 单实例开关），接入 `/api/tun`、`/api/status.tun`、动态 `scope_note`、`--tun`、
+GUI 按钮与导出报告。
+
+### 已验证（逻辑层，假后端 / 构造包）
+
+- 新增 `tests/test_unit_tun.py` 35 条、`tests/test_integration_tun.py` 8 条，
+  **43 条全部通过**：IPv4 TCP/UDP/ICMP/分片解析、TCP RST 的 RFC 1071 校验和、
+  WinDivert 过滤器与 Outbound 位、令牌桶欠账、延迟/丢包/限速/乱序押包释放、
+  拒连/黑洞/断连/DNS 故障与 RST 只发一次、流表/队列/押包上限、线程启停与错误收敛、
+  假 DLL 的 open/recv/send/close、probe 降级原因、enable/disable/status 幂等；
+  集成层走真实进程内引擎与控制口 socket，验证 `/api/tun` 往返与 400、
+  `status_payload.tun`、TUN 激活时代理层直通（`reject_pct=100` 仍拿到 200）、
+  报告 TUN 口径与统计行、`weaknet.py --help` 暴露 `--tun` 且无凭据参数。
+- 门禁：`_t_split_ready.py` **8/8**、自检 5/5、`_t_patch_runtime.py` PASS
+  （本次顺手修掉门禁自身两个假阳性：`T` 别名撞 gui.theme/_t_release、
+  以及 `Tun` 全名别名没被识别导致新补丁漏检）；`_t_expect.py` 通过
+  （126 模块 / 3777 断言 / 22 镜像）；`_t_api_parity.py` 12/12、
+  `_t_spec_parity.py` 23/23（未改 spec_hash `bd88b72a`）。
+- `tools/check_all.py --layer local` 静态 15 项全过；全量 pytest 单独跑
+  **1681 passed / 2 skipped / 24 deselected**、覆盖 **94.39%**（门槛 94 成立）。
+  门禁一次性跑时 `test_repair_store.py` 的 4 进程并发事务用例曾在满载下偶发
+  25s 超时、`_t_keepalive.py` 曾受端口争用，两者单独重跑均全过——属测试对
+  负载敏感的环境假失败，非产品缺陷；全量套件本体稳定通过。
+- 产品红线：`/api/tun` 与 `--tun` **没有引入访问码 / token / 鉴权 / 配对码**；
+  非管理员、缺驱动时返回可执行原因并保持代理模式可用。
+
+### 未验证 / 不算通过（必须显式声明）
+
+- **真实 WinDivert 驱动 I/O 未跑**：本机非管理员（`IsAdmin=False`），且官方
+  `WinDivert-2.2.2-A.zip` 下载三次失败（curl schannel 握手失败、urllib EOF、
+  PowerShell 基础连接关闭）。GitHub Release API 确认 asset 大小为 405137 B，
+  但未提供 digest；`tools/fetch_windivert.py` 只做大小校验并打印 sha256 供人工核对，
+  传 `--sha256` 才强校验。所有后端 I/O 用例都用假 DLL / 假后端，**不能称为真驱动验收**。
+- `WINDIVERT_ADDRESS` 的 Outbound 位、过滤器语法与 RST 构造来自官方头文件/文档，
+  未在真驱动上回读确认；按进程范围过滤未实现（NETWORK 层无 `processId`）。
+- 本轮改产品源码后 **EXE 已重打**（`gen_exe_version.py` → `build_manifest.py`
+  → PyInstaller → `_t_version.py --require-artifacts` 18/18）；版本仍 v1.1.30 /
+  build 140，未发版。`artifact` 层整层重跑 **5/5**（版本 18/18、EXE 行为 4/4、
+  新鲜度、冒烟 7/7、退出残留 34/34）；`java` / `perf` / `release` / `device`
+  层未跑，不能称「全量通过」。
+  GUI 新按钮只经布局探针/刷新用例回归，未在管理员 + 真驱动环境里点过。
+
+## 覆盖率第三档（可选补测）· 2026-12-17（本地未发版）
+
+二次从零复查列为「可选」的第三档落地：给低覆盖 GUI 模块补纯逻辑 / 防御分支单测。
+新增 `tests/test_unit_coverage_tier3.py` **28 条**（用假 widget / 假引擎函数直接驱动
+mixin，不碰 30s 的 `cb` 子进程探针）：`gui/notes.py` 84→87%、`gui/share.py` 87→92%、
+`gui/usb.py` 89→91%，并覆盖 `weaknet_gui._set` 的「同值不下发」常驻路径契约。
+断言的是行为真值（按钮该不该置灰、推送失败有没有说清、取消另存为不该改数据、
+控件销毁 / adb 缺失 / 还原超时不漏异常），不是「调了某函数」。
+
+- 全量 pytest 单独跑 **1709 passed / 2 skipped / 24 deselected**、覆盖
+  **94.70%**（9385 语句 / 433 缺失 / 2890 分支 / 196 半分支，门槛 94 成立）；
+  期望来源 **127 模块 / 3822 断言 / 22 镜像**；职责块门禁 8/8（55 打桩符号全登记）。
+- `weaknet_gui.main()` 主体（897-933：起引擎线程 + `loop.run_forever` + `tk.mainloop`）
+  **有意不覆盖**：强行打桩只会测到替身本身，且 headless 的 ready / 超时 / ALREADY
+  逻辑早由 `_cb_probe`（`_sec_20`）覆盖并在默认套件消费，另有 e2e 启动分支层。
+- 只新增测试与门禁登记，**未改产品代码**，故 EXE / APK 不受影响；未提交、未推送、未发版。
 
 ## 能力扩展 · 2026-12-17 P1/P2/P3 落地（本地未发版）
 

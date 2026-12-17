@@ -271,6 +271,11 @@ SOURCES = {
     "test_unit_wn_i18n.py": ["产品决策", "spec/spec.json"],
     "test_unit_rules.py": ["产品决策", "现状契约"],
     "test_integration_rules.py": ["产品决策", "实测真值"],
+    # P0-1 整机接管：IPv4 报文结构与 RST 按 RFC 构造（协议真值），
+    # 非管理员/缺驱动的降级与不开新门槛按产品决策，包级损伤时序是构造包实测。
+    "test_unit_tun.py": ["平台真值", "产品决策", "RFC 1071"],
+    "test_integration_tun.py": ["产品决策", "实测真值"],
+    "test_unit_coverage_tier3.py": ["现状契约", "产品决策"],
 }
 
 # 镜像断言登记：(文件, 被测符号) → 为什么可以这样比

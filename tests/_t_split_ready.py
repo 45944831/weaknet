@@ -148,13 +148,16 @@ def _patch_targets():
     for rel in EM.ENGINE_MODULES:
         mod = rel[:-3]
         short = mod.replace("wn_", "")
-        names.update({mod, short, short[0].upper()})
+        # 三种写法都要认：全名 wn_tun、短名 tun、以及测试里更常见的 Tun。
+        # 以前只取 short[0].upper()（= T），导致 `setattr(Tun, "MAX_FLOWS", 2)`
+        # 扫不到，PATCHED 登记被误判过期 —— 门禁自己漏了新模块的补丁。
+        names.update({mod, short, short[0].upper(), short.capitalize()})
     return sorted(names, key=len, reverse=True)
 
 
 _PATCH_RE = re.compile(
-    r"""(?:setattr|setitem)\(\s*(?:%s)"""
-    r"""\s*,\s*["']([A-Za-z_0-9]+)"""
+    r"""(?:setattr|setitem)\(\s*(%s)"""
+    r"""\s*,\s*["']([A-Za-z_0-9]+)["']"""
     % "|".join(re.escape(n) for n in _patch_targets()))
 
 # 直接赋值形式：``W.can_bind = lambda ...``。不带 setattr 的老写法，上面那条
@@ -162,7 +165,7 @@ _PATCH_RE = re.compile(
 # （_settings_file / _tcp_rows / _pid_exe_name / _post_share / _sysproxy_write），
 # 它们在拆分后全部失效，其中三个测试仍在假绿。
 _ASSIGN_RE = re.compile(
-    r"""^[ \t]*(?:%s)\.([A-Za-z_][A-Za-z_0-9]*)[ \t]*=(?!=)"""
+    r"""^[ \t]*(%s)\.([A-Za-z_][A-Za-z_0-9]*)[ \t]*=(?!=)"""
     % "|".join(re.escape(n) for n in _patch_targets()), re.M)
 
 # 门禁自己的文件与历史报告不参与扫描：
@@ -183,6 +186,35 @@ def _scan_files(d):
     return out
 
 
+def _engine_alias_names(text):
+    """这个文件里**真的指向引擎模块**的本地别名集合。
+
+    全局别名表是从 ENGINE_MODULES 推导的短名/首字母，跨文件会在别的模块上
+    撞名：新增 wn_tun.py 后 `T` 成了它的合法别名，而既有测试用 `T` 指代
+    gui.theme 与 _t_release —— 单靠正则会把 `setattr(T, "DARK", ...)`、
+    `T.R = []` 当成引擎打桩，S6/S8 同时误报。按每个文件自己的 import 解析
+    别名，才不会把「另一个 T」算进来（也不会再把真正的补丁漏掉）。
+    """
+    engine = {m[:-3] for m in EM.ENGINE_MODULES} | {"weaknet", "wn"}
+    names = set()
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return names
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                mod = a.name.split(".")[0].replace(".py", "")
+                if mod in engine:
+                    names.add(a.asname or mod)
+        elif isinstance(n, ast.ImportFrom) and n.module:
+            mod = n.module.split(".")[0].replace(".py", "")
+            if mod in engine:
+                for a in n.names:
+                    names.add(a.asname or a.name)
+    return names
+
+
 def scan_patched(tests_dir):
     """扫测试目录，返回 {符号: [文件, ...]}。
 
@@ -194,7 +226,12 @@ def scan_patched(tests_dir):
     d = Path(tests_dir)
     for p in _scan_files(d):
         text = io.open(str(p), encoding="utf-8").read()
-        for sym in _PATCH_RE.findall(text) + _ASSIGN_RE.findall(text):
+        aliases = _engine_alias_names(text)
+        syms = [m.group(2) for m in _PATCH_RE.finditer(text)
+                if m.group(1) in aliases]
+        syms += [m.group(2) for m in _ASSIGN_RE.finditer(text)
+                 if m.group(1) in aliases]
+        for sym in syms:
             found.setdefault(sym, []).append(p.name)
     return found
 

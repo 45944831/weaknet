@@ -579,13 +579,28 @@ def _build_overview(payload, prof, scenes, stats, session, scope):
     out.append("| 场景 key | `%s` |" % _cell(payload.get("preset_key", "-")))
     out.append("| 限速开关 | %s |" % ("开启" if payload.get("limit_on") else "关闭（已停止）"))
     out.append("| 限速闸门 | %s |" % ("打开" if payload.get("gate_open") else "关闭"))
-    out.append("| 覆盖协议 | IPv4 HTTP/HTTPS 代理；直连 socket、UDP、IPv6 不受控（IPv6 不接管、不施加弱网） |")
+    tun = payload.get("tun") if isinstance(payload.get("tun"), dict) else {}
+    if tun.get("active"):
+        out.append("| 覆盖协议 | IPv4 TCP/UDP/ICMP 整机接管（TUN 按包损伤，含 QUIC）；"
+                   "IPv6 不接管、不施加弱网 |")
+    else:
+        out.append("| 覆盖协议 | IPv4 HTTP/HTTPS 代理；直连 socket、UDP、IPv6 不受控"
+                   "（IPv6 不接管、不施加弱网） |")
     # 优先看「本实例是否接管」：只读 ProxyEnable 会把用户自己的公司代理记成
     # 「本次已接管」，是错误归因。老快照没有这个键时退回旧字段。
     _owned = payload.get("sysproxy_owned")
     if _owned is None:
         _owned = payload.get("sysproxy")
     out.append("| 系统代理 | %s |" % ("已接管" if _owned else "未接管"))
+    if tun:
+        if tun.get("active"):
+            tst = tun.get("stats") or {}
+            out.append("| 整机接管（TUN） | 已开启（%s；包上/下 %s / %s，丢包 %s，队列丢弃 %s） |" % (
+                _cell(tun.get("backend") or "windivert"),
+                int(tst.get("packets_up") or 0), int(tst.get("packets_down") or 0),
+                int(tst.get("dropped_loss") or 0), int(tst.get("dropped_queue") or 0)))
+        else:
+            out.append("| 整机接管（TUN） | 未开启（代理模式） |")
     listen = payload.get("listen") or {}
     out.append("| 监听地址 | %s:%s |" %
                (_cell(listen.get("host", "-")), _cell(listen.get("port", "-"))))
@@ -610,7 +625,7 @@ def _build_overview(payload, prof, scenes, stats, session, scope):
     return out
 
 
-def _build_traffic(stats, raw_stats, session):
+def _build_traffic(stats, raw_stats, session, tun=None):
     out = []
     # 4. 流量统计
     out.append("## 流量统计")
@@ -646,6 +661,19 @@ def _build_traffic(stats, raw_stats, session):
                    (human_bytes(raw_stats.get("down")), int(raw_stats.get("down") or 0)))
         out.append("| 引擎累计上行（参考） | %s（%d B） |" %
                    (human_bytes(raw_stats.get("up")), int(raw_stats.get("up") or 0)))
+    if isinstance(tun, dict):
+        tst = tun.get("stats") or {}
+        if any(int(tst.get(k) or 0) for k in
+               ("packets_sent", "dropped_loss", "dropped_fault", "dropped_queue",
+                "dropped_gate", "resets")):
+            out.append("| TUN 发包（上/下） | %d / %d 包 |" %
+                       (int(tst.get("packets_up") or 0),
+                        int(tst.get("packets_down") or 0)))
+            out.append("| TUN 丢包 / 队列丢弃 / 流故障 / RST | %d / %d / %d / %d |" %
+                       (int(tst.get("dropped_loss") or 0),
+                        int(tst.get("dropped_queue") or 0),
+                        int(tst.get("dropped_fault") or 0),
+                        int(tst.get("resets") or 0)))
     out.append("")
     return out
 
@@ -750,6 +778,12 @@ def _build_caveats(payload, redact):
     scope_note = payload.get("scope_note")
     if scope_note:
         out.append("- %s" % scope_note)
+    tun = payload.get("tun") if isinstance(payload.get("tun"), dict) else {}
+    if tun.get("active"):
+        out.append("- 整机接管（TUN）开启时：丢包是**真实丢包**（TCP 会重传，不再用 "
+                   "`stall_ms` 停顿模拟）；延迟/抖动/限速/乱序按 IP 包注入；"
+                   "IPv6 不接管；代理层不再重复注入，按主机规则与 HTTP 状态码/慢响应体"
+                   "只在代理模式生效。")
     out.append("")
     return out
 
@@ -798,7 +832,8 @@ def build(payload, param_specs=(), param_notes=None, frames=None, generated_at=N
     out.extend(_build_conclusion(payload, counts, frames))
     out.extend(_build_interpret(payload, counts, frames, param_specs))
     out.extend(_build_overview(payload, prof, scenes, stats, session, scope))
-    out.extend(_build_traffic(stats, raw_stats, session))
+    out.extend(_build_traffic(stats, raw_stats, session,
+                              tun=payload.get("tun")))
     out.extend(_build_params(payload, prof, param_specs, param_notes))
     out.extend(_build_events(counts, events))
     out.extend(_build_frames(frames))

@@ -64,6 +64,26 @@ class ActionBarMixin:
                 "看能否手动勾选「使用代理服务器」")
         self.refresh_header()
 
+    def toggle_tun(self):
+        """整机接管（Windows TUN / WinDivert）开关。
+
+        与系统代理是两条独立的接管路径：TUN 在 IP 层按包接管 IPv4 的
+        TCP/UDP/ICMP，不需要把系统代理指向本机；开启后代理层自动直通，
+        避免同一份流量被削弱两次。不可用时把原因原样告诉用户（非管理员 /
+        缺驱动），代理模式照常可用。
+        """
+        if sys.platform != "win32":
+            messagebox.showinfo("提示", "整机接管（TUN）仅支持 Windows；"
+                                      "其它系统请在系统设置里填代理。")
+            return
+        cur = W.tun_is_active()
+        res = W.tun_disable() if cur else W.tun_enable()
+        if not res.get("ok"):
+            messagebox.showerror(
+                "失败",
+                "整机接管（TUN）开启失败。\n\n" + (res.get("reason") or "未知原因"))
+        self.refresh_header()
+
     def toggle_lan(self):
         """局域网访问开关。
 
@@ -167,6 +187,14 @@ class ActionBarMixin:
                 if W.G.sysproxy_on or W.sysproxy_owned_by_this_process():
                     W.set_sysproxy(False)
                     W.log_event("config", "退出：已解除本机流量接管")
+            except Exception:
+                pass
+            try:
+                # 整机接管（TUN）退出时必须关掉：WinDivert 句柄随进程退出也会
+                # 释放，但显式关闭能保证日志与 atexit 顺序一致，且不再有包被拦。
+                if W.tun_is_active():
+                    W.tun_disable()
+                    W.log_event("config", "退出：已关闭整机接管（TUN）")
             except Exception:
                 pass
         finally:

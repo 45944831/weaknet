@@ -326,6 +326,26 @@ curl -X POST http://127.0.0.1:8899/api/rules -H 'Content-Type: application/json'
 - 规则只影响**新建立的连接**（在代理入口选定），中途改规则不追杀在途连接；切全局场景也不会改写已命中的规则连接。
 - 仅 Windows 端支持；Android 没有 `/api/rules` 路由，跨端对拍时需显式跳过。`GET /api/rules` 查询当前规则。
 
+### 整机接管 TUN（Windows，可选）
+
+默认代理模式只接管 HTTP/HTTPS 的 TCP。想让 **IPv4 的 TCP/UDP/ICMP（含 QUIC/HTTP3）** 全部经过弱网，
+用整机接管（WinDivert 按 IP 包损伤）：
+
+1. 先准备驱动（只需一次，LGPLv3 官方二进制不入库）：
+   `python tools/fetch_windivert.py`，或手动下载 WinDivert 2.2.2-A.zip，
+   把 `WinDivert.dll` 与 `WinDivert64.sys`（32 位用 `WinDivert32.sys`）放到
+   `drivers/windivert/`；`WEAKNET_WINDIVERT_DIR` 可指向其它目录。
+2. **以管理员身份**启动 WeakNet（GUI 或 `weaknet.exe --tun`），
+   或在已运行的实例里点折叠区里的「整机接管（TUN）」按钮 /
+   `curl -X POST http://127.0.0.1:8899/api/tun -H 'Content-Type: application/json' -d '{"enable":true}'`。
+3. `GET /api/tun` 查状态；不可用时 `ok=false` 并给出「需要管理员权限 / 缺驱动」原因，
+   **不会要求令牌、配对码等任何额外步骤**，代理模式照常可用。
+
+注意：IPv6 与回环流量不接管；开启 TUN 后代理层自动直通，避免同一连接被削弱两次；
+`/api/rules` 的按主机差异化和 HTTP 状态码/慢响应体仍在代理模式生效；
+TUN 丢包是真实丢包（TCP 会重传），与代理模式的停顿语义不同；
+顶层「覆盖协议」提示行与导出报告会随 TUN 开关自动改口径。
+
 ---
 
 ## 图标

@@ -272,6 +272,14 @@ from wn_sysproxy import (  # noqa: F401
 
 # detect_lan_ip 已下沉到 wn_ports，门面从那里 re-export（见文件头）
 
+# ---- L2 Windows 整机接管（TUN）：门面 re-export 保持 W.tun_* 用法 ----
+# 真正实现与状态都在 wn_tun.py；GUI/脚本通过 W.tun_enable / W.tun_status 访问。
+from wn_tun import (  # noqa: F401,E402
+    TUN_SCOPE_NOTE, build_filter as tun_build_filter,
+    disable as tun_disable, enable as tun_enable,
+    find_windivert as tun_find_windivert, is_active as tun_is_active,
+    probe as tun_probe, scope_note as tun_scope_note, status as tun_status)
+
 # --------------------------------------------------------------------------
 # L3 数据面（令牌桶/上下文/延迟线/管道/隧道）
 # --------------------------------------------------------------------------

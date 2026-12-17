@@ -16,6 +16,7 @@ import wn_http as H
 import wn_proc as P
 import wn_rules as RULES
 import wn_spec as SP
+import wn_tun as TUN
 from wn_ctrl_http import MAX_HEADER_BYTES, MAX_HEADER_LINES
 import wn_scope as SC
 from wn_scope import log_event, scope_hit
@@ -223,8 +224,14 @@ async def handle_proxy(reader, writer):
     ctx.register(writer)
     try:
         # ---- 识别来源进程，决定这条连接是否被接管 ----
-        pname = await _proxy_peer_and_scope(writer)
-        bypass = not scope_hit(pname)
+        # 整机接管（TUN）开启时，流量在 IP 层已按包损伤；代理层必须直通，
+        # 否则同一份流量会被两层各削弱一次（浏览器经代理时最明显）。
+        if TUN.is_active():
+            pname = None
+            bypass = True
+        else:
+            pname = await _proxy_peer_and_scope(writer)
+            bypass = not scope_hit(pname)
         if bypass:
             ctx.fixed = True
             ctx.bypassed = True

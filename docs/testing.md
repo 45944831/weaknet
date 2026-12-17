@@ -91,20 +91,23 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 `report_gen.py` 等），排除 `tests/` 与 `tools/`。不排除的话测试代码自己
 覆盖自己，总数会从 60% 虚高到 72%，看不出真正的盲区。
 
-**当前实测（2026-12-17 P1/P2/P3 能力落地后）：生产模块 95%（94.89%）**（含分支，
-8691 语句 + 2668 分支，1638 passed / 2 skipped / 24 deselected）。
+**当前实测（2026-12-17 覆盖率第三档补测后）：生产模块 94%（94.70%）**（含分支，
+9385 语句 / 433 缺失 + 2890 分支 / 196 半分支，1709 passed / 2 skipped / 24 deselected）。
 历史基线：2026-12-09 为 92.11%（1366 passed），拆分后 92.32%（1398 passed），
 2026-12-11 补测后为 92.70%（8206 语句 / 1411 passed），2026-12-12 为 93%（1426 passed），
 2026-12-14 v1.1.29 为 92.56%（1460 passed），2026-12-16 v1.1.30 为 92.52%（1477 passed），
 2026-12-16 补测异常/边界路径后为 94.87%（1584 passed），
 再补断言式验收工具后为 94.85%（1595 passed），
 2026-12-17 落地 P1/P2/P3 能力（规则层 / 连接级故障 / 7 个 CLI 工具）后为 94.89%
-（1638 passed；缺失行 391 / 分支未全 176，新增模块 `wn_rules.py` 95%）。
-CI 的 `unit-tests` job 用 `--cov-fail-under=94` 防倒退；当前 94.89% 留了约 0.9 个点余量。
+（1638 passed；缺失行 391 / 分支未全 176，新增模块 `wn_rules.py` 95%）；
+同日补 P0-1 整机接管（`wn_tun.py` 90%，新增 43 条用例）后为 94.39%（1681 passed）；
+再补覆盖率第三档（`test_unit_coverage_tier3.py` 28 条，notes 84→87%、share 87→92%、
+usb 89→91%）后为 94.70%（1709 passed；期望来源 127 模块 / 3822 断言 / 22 镜像）。
+CI 的 `unit-tests` job 用 `--cov-fail-under=94` 防倒退；当前 94.70% 余量约 0.7 个点。
 
 > **拆分后模块基准变了，别再按旧文件名读这张表。** `weaknet.py` 已从整块引擎降为
-> **432 行门面**，业务分散到 27 个 `wn_*.py`。当前覆盖率较低的模块是
-> `gui/notes.py` 84%、`gui/share.py` 87%、`gui/usb.py` 89%、`weaknet.py` 89%、
+> **440 行门面**，业务分散到 28 个 `wn_*.py`。当前覆盖率较低的模块是
+> `gui/notes.py` 87%、`gui/share.py` 92%、`gui/usb.py` 91%、`weaknet.py` 89%、
 > `weaknet_gui.py` 90%、`gui/leftcol.py` 91%，其余未满 100% 的模块都在 92% 以上
 > （`usb_phone.py` / `usb_transport.py` / `gui/theme.py` / `wn_session.py` /
 > `wn_identity.py` / `update_check.py` 等 20 个文件已 100%）。剩余缺口多是

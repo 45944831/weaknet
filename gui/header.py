@@ -66,6 +66,12 @@ class HeaderMixin:
                                  fg="white", relief="flat", padx=14, pady=6,
                                  cursor="hand2", command=self.toggle_sysproxy)
         self.btn_sys.pack(side="left")
+        # 整机接管（TUN）：Windows 上按 IP 包接管 IPv4 的 TCP/UDP/ICMP（含 QUIC）。
+        # 需要管理员权限 + WinDivert 驱动；不可用时点一下弹出原因，不影响代理模式。
+        self.btn_tun = tk.Button(btns, text="整机接管（TUN）", font=FONT, bg=BTN2,
+                                 fg=TEXT, relief="flat", padx=12, pady=6,
+                                 cursor="hand2", command=self.toggle_tun)
+        self.btn_tun.pack(side="left", padx=(8, 0))
         self.btn_lan = tk.Button(btns, text="开启局域网访问", font=FONT, bg=BTN2,
                                  fg=TEXT, relief="flat", padx=12, pady=6,
                                  cursor="hand2", command=self.toggle_lan)
@@ -96,10 +102,13 @@ class HeaderMixin:
         # TCP 代理，走 QUIC/HTTP3 的 App 根本不经过这里。界面不写，用户就会拿
         # 「弱网下视频也没事」当结论。文案来自 spec.json 的 scope.win，
         # 与 Android 端同源，避免两端各写一句、久而久之变成两种口径。
-        self.lab_scope = tk.Label(top, text=W.SCOPE_WIN, font=FONT, bg=CARD,
-                                  fg=MUTED, anchor="w", justify="left",
-                                  wraplength=780)
-        self.lab_scope.pack(fill="x", padx=14, pady=(0, 10))
+        # 注意：这个属性名不能用 lab_scope —— gui/scope.py 的「接管范围」卡片
+        # 会用同名属性覆盖它（布局探针与刷新测试都认那个）。顶栏这行独立叫
+        # lab_scope_note，整机接管开启时 refresh_header 会换成 TUN 口径。
+        self.lab_scope_note = tk.Label(top, text=W.tun_scope_note(), font=FONT,
+                                       bg=CARD, fg=MUTED, anchor="w",
+                                       justify="left", wraplength=780)
+        self.lab_scope_note.pack(fill="x", padx=14, pady=(0, 10))
 
         self.refresh_header()
 

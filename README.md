@@ -35,13 +35,14 @@
 | **时间轴组合** | 把多支场景按「先 30 秒弱网、再 20 秒断网、最后 10 秒直连」排成一条，可循环 |
 | **接管范围** | 全部接管 / 仅接管指定项 / 排除指定项（Windows 按进程名，Android 按包名） |
 | **一键接管与还原** | Windows 自动改系统代理并在退出时还原；Android 一个开关接管整机，停止即刻恢复 |
+| **整机接管 TUN（Windows，可选）** | 以管理员 + WinDivert 驱动按 IPv4 IP 包接管 TCP/UDP/ICMP（含 QUIC）；`--tun` / GUI 按钮 / `/api/tun` 开关，不开也照常用代理模式，不增加鉴权步骤 |
 | **USB 手机弱网** | 手机不装 App，通过 `adb reverse` + 系统代理给 USB 连接的手机施加弱网 |
 | **环境共享** | 同一局域网互推场景与组合，对方不用手抄参数 |
 | **新版本提示** | 后台查 GitHub 最新 Release，有新版时顶栏版本号变红，点击直达下载页 |
 
 两端共用同一套场景、参数与文案规格（`spec/spec.json` 是**数据规格**唯一真源；API 路由/状态码由两端控制层实现并通过 `tests/_t_api_parity.py` 校验一致性），Windows ↔ Android 结果可直接对照。
 
-> **覆盖范围**：Windows / USB 走 HTTP 代理，只影响遵循系统代理的 HTTP/HTTPS 流量 —— UDP、QUIC（HTTP/3）、ICMP 与 IPv6 完全不经过隧道，不受弱网影响。Android 走 TUN 用户态转发，接管 IPv4 的 TCP 与 UDP（含 QUIC）；IPv6 不进入隧道（系统会阻断该族出站）。三类接入方式的差异见 [docs/precision.md](docs/precision.md)。
+> **覆盖范围**：Windows / USB 默认走 HTTP 代理，只影响遵循系统代理的 HTTP/HTTPS 流量 —— UDP、QUIC（HTTP/3）、ICMP 与 IPv6 不经过隧道。Windows 另可选**整机接管 TUN**（管理员 + WinDivert 驱动），按 IPv4 包接管 TCP/UDP/ICMP（含 QUIC），IPv6 仍不接管；开启后代理解层自动直通。Android 走 TUN 用户态转发，接管 IPv4 的 TCP 与 UDP（含 QUIC）；IPv6 不进入隧道（系统会阻断该族出站）。**桌面端仅提供 Windows 版**，暂无 macOS / Linux 客户端；IPv6 双端隧道与 macOS/Linux 桌面端因缺少可验收的真机/目标 OS 环境而有意暂不做。差异见 [docs/precision.md](docs/precision.md)。
 
 ## 下载
 
@@ -307,7 +308,7 @@ v1.1.30 实测：真机七相位 **50/50**（APK 指纹 `e4126c9d…`，与磁�
 - [精度声明](docs/precision.md)：模拟层次、各参数真实语义、已知偏差与校准方法
 - [验证记录](docs/verification.md)：v1.1.0 – v1.1.29 实测与已修缺陷
 - [测试入口](docs/testing.md)：分层测试怎么跑、真机脚本选哪个、历史脚本约定
-- [引擎架构与职责地图](docs/architecture.md)：28 个引擎模块 / 29 个职责块的边界、依赖方向、模块别名，以及拆分要付的门禁与打桩成本
+- [引擎架构与职责地图](docs/architecture.md)：29 个引擎模块 / 31 个职责块的边界、依赖方向、模块别名，以及拆分要付的门禁与打桩成本
 - [操作序列矩阵](docs/op-matrix.md)：12 个有副作用操作的共享资源与两两组合结论
 - [资源所有权四问](docs/ownership.md)：系统代理 / ADB 映射 / TUN 路由 / 监听端口的所有权判定
 - [平台默认值清单](docs/platform-defaults.md)：Android SDK / HTTP / DNS 不显式设置时的真实默认值，以及被默认值坑到的 9 处

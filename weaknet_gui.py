@@ -679,6 +679,14 @@ class App(LeftColMixin, HeaderMixin, PresetsMixin, ComboEditorMixin, ActionBarMi
         self._set(self.btn_lan, text=v["lan_text"])
         self._set(self.btn_sys, text=v["sys_text"],
                   bg=OK if v["sys_on"] else ACCENT)
+        try:
+            tun_on = W.tun_is_active()
+            tun_note = W.tun_scope_note()
+        except Exception:
+            tun_on, tun_note = False, W.SCOPE_WIN
+        self._set(self.btn_tun, text="关闭整机接管（TUN）" if tun_on else "整机接管（TUN）",
+                  bg=OK if tun_on else BTN2)
+        self._set(self.lab_scope_note, text=tun_note)
 
     def _paint_selected(self, btns, sel_key, attr):
         """给选中按钮上色；选中项没变就整轮跳过。

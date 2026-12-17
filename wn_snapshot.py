@@ -10,7 +10,8 @@ import wn_session as SE
 import wn_identity as ID
 import wn_sysproxy as SY
 import wn_state as S
-from wn_conf import MAX_INBOX, SHARE_VER, SCOPE_WIN, SPEC_HASH
+import wn_tun as TUN
+from wn_conf import MAX_INBOX, SHARE_VER, SPEC_HASH
 from wn_base import IS_WIN
 from version import BUILD, VERSION
 
@@ -91,7 +92,11 @@ def status_payload():
         "spec_hash": SPEC_HASH,
         # 接管范围（本端口径）：报告用它写进「口径说明」。放进快照而不是让
         # report_gen 直接读 spec，是因为 report_gen 刻意不依赖引擎全局状态。
-        "scope_note": SCOPE_WIN,
+        # 整机接管开启时换成 TUN 口径（IPv4 TCP/UDP/ICMP），不再谎称只有代理 TCP。
+        "scope_note": TUN.scope_note(),
+        # 整机接管（WinDivert）状态：available/active/reason/stats。
+        # 未开启时也带（available 与原因），界面与脚本不用另发请求就能判断。
+        "tun": TUN.status(),
     }
 
 

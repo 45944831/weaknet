@@ -24,6 +24,7 @@ import wn_sysproxy as SY
 import wn_netutil as NU
 import wn_proc as PR
 import wn_rules as RULES
+import wn_tun as TUN
 import wn_ctrl_http as CH
 from wn_base import IS_WIN
 from wn_conf import (PARAM_SPECS, PIN_LEN, PRESETS,
@@ -127,6 +128,25 @@ async def _h_rules(writer, method, body):
         CH._json_ok(writer, {"ok": True, "rules": rules})
     else:
         CH._json_ok(writer, {"rules": RULES.get_rules()})
+
+
+@_route("/api/tun")
+async def _h_tun(writer, method, body):
+    """Windows 整机接管（TUN / WinDivert）：GET 查状态，POST {enable:bool} 开关。
+
+    需要管理员权限与 WinDivert 驱动；不可用时回 200 + ok=false 与可执行原因，
+    代理模式不受影响。Android 端对应能力是 /api/vpn，两端路径不共用。
+    """
+    if method == "POST":
+        data = CH._parse_json(body)
+        enable = data.get("enable") if isinstance(data, dict) else None
+        if not isinstance(enable, bool):
+            CH._json_err(writer, 400, "bad request")
+            return
+        res = TUN.enable() if enable else TUN.disable()
+        CH._json_ok(writer, res)
+    else:
+        CH._json_ok(writer, TUN.status())
 
 
 @_route("/api/upresets")

@@ -74,6 +74,8 @@ adb reverse tcp:8899 tcp:8899
 | POST | `/api/upreset/del` | `{"id":"..."}` |
 | POST | `/api/stop` | 无 body 也可；停止限速、恢复直连、保留选中场景 |
 | POST | `/api/sysproxy` | `{"enable": true/false}`；Windows 接管系统代理 |
+| GET | `/api/tun` | Windows-only：查询整机接管状态（`ok` / `active` / `available` / `reason` / `backend` / `filter` / `stats` / `scope_note`） |
+| POST | `/api/tun` | Windows-only：`{"enable": true/false}` 开关整机接管（WinDivert 按 IP 包接管 IPv4 TCP/UDP/ICMP）。非管理员 / 缺驱动时回 `200 + ok=false` 与可执行原因，代理模式不受影响；无需任何令牌 |
 | POST | `/api/listen` | 共享监听开关参数（字段以当前端实现为准） |
 | POST | `/api/push` | 向对端推送共享载荷；Android 也接受 `/api/share/push` |
 | POST | `/api/inbox/resolve` | 处理收件箱条目；Android 也接受 `/api/share/inbox` 的 POST |
@@ -84,7 +86,8 @@ adb reverse tcp:8899 tcp:8899
 
 | 路径 | Windows | Android |
 |---|---|---|
-| `/api/vpn` | 501（由 GUI 管理 TUN/VPN） | POST 控制 VPN 接管 |
+| `/api/vpn` | 501（桌面端用 `/api/tun` 控制 WinDivert 整机接管） | POST 控制 VPN 接管 |
+| `/api/tun` | GET/POST 整机接管（需管理员 + WinDivert 驱动） | 无此路由（404），Android 的 TUN 走 `/api/vpn` |
 | `/api/float`、`/api/float/show` | 501 | 悬浮窗状态 / 显示 |
 | `/api/sysproxy` | 接管系统代理 | 兼容入口，具体行为以设备实现为准 |
 | `/api/rules` | 按目标主机/端口规则与连接级故障 | 无此路由（404） |

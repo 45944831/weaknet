@@ -15,11 +15,11 @@
 
 分层（用 --list 看完整命令）
 --------------------------
-* local      本地确定性全门禁：EOL + Python 3.8 语法 + ruff + bandit + 期望来源
-              + 版本/规格/API 契约 + 职责块/运行时打桩 + 崩溃一致性
-              + 全量 pytest（带覆盖率与 90% 门槛）。无设备、无网络、无产物，
-              这是日常改动的「全量」，CI 必过。2026-12-12 补齐了原先漏编排的
-              Python 3.8 语法、崩溃一致性探针、覆盖率门槛三项。
+* local      本地确定性门禁（16 项）：EOL + Python 3.8 兼容（语法 + 常用 3.9+ API）
+              + ruff + bandit + 期望来源登记 + 测试资产登记 + 5 个契约
+              （版本 / 规格 / API / 职责块 / 打桩运行时）+ 崩溃一致性
+              + keep-alive + 关窗收尾 + 全量 pytest（覆盖率门槛 94）。
+              无设备、无网络、无产物，这是日常改动的「本地全量」，CI 必过。
 * java       Java 纯 JDK 单测：CI lint-and-java 必过，本地用 tools/check_java.py
               包装（WN_JW_OUT 指向专用空目录绕开沙箱删除拦截）。需 JDK + android.jar。
 * artifact   产物门禁：版本号 --require-artifacts + EXE 行为 + EXE 语义新鲜度 + EXE 冒烟。
