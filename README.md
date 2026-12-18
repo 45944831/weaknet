@@ -242,7 +242,7 @@ weaknet/
 ├── usb_phone.py        USB 手机弱网（adb reverse / 系统代理 / 拔线守护）
 ├── usb_transport.py    USB 传输层（adb 定位与调用）
 ├── usb_journal.py      USB 接管记录（owner 记录）
-├── report_gen.py       测试报告生成（纯函数：状态快照 → Markdown）
+├── report_gen.py       测试报告生成（纯函数：状态快照 → Markdown / HTML / CSV）
 ├── update_check.py     GitHub 新版本检查（后台线程 + 跳转域名白名单）
 ├── version.py          版本号唯一真值（VERSION / BUILD）
 ├── product_manifest.py 产品输入清单（构建指纹）

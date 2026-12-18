@@ -21,6 +21,9 @@ WeakNet 参数，让 CI 能复现同一类网络体验。
     py -3 tools/wn_profile.py --har site.har --out profile.json   # 直接读 HAR
     py -3 tools/wn_profile.py --measure app.json --preset-only     # 只选内置场景
 
+--out 的 JSON：params 是可直接下发 /api/profile 的扁平参数；config 是可直接交给
+`wn_config import --file` 的 schema=1 模板（含 spec_hash，默认只校验）。
+
 measure JSON 支持的键（缺哪个就只用剩下的拟合，并标注未拟合）：
     rtt_ms / latency_ms         网络往返时延（取其一）
     down_kbps / down_bps        下行吞吐
@@ -176,10 +179,22 @@ def infer(measure, preset_only=False):
         if m[src_key] is not None and not preset_only:
             prof[dst_key] = _clamp(dst_key, m[src_key])
 
+    prof_name = "画像反推（基于 %s）" % name
     result = {
         "preset": key,
         "preset_name": name,
-        "profile": {"name": "画像反推（基于 %s）" % name, "params": prof},
+        "name": prof_name,
+        # 扁平参数：直接 POST /api/profile（或 SDK set_profile(params, name)）。
+        # 不能输出 {"name":..., "params":{...}} 嵌套——/api/profile 的归一化只认
+        # 已知数值字段，嵌套结构会被静默丢弃、落成一份全 0 的「自定义」参数。
+        "params": dict(prof),
+        # 可直接交给 `wn_config import --file` 的 schema=1 模板（默认只校验）。
+        "config": {
+            "schema": 1,
+            "spec_hash": C.SPEC_HASH,
+            "presets": [{"name": prof_name, "profile": dict(prof)}],
+            "combos": [],
+        },
         "fit_keys": fitted,
         "distance": round(dist, 4),
         "spec_hash": C.SPEC_HASH,
@@ -199,8 +214,13 @@ def render(result, warnings):
     lines = ["网络画像反推：最接近内置场景「%s」（%s），拟合距离 %.4f"
              % (result["preset_name"], result["preset"], result["distance"]),
              "拟合指标：" + ", ".join(result["fit_keys"]),
-             "", "推荐参数（可导入 wn_config / /api/profile）："]
-    lines.append(json.dumps(result["profile"], ensure_ascii=False, indent=2))
+             "",
+             "推荐参数（直接 POST /api/profile，或 WeakNetClient.set_profile(params, name)）："]
+    lines.append(json.dumps(dict(result["params"], name=result["name"]),
+                            ensure_ascii=False, indent=2))
+    lines.append("")
+    lines.append("可导入配置：--out 输出里的 config 字段可直接给 `wn_config import --file`"
+                 "（默认只校验，加 --apply 才下发）。")
     lines.append("")
     lines.append("注意：")
     for w in dict.fromkeys(warnings):  # 去重保序

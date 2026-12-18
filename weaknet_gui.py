@@ -437,7 +437,7 @@ class App(LeftColMixin, HeaderMixin, PresetsMixin, ComboEditorMixin, ActionBarMi
         pass   # 实时状态已并入顶栏（见 _build_header）
 
     def export_report(self):
-        """把当前状态快照导出成 Markdown 报告（供开发阅读）。
+        """把当前状态快照导出成报告（Markdown / HTML / CSV，按扩展名选格式）。
 
         取数走 W.status_payload()——与 /api/status 同一份口径，不另起一套。
         帧统计是 GUI 独有的，单独从 self._frames 取；没有就写 None，不影响报告。
@@ -457,18 +457,22 @@ class App(LeftColMixin, HeaderMixin, PresetsMixin, ComboEditorMixin, ActionBarMi
             "「否」：保留完整 IP，仅限内部排障使用。")
         if redact is None:          # 取消导出
             return
-        text = R.build(payload, param_specs=W.PARAM_SPECS,
-                       param_notes=W.PARAM_NOTES, frames=frames, redact=redact)
         initial = R.default_filename()
         path = filedialog.asksaveasfilename(
             title="导出弱网测试报告",
             defaultextension=".md",
             initialfile=initial,
-            filetypes=[("Markdown 报告", "*.md"), ("文本文件", "*.txt"),
+            filetypes=[("Markdown 报告", "*.md"), ("HTML 报告", "*.html"),
+                       ("CSV 指标表", "*.csv"), ("文本文件", "*.txt"),
                        ("所有文件", "*.*")])
         if not path:
             return
         try:
+            # 按用户选的扩展名选渲染器：.html/.csv 与 Markdown 共用同一份 payload
+            # 与统计真源；其它扩展名回退 Markdown，不会「选了 HTML 却写出 Markdown」。
+            text = R.build_for_format(
+                os.path.splitext(path)[1], payload, param_specs=W.PARAM_SPECS,
+                param_notes=W.PARAM_NOTES, frames=frames, redact=redact)
             # newline=""：不让 Python 在 Windows 把 \n 改写成 \r\n，
             # 报告在任意平台 diff / 归档都是同一份字节。
             with open(path, "w", encoding="utf-8", newline="") as f:

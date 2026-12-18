@@ -28,7 +28,7 @@ python weaknet.py --proxy-port 8888 --ctrl-port 8899
 
 桌面 GUI 布局：顶部状态条带**限速总开关**（`▶ 开启限速` / `⏹ 停止限速`）、一键接管本机流量、局域网访问；其下**通栏置顶是「接管范围」**——它是「这次测谁」的开关，范围不对后面所有参数都白调，所以放在最显眼的位置；再往下左边是**场景预设 + 自定义参数**，右边是**「📱 USB 手机弱网」与事件日志**。**「🔗 环境共享」按钮在「⭐ 我的自定义」标题旁边**——共享的正是这些自定义场景，入口放在它们旁边最顺手。**「场景预设」标题右侧的「！」**打开全部档位的参数与适用症状说明（见下文）。自定义参数默认折叠，点标题展开。左栏内容超出窗口高度时可滚动（鼠标滚轮或右侧滚动条），小屏上不会再有「参数被裁掉、翻不出来」。
 
-**「事件日志」标题右侧的「导出报告」**：测完点它，把当前状态快照（版本、spec 哈希、场景、非默认参数、流量统计、事件汇总、GUI 帧统计）渲染成一份开发可读的 Markdown，存到你选的路径，默认文件名带时间戳不会覆盖上一次。报告里专门写了「口径说明」——逐包延迟、丢包是停顿不是 TCP 重传、字节只算被接管的连接——避免开发按错误模型去解读数字。日志本身只是流水账，报告才是给人看的结论。
+**「事件日志」标题右侧的「导出报告」**：测完点它，把当前状态快照（版本、spec 哈希、场景、非默认参数、流量统计、事件汇总、GUI 帧统计）渲染成一份开发可读的报告，存到你选的路径，默认文件名带时间戳不会覆盖上一次。保存框里按扩展名选格式：`.md`（默认）/`.html`（自包含网页，可直接发人）/`.csv`（指标 key,value,note 三列，便于表格分析），三种格式同源不重算。报告里专门写了「口径说明」——逐包延迟、丢包是停顿不是 TCP 重传、字节只算被接管的连接——避免开发按错误模型去解读数字。日志本身只是流水账，报告才是给人看的结论。
 
 ### 断言式验收（CI / 命令行）
 
@@ -298,7 +298,7 @@ App 固定竖屏，不随手机方向旋转；设置浮层点 ✕、点外部或
 | `wn_i18n.py` | 术语表覆盖检查与翻译 CSV 导出（英文界面/报告基础）；核心界面示例见 `i18n_runtime.py` | `py -3 tools/wn_i18n.py check`；`py -3 tools/wn_i18n.py csv --out terms.csv` |
 | `weaknet_check.py` | 断言式验收：快照 + 外部测量 → PASS/FAIL + CI 退出码 0/1/2，可输出 JUnit XML | `py -3 tools/weaknet_check.py --snapshot s.json --assert 'session.total>=1' --junit` |
 | `wn_api.py` | 从控制口路由真源导出机器可读 API 契约（JSON / Markdown） | `py -3 tools/wn_api.py --json --out api.json`；`--md` |
-| `wn_profile.py` | 从真实测量/HAR 反推最接近的内置场景与可复现参数，附误差与边界说明 | `py -3 tools/wn_profile.py --measure app.json --out profile.json`；`--har site.har` |
+| `wn_profile.py` | 从真实测量/HAR 反推最接近的内置场景与可复现参数，附误差与边界说明；`--out` 含 `params`（扁平参数，直接下发 `/api/profile`）与 `config`（可直接给 `wn_config import`） | `py -3 tools/wn_profile.py --measure app.json --out profile.json`；`--har site.har` |
 
 SDK：`wn_client.py` 提供 `WeakNetClient`（`status()` / `select_preset()` / `set_limit()` /
 `set_profile()` / `set_rules()` / `set_tun()` 等），默认连本机 8899、无鉴权、标准库实现，CI 脚本可直接 import。
@@ -309,7 +309,7 @@ SDK：`wn_client.py` 提供 `WeakNetClient`（`status()` / `select_preset()` / `
 - `wn_config` 导入不会创建内置预设，只写自定义场景与组合，与 GUI 走同一条校验路径；`spec_hash` 不一致默认拒绝，`--allow-other-spec` 才放行。
 - `wn_compare` / `wn_plot` / `wn_timeline` 均为离线处理文件；`wn_timeline` 输出可用于长测事后定位，不影响运行中的引擎。
 - 多语言：默认中文（恒等变换，零门槛）；`WEAKNET_LANG=en` 时核心界面按 `i18n/glossary.json` 查表翻译，缺词回退中文。全量 GUI 英文需同步金样测试与双端规格，属另一次发版范围。
-- `wn_profile` 只用 WeakNet 可表达的维度（时延/抖动/带宽/丢包/断连率）拟合；HAR 首包时延含服务端处理时间，作为 RTT 近似，须用端到端 RTT 校准。它给的是「可复现起点」，不是真实网络的等价还原。
+- `wn_profile` 只用 WeakNet 可表达的维度（时延/抖动/带宽/丢包/断连率）拟合；HAR 首包时延含服务端处理时间，作为 RTT 近似，须用端到端 RTT 校准。它给的是「可复现起点」，不是真实网络的等价还原。输出结构是扁平 `params`（不是嵌套 `{"params":...}`——`/api/profile` 的归一化只认已知数值字段，嵌套会被静默丢成默认参数）与 `config`（schema=1 模板，含 spec_hash，`wn_config import` 默认只校验）。
 - `weaknet_check --junit` 的退出码与文本/JSON 完全一致（0 过 / 1 失败 / 2 输入错误），CI 不要只看 JUnit 文件判定，必须同时用退出码区分输入错误。
 
 ### 按目标差异化与连接级故障（Windows）

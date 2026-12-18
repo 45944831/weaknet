@@ -1011,3 +1011,20 @@ def build_csv(payload, param_specs=(), param_notes=None, frames=None,
         writer.writerow(tuple(_cell(v) for v in row))
     text = buf.getvalue()
     return redact_text(text) if redact else text
+
+
+def build_for_format(fmt, payload, param_specs=(), param_notes=None, frames=None,
+                     generated_at=None, redact=True):
+    """按导出扩展名/格式选渲染器：.html/.htm → HTML，.csv → CSV，其余 → Markdown。
+
+    GUI 导出对话框与脚本共用这一个分发点，避免「对话框选了 .html 却写出
+    Markdown」这类入口与实现不一致；未知/空扩展名回退 Markdown，不静默报错。
+    """
+    f = str(fmt or "").lower().lstrip(".")
+    if f in ("html", "htm"):
+        return build_html(payload, param_specs, param_notes, frames,
+                          generated_at, redact)
+    if f == "csv":
+        return build_csv(payload, param_specs, param_notes, frames,
+                         generated_at, redact)
+    return build(payload, param_specs, param_notes, frames, generated_at, redact)

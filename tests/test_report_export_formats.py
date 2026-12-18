@@ -82,3 +82,18 @@ def test_markdown_build_unchanged_by_export_additions():
     text = R.build(base_payload(), SPECS, NOTES, generated_at="t")
     assert text.startswith("# WeakNet 弱网测试报告")
     assert "## 一句话结论" in text and "## 产物指纹" in text
+
+
+def test_build_for_format_dispatches_by_extension():
+    """GUI 导出按扩展名选渲染器：.html/.csv 各自生效，其余回退 Markdown。"""
+    p = base_payload()
+    md = R.build(p, SPECS, NOTES, generated_at="t")
+    assert R.build_for_format(".md", p, SPECS, NOTES, generated_at="t") == md
+    html = R.build_for_format(".HTML", p, SPECS, NOTES, generated_at="t")
+    assert html.startswith("<!DOCTYPE html>") and "<h1>" in html
+    assert R.build_for_format("htm", p, SPECS, NOTES, generated_at="t").startswith("<!DOCTYPE html>")
+    csv_text = R.build_for_format(".csv", p, SPECS, NOTES, generated_at="t")
+    assert csv_text.startswith("key,value,note\n")
+    # 未知/空扩展名回退 Markdown，不静默产出错误格式
+    assert R.build_for_format("", p, SPECS, NOTES, generated_at="t") == md
+    assert R.build_for_format(".txt", p, SPECS, NOTES, generated_at="t") == md

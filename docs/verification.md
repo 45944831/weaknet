@@ -133,19 +133,33 @@ mixin，不碰 30s 的 `cb` 子进程探针）：`gui/notes.py` 84→87%、`gui/
   三列，统计取自与 Markdown 相同的真源函数，RFC 4180 转义）。金样 Markdown 不变。
 - **网络画像反推**：`tools/wn_profile.py` 从真实测量（RTT/吞吐/丢包，或 HAR 经
   wn_har 指标）选最接近的内置预设并微调，参数范围/类型取 spec 真源、按类型取整，
-  输出可下发的 profile + 误差与边界说明。明确标注 HAR 首包含服务端时间、只拟合
-  WeakNet 可表达的维度。
+  输出扁平 `params`（直接下发 `/api/profile`）与 `config`（可直接给
+  `wn_config import` 的 schema=1 模板）+ 误差与边界说明。明确标注 HAR 首包含
+  服务端时间、只拟合 WeakNet 可表达的维度。
 
-**实测**
-- 全量 pytest + 覆盖率（重打 EXE 前一次，golden 因源码变更预期红、重打后复验）：
-  覆盖 **94.24%**（9942 语句 / 500 缺失 / 3046 分支 / 216 半分支，门槛 94 成立）；
-  `report_gen.py` 99%、`wn_client.py` 86%。
-- 期望登记 **136 模块 / 3993 断言 / 22 镜像**；marker 136 文件四档全归属；
-  职责块 8/8、打桩运行时、期望登记、测试资产、EOL 全过。
+**提交后复查补漏（2026-12-18，`c628762` 之后）**
+- **HTML/CSV 导出没有入口**：提交后复查发现 `build_html`/`build_csv` 只有测试调用，
+  GUI「导出报告」只写 Markdown、无 CLI，README 却已写「可导出 Markdown/HTML/CSV」。
+  补 `report_gen.build_for_format()` 统一按扩展名分发，GUI 保存框加 HTML / CSV
+  选项，`.html/.htm/.csv` 走对应渲染、其余回退 Markdown；新增 1 条分发单测。
+- **画像输出与 `/api/profile` 结构不匹配**：原输出 `profile={"name":..., "params":{...}}`
+  嵌套，而 `/api/profile` 的 `_norm_user_profile` 只认已知数值字段——嵌套 dict 被
+  **静默丢弃**，落成一份全 0 的「自定义」参数；`wn_config import` 也要 schema=1
+  模板。改为输出扁平 `params` + `config` 模板，render 提示同步改；测试补上
+  「经 `_norm_user_profile` 归一化后拟合值不丢」与「`wn_config.validate` 通过」
+  两条真断言（原 docstring 声称「可被 /api/profile 接受」但没有断言）。
+
+**实测（2026-12-18 复查补漏重打 EXE 后）**
+- 全量 pytest + 覆盖率：覆盖 **94.25%**（9949 语句 / 500 缺失 / 3050 分支 / 216 半分支，
+  门槛 94 成立）；`report_gen.py` 99%、`wn_client.py` 86%；1763 passed / 2 skipped /
+  24 deselected，另有 1 个已知时序 flake `test_repair_store` 并发事务（单独复跑 4 passed）。
+- 期望登记 **136 模块 / 4006 断言 / 22 镜像**；marker 136 文件四档全归属；
+  职责块 8/8、打桩运行时、期望登记、测试资产、EOL、ruff、bandit、Python 3.8 全过。
 - 新增 4 个测试文件：`test_unit_acceptance_check.py` 追加 JUnit 5 条、
   `test_unit_client_sdk.py`（7）、`test_unit_api_contract_export.py`（5）、
-  `test_report_export_formats.py`（7）、`test_unit_profile_inference.py`（8）。
-- EXE 已重打（`source_sha256=b728ce62…`；产品源码 `report_gen.py` + 新增 `wn_client.py` 均进打包清单）。
+  `test_report_export_formats.py`（8）、`test_unit_profile_inference.py`（9）。
+- EXE 已重打（`source_sha256=a2b352d9…`，版本门禁 18/18；产品源码 `report_gen.py` +
+  `weaknet_gui.py` + 新增 `wn_client.py` 均进打包清单）。
   踩坑：`wn_client` 是 SDK、GUI 不 import，`product_manifest.python_sources` 把根目录
   `*.py` 全登记为运行时代码，首次重打后 `_t_version` 报「EXE 内没有 wn_client 模块」；
   在 `packaging/WeakNet.spec` 的 `hiddenimports` 显式加 `wn_client` 后过。
@@ -153,7 +167,8 @@ mixin，不碰 30s 的 `cb` 子进程探针）：`gui/notes.py` 84→87%、`gui/
 - 边界（未做，需条件）：损伤分布模型改 spec 会动 `spec_hash` + 双端 + APK + 真机；
   闭环条件触发改引擎控制语义且需真机；多设备独立链路改令牌桶核心设计且需多设备；
   HAR 在线录制需真实浏览器抓包验收。四者不因「可做」二字就无验收条件地上线。
-- 本轮改动**未提交、未推送、未打 tag、未发版**。
+- 2026-12-18 13:29 已本地提交 **`c628762`**（17 文件，含本批主体）；
+  提交后复查补漏的改动在工作区未提交。**未推送、未打 tag、未发版**。
 
 ## 收尾能力落地 · 2026-12-17（本地未发版）
 
