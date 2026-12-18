@@ -17,7 +17,7 @@ py -3 tools/check_all.py --layer all --skip-mutation  # 全部可自动层
 | 层 | 内容 | 条件 / 跳过语义 |
 |---|---|---|
 | `local` | EOL + Python 3.8 兼容（语法 + 常用 3.9+ API）+ ruff + bandit + 期望来源登记 + 测试 marker 归属 + 测试资产登记 + 5 契约（版本/规格/API/职责块/打桩运行时）+ 崩溃一致性 + keep-alive 定向 + 关窗收尾 + 全量 pytest（覆盖率门槛 94） | 无外部依赖，CI 必过 = 日常所说的「全量」（CI 已逐项覆盖这 17 项） |
-| `java` | Java 纯 JDK 单测 31 套（`tools/check_java.py` 包装 `android/_jw/run.sh`） | JDK + android.jar；缺 jar 则 SKIP（环境限制）；CI lint-and-java 必跑 |
+| `java` | Java 纯 JDK 单测 32 套（`tools/check_java.py` 包装 `android/_jw/run.sh`） | JDK + android.jar；缺 jar 则 SKIP（环境限制）；CI lint-and-java 必跑 |
 | `artifact` | `_t_version --require-artifacts` + `_t_exe_behavior` + `_t_exe_fresh` + `_t_exe_smoke` | 需先重打 EXE，缺产物 SKIP 不算失败但要说明 |
 | `mutation` | `_t_mutation --min-score 85`（112 变异体，约 6~7 分钟） | 慢，可 `--skip-mutation`，但夜间与发版 job 必跑 |
 | `perf` | `pytest -m perf`（相对 runner 基线的带宽/时延判定） | 需基线文件 + 同机指纹；受噪声影响，CI 都不做 PR 阻断，不进 all |
@@ -377,7 +377,7 @@ cd android
 sh _jw/run.sh
 ```
 
-31 套测试类，覆盖令牌桶、延迟队列、乱序注入、丢包分布模型、参数夹取、MTU、
+32 套测试类，覆盖令牌桶、延迟队列、乱序注入、丢包分布模型、参数夹取、MTU、
 组合计划、控制口 Host 校验、代理目标拦截、共享鉴权、HTTP 行长度上限等。CI 的 `lint-and-java` job
 会跑同一份脚本。
 
@@ -528,7 +528,7 @@ py -3 -m pytest -m device tests/test_device_usb.py -q   # 电脑侧把手机接�
   - `local` 增 Python 3.8 语法兼容（`tools/check_py38.py`，原仅 CI py38-syntax job）、
     崩溃一致性探针 `tests/_probe_crash.py`（原 CI unit-tests 必跑，却被误归到 device 只列不跑）、
     覆盖率门槛 `--cov-fail-under=90`（原仅 CI 带；2026-12-16 补测后提到 94）；
-  - 新增 `java` 层（`tools/check_java.py` 包装 `android/_jw/run.sh`；当时文档误写 44 项，实际 30 套，现为 31 套；`WN_JW_OUT` 指向
+  - 新增 `java` 层（`tools/check_java.py` 包装 `android/_jw/run.sh`；当时文档误写 44 项，实际 30 套，现为 32 套；`WN_JW_OUT` 指向
     `_tmp/` 唯一目录，避开沙箱批量删除拦截；**不做事后清理**，否则删 class 文件会把退出码改成 1）；
   - 新增 `perf` 层（`pytest -m perf`，需基线、受噪声，故意不进 `all`）；
   - `artifact` 增 `_t_exe_smoke.py`（无控制台/GUI/控制口冒烟）。
@@ -538,7 +538,7 @@ py -3 -m pytest -m device tests/test_device_usb.py -q   # 电脑侧把手机接�
 - **会话增量口径**：一次性探针验过 4 次开关的 seq 单调递增、增量永不超累计、
   重开会话增量从 0 开始、空闲期增量不凭空增长、故障增量按会话重置 —— 7/7 通过，
   结论是现有实现正确，无需改动。
-- **跨端对拍**：API parity 12/12、spec parity 23/23、Java 纯 JDK 31 套全过、
+- **跨端对拍**：API parity 12/12、spec parity 23/23、Java 纯 JDK 32 套全过、
   真实客户端 curl 5/5、浸泡短跑无泄漏（RSS 斜率 +0.108 MB/min 在噪声内）。
 
 ### 需长时 / 需人工（不是遗漏）

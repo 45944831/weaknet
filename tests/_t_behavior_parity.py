@@ -288,12 +288,63 @@ def case_restore_direct(win, apk):
         "win=%r apk=%r" % (wp, ap))
 
 
+def case_distribution_params(win, apk):
+    """新增的三项分布参数两端都要按 spec 合法落库（不是被静默丢成 0）。"""
+    reset_both(win, apk)
+    payload = {"jitter_tail_pct": 20, "reorder_depth": 4, "loss_gap_len": 5}
+    cw, _ = win.request("POST", "/api/profile", payload)
+    ca, _ = apk.request("POST", "/api/profile", payload)
+    rec("C2 分布参数两端均接受", cw == 200 and ca == 200,
+        "win=%d apk=%d" % (cw, ca))
+    _, ws = win.request("GET", "/api/status")
+    _, as_ = apk.request("GET", "/api/status")
+    wp = (ws.get("profile") or {})
+    ap = (as_.get("profile") or {})
+    for k in ("jitter_tail_pct", "reorder_depth", "loss_gap_len"):
+        rec("C2 %s 两端一致且非零" % k,
+            wp.get(k) == payload[k] and ap.get(k) == payload[k],
+            "win=%r apk=%r" % (wp.get(k), ap.get(k)))
+
+
+def case_closed_loop_combo(win, apk):
+    """闭环规则随组合存盘：控制口写入后两端读回同一组字段。"""
+    reset_both(win, apk)
+    name = "闭环对拍"
+    trig = {"metric": "loss_hits", "op": ">=", "threshold": 3,
+            "action": "stop", "window_sec": 10, "min_samples": 3,
+            "cooldown_sec": 2}
+    body = {"name": name, "loop": False,
+            "steps": [{"key": "4g", "minutes": 0, "seconds": 10}],
+            "trigger": trig}
+    cw, w = win.request("POST", "/api/combo", body)
+    ca, a = apk.request("POST", "/api/combo", body)
+    rec("C3 闭环组合两端均保存成功", cw == 200 and ca == 200,
+        "win=%d apk=%d" % (cw, ca))
+    _, wl = win.request("GET", "/api/combos")
+    _, al = apk.request("GET", "/api/combos")
+    wt = next((c.get("trigger") for c in (wl.get("combos") or wl.get("items") or [])
+               if c.get("name") == name), None)
+    at = next((c.get("trigger") for c in (al.get("combos") or al.get("items") or [])
+               if c.get("name") == name), None)
+    keys = ("metric", "op", "threshold", "action")
+    rec("C3 闭环规则两端读回一致",
+        isinstance(wt, dict) and isinstance(at, dict)
+        and all(wt.get(k) == at.get(k) == trig[k] for k in keys),
+        "win=%r apk=%r" % (wt, at))
+    if isinstance(w, dict) and w.get("id"):
+        win.request("POST", "/api/combo/delete", {"id": w["id"]})
+    if isinstance(a, dict) and a.get("id"):
+        apk.request("POST", "/api/combo/delete", {"id": a["id"]})
+
+
 CASES = [
     ("status 形态", case_status_shape),
     ("选场景未生效", case_preset_not_applied),
     ("参数归一化夹取", case_profile_clamp),
     ("非法请求拒绝", case_bad_requests),
     ("显式直连恢复", case_restore_direct),
+    ("分布参数落库", case_distribution_params),
+    ("闭环组合对拍", case_closed_loop_combo),
 ]
 
 

@@ -38,7 +38,7 @@ import wn_state as S
 from wn_conf import BITS_PER_KBPS, SCOPE_WIN
 from wn_data import _latency_delay
 from wn_scope import log_event
-from wn_spec import LossState, has_limits, loss_rate
+from wn_spec import LossState, has_limits, loss_rate, reorder_extra_delay
 
 G = S.G
 
@@ -417,7 +417,9 @@ class TunEngine:
             # 丢包：TUN 层是真丢包（TCP 会重传），与代理层的「停顿」语义不同
             if self._loss[direction].hit(
                     loss_rate(prof, direction),
-                    prof.get("loss_burst_len", 1), G.gen):
+                    prof.get("loss_burst_len", 1), G.gen,
+                    prof.get("loss_gap_len", 0)):
+                G.loss_hits.append(time.monotonic())
                 self._stats["dropped_loss"] += 1
                 return
             rate_key = "up_kbps" if direction == "up" else "down_kbps"
@@ -429,8 +431,11 @@ class TunEngine:
             if lat > 0 or bw_delay > 0:
                 self._stats["delayed"] += 1
             rp = prof.get("reorder_pct", 0) or 0
-            if (rp and key is not None
-                    and self._rng.random() * 100 < rp and key not in self._held):
+            do_reorder = bool(rp and key is not None
+                              and self._rng.random() * 100 < rp and key not in self._held)
+            if do_reorder:
+                due += reorder_extra_delay(prof)
+            if do_reorder:
                 if len(self._held) >= MAX_HELD:
                     self._release_oldest_held()
                 self._stats["reordered"] += 1

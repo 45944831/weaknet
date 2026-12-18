@@ -84,6 +84,10 @@ def reset_engine_state():
     W.G.combo_id = None
     W.G.combo_step = -1
     W.G.combo_deadline = 0
+    W.G.rtt_samples.clear()
+    W.G.loss_hits.clear()
+    W.G.combo_trigger_last = 0.0
+    W.G.combo_trigger_armed = True
     # 接管范围：漏了这两行，任何把范围改成「只接管 / 排除」的用例都会泄漏给
     # 后面的用例（表现为 /api/scope 返回 exclude，而它自己没设过）
     W.G.scope_mode = "all"

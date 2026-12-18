@@ -130,3 +130,73 @@ def test_has_limits_ignores_distribution_only_param():
     assert W.has_limits(dict(base, loss_burst_len=8)) is False
     assert W.has_limits(dict(base, reorder_pct=1)) is True
     assert W.has_limits(dict(base, loss_down_pct=1)) is True
+
+
+def test_loss_gap_keeps_long_run_rate():
+    """「丢包间隔」只改节奏，不放大长期丢包率"""
+    st = W.LossState()
+    hits = sum(1 for _ in range(20000) if st.hit(5, 8, gen=5, gap_len=4))
+    rate = hits / 20000.0
+    assert 0.03 <= rate <= 0.07, "实测 %.3f" % rate
+
+
+def test_loss_gap_forces_min_silence():
+    """每次突发结束后，至少连续 gap 块不丢"""
+    st = W.LossState()
+    seq = [st.hit(20, 8, gen=7, gap_len=6) for _ in range(20000)]
+    gaps, run = [], 0
+    for hit in seq:
+        if hit:
+            if run:
+                gaps.append(run)
+            run = 0
+        else:
+            run += 1
+    assert gaps and min(gaps) >= 6, "最短间隔 %s" % (min(gaps) if gaps else None)
+
+
+def test_loss_gap_disabled_ignores_gap():
+    """间隔为 0 时保持独立掷骰：突发长度 1 不应出现连续命中相关"""
+    st = W.LossState()
+    seq = [st.hit(10, 1, gen=9, gap_len=20) for _ in range(5000)]
+    assert 0.07 <= sum(seq) / 5000.0 <= 0.13
+
+
+def test_jitter_tail_produces_long_tail(monkeypatch):
+    """长尾抖动命中时延迟超过基础值，且不会被 ±jitter 封顶"""
+    import wn_data as D
+    monkeypatch.setattr(random, "random", lambda: 0.99)
+    base = W.default_profile()
+    p = dict(base, latency_down_ms=100, jitter_ms=10, jitter_tail_pct=100)
+    d = D._latency_delay(p, "down")
+    assert d > 0.1
+    assert d > 0.11
+
+
+def test_jitter_tail_zero_keeps_uniform(monkeypatch):
+    """默认 0% 时长尾完全不参与随机序列"""
+    import wn_data as D
+    calls = []
+    monkeypatch.setattr(random, "random", lambda: calls.append("r") or 0.5)
+    monkeypatch.setattr(random, "uniform", lambda a, b: calls.append("u") or b)
+    p = dict(W.default_profile(), latency_down_ms=100, jitter_ms=10)
+    d = D._latency_delay(p, "down")
+    assert d == 0.11
+    assert "r" not in calls
+
+
+def test_reorder_depth_extra_delay(monkeypatch):
+    """深度 1 不加延迟；深度 > 1 时按深度上限追加"""
+    monkeypatch.setattr(random, "uniform", lambda a, b: b)
+    base = W.default_profile()
+    assert W.reorder_extra_delay(base) == 0.0
+    p = dict(base, reorder_depth=4, jitter_ms=0)
+    assert W.reorder_extra_delay(p) == 0.06
+
+
+def test_distribution_only_params_do_not_enable_limits():
+    """新增的三项分布参数单独改都不算开启限速"""
+    base = W.default_profile()
+    assert W.has_limits(dict(base, jitter_tail_pct=50)) is False
+    assert W.has_limits(dict(base, loss_gap_len=8)) is False
+    assert W.has_limits(dict(base, reorder_depth=4)) is False

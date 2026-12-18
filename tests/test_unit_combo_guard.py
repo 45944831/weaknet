@@ -173,3 +173,71 @@ def test_runner_logs_unexpected_failure(engine, monkeypatch):
     asyncio.run_coroutine_threadsafe(_run(), engine.loop).result(timeout=5)
     assert any("组合播放异常" in m for m in logs), logs
     assert W.G.combo_id is None
+
+
+def test_norm_combo_trigger_uses_spec_whitelist():
+    """未知指标 / 比较符 / 动作不能存成「写了但永远不触发」的死规则"""
+    assert P.norm_combo_trigger({"metric": "unknown", "op": ">=",
+                                 "threshold": 1}) is None
+    assert P.norm_combo_trigger({"metric": "rtt_ms", "op": "==",
+                                 "threshold": 1}) is None
+    t = P.norm_combo_trigger({"metric": "rtt_ms", "op": ">=", "threshold": 300})
+    assert t["action"] == "next"
+    assert t["window_sec"] >= 1
+    assert t["min_samples"] >= 1
+
+
+def test_trigger_rtt_median_cooldown_and_rearm():
+    """RTT 取窗口中位数；触发后冷却，条件回落才重新武装"""
+    import time
+    now = time.monotonic()
+    W.G.rtt_samples.clear()
+    W.G.rtt_samples.extend([(now - 1, 400.0)] * 3)
+    W.G.combo_trigger_last = 0.0
+    rule = {"metric": "rtt_ms", "op": ">=", "threshold": 300,
+            "min_samples": 3, "cooldown_sec": 60}
+    combo = {"trigger": rule}
+    assert C._trigger_action(combo, {}) == "next"
+    assert C._trigger_action(combo, {}) is None
+    W.G.rtt_samples.clear()
+    W.G.rtt_samples.extend([(now, 100.0)] * 3)
+    assert C._trigger_action(combo, {}) is None
+    assert W.G.combo_trigger_armed is True
+    W.G.rtt_samples.clear()
+    W.G.rtt_samples.extend([(now, 500.0)] * 3)
+    W.G.combo_trigger_last = 0.0
+    assert C._trigger_action(combo, {}) == "next"
+
+
+def test_trigger_loss_hits_and_fault_count():
+    """丢包命中数与故障增量都取实测，不读配置值自证"""
+    import time
+    now = time.monotonic()
+    W.G.loss_hits.clear()
+    W.G.loss_hits.extend([now - 1] * 4)
+    W.G.combo_trigger_last = 0.0
+    W.G.combo_trigger_armed = True
+    assert C._trigger_action({"trigger": {"metric": "loss_hits", "op": ">=",
+                                          "threshold": 3, "min_samples": 3,
+                                          "action": "stop"}}, {}) == "stop"
+    W.G.fault_cum["disconnect"] = W.G.fault_cum.get("disconnect", 0) + 5
+    W.G.combo_trigger_last = 0.0
+    W.G.combo_trigger_armed = True
+    assert C._trigger_action({"trigger": {"metric": "fault_count", "op": ">=",
+                                          "threshold": 4, "min_samples": 3}},
+                             {"disconnect": 0}) == "next"
+    assert C._trigger_action({"trigger": {"metric": "fault_count", "op": ">=",
+                                          "threshold": 4, "min_samples": 3}},
+                             {"disconnect": W.G.fault_cum["disconnect"]}) is None
+
+
+def test_combo_trigger_survives_store_roundtrip():
+    """闭环规则随组合落库；老入口不传 trigger 时不能把规则悄悄抹掉"""
+    trig = {"metric": "loss_hits", "op": ">=", "threshold": 5, "action": "stop"}
+    combo, _ = W.upsert_combo("闭环组合", [{"key": "4g", "seconds": 10}], trigger=trig)
+    assert combo is not None
+    found = P.find_combo(combo["id"])
+    assert found["trigger"]["threshold"] == 5
+    again, _ = W.upsert_combo("闭环组合", [{"key": "4g", "seconds": 10}],
+                              cid=combo["id"])
+    assert again["trigger"]["metric"] == "loss_hits"

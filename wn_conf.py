@@ -86,6 +86,14 @@ MAX_COMBO_STEPS = int(COMBO_SPEC["max_steps"])
 STEP_MAX_MINUTES = int(COMBO_SPEC["max_minutes"])
 STEP_MAX_SECONDS = int(COMBO_SPEC["max_seconds"])
 
+CLOSED_LOOP_SPEC = SPEC["closed_loop"]
+CL_WINDOW_SEC = int(CLOSED_LOOP_SPEC["window_sec"])
+CL_MIN_SAMPLES = int(CLOSED_LOOP_SPEC["min_samples"])
+CL_COOLDOWN_SEC = int(CLOSED_LOOP_SPEC["cooldown_sec"])
+CL_METRICS = tuple(CLOSED_LOOP_SPEC["metrics"])
+CL_OPS = tuple(CLOSED_LOOP_SPEC["ops"])
+CL_ACTIONS = tuple(CLOSED_LOOP_SPEC["actions"])
+
 SHARE_SPEC = SPEC["share"]
 SHARE_VER = int(SHARE_SPEC["ver"])
 PIN_LEN = int(SHARE_SPEC["pin_len"])

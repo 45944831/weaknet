@@ -643,8 +643,9 @@ public class CtrlServer implements Runnable {
                             steps.add(s);
                         }
                     }
+                    MyCombos.Trigger trig = MyCombos.Trigger.from(o.optJSONObject("trigger"));
                     MyCombos.Item it = MyCombos.save(
-                            o.optString("id", null), o.optString("name", ""), loop, steps);
+                            o.optString("id", null), o.optString("name", ""), loop, steps, trig);
                     if (it == null) {
                         // 一段都留不下：不当成保存成功，否则调用方会以为库里多了一支空组合
                         respond(400, JSON_CT,

@@ -36,7 +36,7 @@ from wn_conf import BITS_PER_KBPS, DEFAULT_CTRL_PORT, SHARE_PORT
 from wn_data import (Abort, DelayLine, MeteredWriter, _record_stage, write_block, _latency_delay,
                      run_tunnel)
 from wn_scope import log_event, nap
-from wn_spec import LossState, loss_rate
+from wn_spec import LossState, loss_rate, reorder_extra_delay
 from wn_state import G
 
 
@@ -506,7 +506,9 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
         # 与 pipe() 相同的丢包/断连判定：明文 keep-alive 的 GET/HEAD/DELETE
         # 过去只吃带宽+延迟，完全不吃 loss_pct/disconnect_pct，故障计数与
         # 实际表现不一致。每块重读 G.profile，切场景立即生效。
-        if loss.hit(loss_rate(p, "down"), p.get("loss_burst_len", 1), G.gen):
+        if loss.hit(loss_rate(p, "down"), p.get("loss_burst_len", 1), G.gen,
+                    p.get("loss_gap_len", 0)):
+            G.loss_hits.append(time.monotonic())
             await nap(p["stall_ms"] / 1000.0 * (0.5 + random.random()), G.gen)
             p = getattr(ctx, "prof_override", None) or G.profile
         if p["disconnect_pct"] and random.random() * 100 < p["disconnect_pct"]:
@@ -522,8 +524,11 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
         if sbm:
             await nap(sbm / 1000.0, G.gen)
         rp = p.get("reorder_pct", 0) or 0
-        await dl.submit(block, _latency_delay(p, "down"), G.gen,
-                        reorder=bool(rp) and random.random() * 100 < rp)
+        do_reorder = bool(rp) and random.random() * 100 < rp
+        delay = _latency_delay(p, "down")
+        if do_reorder:
+            delay += reorder_extra_delay(p)
+        await dl.submit(block, delay, G.gen, reorder=do_reorder)
         ctx.touch()
 
     try:
@@ -624,6 +629,7 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
             head = None
             body_sent = False
             continue_sent = False
+            req_started = time.monotonic()   # 闭环触发的 RTT 观测起点
             for attempt in (0, 1):
                 try:
                     _record_stage(ctx, "up", len(hdr), "accepted")
@@ -676,6 +682,10 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
             if final is None:
                 return
             head, resp_headers, mode, length, upgrade = final
+            # 闭环触发的 RTT 样本：请求头写出到最终响应头可读的真实耗时，
+            # 含服务器处理时间 —— 这正是用户体感「点了要多久才有反应」。
+            _rtt_now = time.monotonic()
+            G.rtt_samples.append((_rtt_now, (_rtt_now - req_started) * 1000.0))
             upstream_keep, client_keep = _keepalive_resp_flags(
                 head, resp_headers, mode, headers, req_version, framing_ambiguous)
 

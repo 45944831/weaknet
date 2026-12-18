@@ -10,8 +10,12 @@ public class Profile {
     public int latencyUpMs = SpecGen.paramDefault("latency_up_ms");
     public int latencyDownMs = SpecGen.paramDefault("latency_down_ms");
     public int jitterMs = SpecGen.paramDefault("jitter_ms");
+    /** 长尾抖动概率：0 = 旧均匀抖动；>0 时按概率追加指数随机尖峰 */
+    public double jitterTailPct = SpecGen.paramDefault("jitter_tail_pct");
     /** 乱序率：按概率把一块排到下一块后面（与抖动的「只推后」不是一回事） */
     public double reorderPct = SpecGen.paramDefault("reorder_pct");
+    /** 乱序深度：1 = 相邻交换；>1 时押住的块再延后，可越过更多块 */
+    public int reorderDepth = SpecGen.paramDefault("reorder_depth");
     public int downKbps = SpecGen.paramDefault("down_kbps");   // 0 = 不限
     public int upKbps = SpecGen.paramDefault("up_kbps");
     /** 双向丢包率：方向项为 0 时，两个方向都沿用这一项 */
@@ -21,6 +25,8 @@ public class Profile {
     public double lossDownPct = SpecGen.paramDefault("loss_down_pct");
     /** 丢包突发：平均每次连续影响几块，1 = 每块独立掷骰 */
     public int lossBurstLen = SpecGen.paramDefault("loss_burst_len");
+    /** 丢包间隔：突发恢复后至少连续多少块不丢，0 = 旧两状态链 */
+    public int lossGapLen = SpecGen.paramDefault("loss_gap_len");
     public int stallMs = SpecGen.paramDefault("stall_ms");
     public double disconnectPct = SpecGen.paramDefault("disconnect_pct");
     public double timeoutPct = SpecGen.paramDefault("timeout_pct");
@@ -566,6 +572,7 @@ public class Profile {
         latencyUpMs = clampNum(o.opt("latency_up_ms"), latencyUpMs, SpecGen.paramMax("latency_up_ms"));
         latencyDownMs = clampNum(o.opt("latency_down_ms"), latencyDownMs, SpecGen.paramMax("latency_down_ms"));
         jitterMs = clampNum(o.opt("jitter_ms"), jitterMs, SpecGen.paramMax("jitter_ms"));
+        jitterTailPct = pct(o.optDouble("jitter_tail_pct", jitterTailPct));
         downKbps = clampNum(o.opt("down_kbps"), downKbps, SpecGen.paramMax("down_kbps"));
         upKbps = clampNum(o.opt("up_kbps"), upKbps, SpecGen.paramMax("up_kbps"));
         stallMs = clampNum(o.opt("stall_ms"), stallMs, SpecGen.paramMax("stall_ms"));
@@ -577,7 +584,12 @@ public class Profile {
                 clampNum(o.opt("loss_burst_len"), lossBurstLen,
                         SpecGen.paramMax("loss_burst_len")),
                 SpecGen.paramMin("loss_burst_len"));
+        // 间隔允许 0（关闭），下限本来就是 0，直接夹上限即可
+        lossGapLen = clampNum(o.opt("loss_gap_len"), lossGapLen, SpecGen.paramMax("loss_gap_len"));
         reorderPct = pct(o.optDouble("reorder_pct", reorderPct));
+        reorderDepth = clampMin(
+                clampNum(o.opt("reorder_depth"), reorderDepth, SpecGen.paramMax("reorder_depth")),
+                SpecGen.paramMin("reorder_depth"));
         lossPct = pct(o.optDouble("loss_pct", lossPct));
         lossUpPct = pct(o.optDouble("loss_up_pct", lossUpPct));
         lossDownPct = pct(o.optDouble("loss_down_pct", lossDownPct));
@@ -657,13 +669,16 @@ public class Profile {
             o.put("latency_up_ms", latencyUpMs);
             o.put("latency_down_ms", latencyDownMs);
             o.put("jitter_ms", jitterMs);
+            o.put("jitter_tail_pct", jitterTailPct);
             o.put("reorder_pct", reorderPct);
+            o.put("reorder_depth", reorderDepth);
             o.put("down_kbps", downKbps);
             o.put("up_kbps", upKbps);
             o.put("loss_pct", lossPct);
             o.put("loss_up_pct", lossUpPct);
             o.put("loss_down_pct", lossDownPct);
             o.put("loss_burst_len", lossBurstLen);
+            o.put("loss_gap_len", lossGapLen);
             o.put("stall_ms", stallMs);
             o.put("disconnect_pct", disconnectPct);
             o.put("timeout_pct", timeoutPct);
@@ -722,7 +737,9 @@ public class Profile {
             add(sb, "延迟 " + latencyDownMs + "/" + latencyUpMs + " ms（下/上）");
         }
         if (jitterMs != 0) add(sb, "抖动 ±" + jitterMs + " ms");
-        if (reorderPct > 0) add(sb, "乱序 " + pctText(reorderPct) + "%");
+        if (jitterTailPct > 0) add(sb, "长尾抖动 " + pctText(jitterTailPct) + "%");
+        if (reorderPct > 0) add(sb, "乱序 " + pctText(reorderPct) + "%"
+                + (reorderDepth > 1 ? "（深度 " + reorderDepth + "）" : ""));
         double lUp = lossRateUp();
         double lDown = lossRateDown();
         if (lUp > 0 || lDown > 0) {
@@ -730,6 +747,7 @@ public class Profile {
             if (lUp == lDown) add(sb, "丢包 " + pctText(lUp) + "%");
             else add(sb, "丢包 上 " + pctText(lUp) + "% / 下 " + pctText(lDown) + "%");
             if (lossBurstLen > 1) add(sb, "每次连续 " + lossBurstLen + " 块");
+            if (lossGapLen > 0) add(sb, "突发间隔 ≥" + lossGapLen + " 块");
             // 卡顿时长只在丢包后生效（模拟 TCP 重传等待），单独列出来没意义
             if (stallMs > 0) add(sb, "丢包后停顿 " + stallMs + " ms");
         }

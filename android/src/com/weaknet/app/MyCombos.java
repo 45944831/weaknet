@@ -45,11 +45,68 @@ public class MyCombos {
         }
     }
 
+    /** 闭环条件触发：满足实测阈值就跳下一段 / 停下（字段与 spec.json 的 closed_loop 对齐） */
+    public static final class Trigger {
+        public String metric = "rtt_ms";
+        public String op = ">=";
+        public double threshold = 0;
+        public String action = "next";
+        public int windowSec = SpecGen.CL_WINDOW_SEC;
+        public int minSamples = SpecGen.CL_MIN_SAMPLES;
+        public int cooldownSec = SpecGen.CL_COOLDOWN_SEC;
+
+        public Trigger copy() {
+            Trigger t = new Trigger();
+            t.metric = metric; t.op = op; t.threshold = threshold; t.action = action;
+            t.windowSec = windowSec; t.minSamples = minSamples; t.cooldownSec = cooldownSec;
+            return t;
+        }
+
+        /** 按规格白名单收敛；非法值返回 null，老组合没有此项时保持四字段结构 */
+        public static Trigger from(JSONObject o) {
+            if (o == null) return null;
+            Trigger t = new Trigger();
+            t.metric = o.optString("metric", "");
+            t.op = o.optString("op", "");
+            t.action = o.optString("action", "next");
+            boolean ok = false;
+            for (String m : SpecGen.CL_METRICS) if (m.equals(t.metric)) ok = true;
+            for (String v : SpecGen.CL_OPS) if (v.equals(t.op)) ok = true;
+            for (String v : SpecGen.CL_ACTIONS) if (v.equals(t.action)) ok = true;
+            if (!ok) return null;
+            t.threshold = o.optDouble("threshold", -1);
+            if (t.threshold < 0 || t.threshold > 1000000) return null;
+            t.windowSec = clamp(o.optInt("window_sec", t.windowSec), 1, 3600, t.windowSec);
+            t.minSamples = clamp(o.optInt("min_samples", t.minSamples), 1, 100, t.minSamples);
+            t.cooldownSec = clamp(o.optInt("cooldown_sec", t.cooldownSec), 0, 600, t.cooldownSec);
+            return t;
+        }
+
+        private static int clamp(int v, int lo, int hi, int dflt) {
+            if (v < lo) return lo;
+            if (v > hi) return hi;
+            return v;
+        }
+
+        public JSONObject toJson() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("metric", metric); o.put("op", op); o.put("threshold", threshold);
+                o.put("action", action); o.put("window_sec", windowSec);
+                o.put("min_samples", minSamples); o.put("cooldown_sec", cooldownSec);
+            } catch (Exception e) {
+                // ignore
+            }
+            return o;
+        }
+    }
+
     public static final class Item {
         public String id;
         public String name;
         public boolean loop;
         public List<Step> steps = new ArrayList<Step>();
+        public Trigger trigger;
 
         /** 播放要用快照：存档随时可能被删改，拿着原对象跑会遇到半改状态 */
         public Item copy() {
@@ -57,6 +114,7 @@ public class MyCombos {
             it.id = id;
             it.name = name;
             it.loop = loop;
+            it.trigger = trigger == null ? null : trigger.copy();
             for (Step s : steps) it.steps.add(s.copy());
             return it;
         }
@@ -95,6 +153,7 @@ public class MyCombos {
                 if (it.id.length() == 0) it.id = newId();
                 it.name = name;
                 it.loop = o.optBoolean("loop", false);
+                it.trigger = Trigger.from(o.optJSONObject("trigger"));
                 JSONArray ss = o.optJSONArray("steps");
                 List<Step> raw2 = new ArrayList<Step>();
                 if (ss != null) {
@@ -153,6 +212,12 @@ public class MyCombos {
      * 传了个空壳不该把人家排好的那支抹掉。
      */
     public static Item save(String id, String name, boolean loop, List<Step> steps) {
+        return save(id, name, loop, steps, null);
+    }
+
+    /** trigger 传 null 时保留已有组合上的规则，老入口不会把用户配的闭环悄悄抹掉 */
+    public static Item save(String id, String name, boolean loop, List<Step> steps,
+                            Trigger trigger) {
         List<Item> items = load();
         String nm = NameLimit.clean(name, "弱网组合");
 
@@ -176,6 +241,7 @@ public class MyCombos {
         target.name = uniqueName(items, target, nm);
         target.loop = loop;
         target.steps = normed;
+        target.trigger = trigger == null ? target.trigger : trigger;
         store(items);
         return target;
     }
@@ -211,6 +277,7 @@ public class MyCombos {
                     ss.put(so);
                 }
                 o.put("steps", ss);
+                if (it.trigger != null) o.put("trigger", it.trigger.toJson());
                 a.put(o);
             }
         } catch (Exception e) {
@@ -259,6 +326,7 @@ public class MyCombos {
                     ss.put(so);
                 }
                 o.put("steps", ss);
+                if (it.trigger != null) o.put("trigger", it.trigger.toJson());
                 a.put(o);
             }
             SharedPreferences sp = c.getSharedPreferences(PREF, Context.MODE_PRIVATE);

@@ -47,16 +47,39 @@ flap_sec	tip1	3	项可以叠加。
 jitter_ms	body	0	每个数据块的延迟在基
 jitter_ms	body	1	础值上随机浮动 ±N 毫
 jitter_ms	body	2	秒，让延迟忽快忽慢。
-jitter_ms	tip1	0	实际延迟 = 基础延迟 +
-jitter_ms	tip1	1	(-N ~ +N) 的随机值；
-jitter_ms	tip1	2	抖动幅度不会超过基础
-jitter_ms	tip1	3	延迟（否则会算出负延
-jitter_ms	tip1	4	迟，变成比直连还快的
-jitter_ms	tip1	5	「零延迟包」），超出
-jitter_ms	tip1	6	时按基础延迟封顶。
+jitter_ms	tip1	0	常规抖动是 [-N,+N] 均
+jitter_ms	tip1	1	匀分布，幅度不会超过
+jitter_ms	tip1	2	基础延迟（否则算出负
+jitter_ms	tip1	3	延迟，变成比直连还快
+jitter_ms	tip1	4	的「零延迟包」）。
 jitter_ms	tip2	0	抖动主要影响实时音视
 jitter_ms	tip2	1	频、游戏、VoIP；纯下
 jitter_ms	tip2	2	载几乎感觉不到。
+jitter_ms	tip3	0	注意：默认均匀抖动没
+jitter_ms	tip3	1	有长尾；要模拟真实链
+jitter_ms	tip3	2	路偶发的超大延迟尖
+jitter_ms	tip3	3	峰，把「长尾抖动」调
+jitter_ms	tip3	4	到大于 0。
+jitter_ms	tip4	0	要乱序请用
+jitter_ms	tip4	1	「乱序率」。
+jitter_tail_pct	body	0	按概率把这一块的抖动
+jitter_tail_pct	body	1	换成重尾分布：在基础
+jitter_tail_pct	body	2	延迟与抖动之上再追加
+jitter_tail_pct	body	3	一段指数随机量，形成
+jitter_tail_pct	body	4	偶发的超大延迟尖峰。
+jitter_tail_pct	tip1	0	0 = 关闭（完全保持旧
+jitter_tail_pct	tip1	1	的均匀抖动，默认）；
+jitter_tail_pct	tip1	2	100 = 每块都走长尾。
+jitter_tail_pct	tip2	0	长尾只把块往后推，不
+jitter_tail_pct	tip2	1	会提前，所以整体均值
+jitter_tail_pct	tip2	2	会被抬高，适合复现
+jitter_tail_pct	tip2	3	「大部分正常、偶尔卡
+jitter_tail_pct	tip2	4	一下」的体感。
+jitter_tail_pct	tip3	0	注意：长尾没有硬上
+jitter_tail_pct	tip3	1	限，极端值可能远超抖
+jitter_tail_pct	tip3	2	动幅度；建议先用 5%~
+jitter_tail_pct	tip3	3	20% 观察，不要和超大
+jitter_tail_pct	tip3	4	抖动一起拉满。
 latency_down_ms	body	0	给「服务器 → 本机」方
 latency_down_ms	body	1	向每块数据加的固定延
 latency_down_ms	body	2	迟，用来拉长响应回来
@@ -80,6 +103,50 @@ latency_up_ms	tip1	3	刷新」看下行延迟。
 latency_up_ms	tip2	0	一次往返 ≈ 上行 + 下
 latency_up_ms	tip2	1	行，所以两项都填 400
 latency_up_ms	tip2	2	时 RTT 是 800ms。
+loss_burst_len	body	0	每次丢包平均连续影响
+loss_burst_len	body	1	几块，1 = 每块独立掷
+loss_burst_len	body	2	骰（最温和的均匀模
+loss_burst_len	body	3	型）。
+loss_burst_len	tip1	0	调大后丢包会「成串」
+loss_burst_len	tip1	1	出现：同样是 5% 丢包
+loss_burst_len	tip1	2	率，1 是零散卡顿、8
+loss_burst_len	tip1	3	是每隔一阵卡一大下 —
+loss_burst_len	tip1	4	— 后者更接近真实无线
+loss_burst_len	tip1	5	环境，也更容易逼出重
+loss_burst_len	tip1	6	传、超时与重连问题。
+loss_burst_len	tip2	0	长期丢包率仍等于设定
+loss_burst_len	tip2	1	的百分比，变的是分布
+loss_burst_len	tip2	2	而不是总量；配合
+loss_burst_len	tip2	3	「卡顿时长」使用，突
+loss_burst_len	tip2	4	发内每块各停一次，总
+loss_burst_len	tip2	5	停顿约等于 突发块数 ×
+loss_burst_len	tip2	6	卡顿时长；配合
+loss_burst_len	tip2	7	「丢包间隔」可指定突
+loss_burst_len	tip2	8	发之间至少空几块。
+loss_down_pct	body	0	只作用于
+loss_down_pct	body	1	「服务器 → 本机」方向
+loss_down_pct	body	2	的丢包率。
+loss_down_pct	tip1	0	填 0 表示沿用上面的
+loss_down_pct	tip1	1	「丢包率」。
+loss_down_pct	tip2	0	想让某个方向完全不
+loss_down_pct	tip2	1	丢，把「丢包率」设为
+loss_down_pct	tip2	2	0，再只填另一个方向
+loss_down_pct	tip2	3	即可。
+loss_gap_len	body	0	两次丢包突发之间至少
+loss_gap_len	body	1	空几块，让丢包呈现
+loss_gap_len	body	2	「一阵一阵」的节奏，
+loss_gap_len	body	3	而不是零散分布。
+loss_gap_len	tip1	0	0 = 关闭（保持旧的两
+loss_gap_len	tip1	1	状态链，默认）；填
+loss_gap_len	tip1	2	1~20 时，每次从突发
+loss_gap_len	tip1	3	恢复后至少连续 N 块不
+loss_gap_len	tip1	4	丢。
+loss_gap_len	tip2	0	注意：引擎会自动补偿
+loss_gap_len	tip2	1	后续好状态的长度，长
+loss_gap_len	tip2	2	期丢包率仍等于设定百
+loss_gap_len	tip2	3	分比 —— 变的是节奏而
+loss_gap_len	tip2	4	不是总量；丢包率为 0
+loss_gap_len	tip2	5	时本项不生效。
 loss_pct	body	0	每块数据按这个概率
 loss_pct	body	1	「丢掉」，表现不是报
 loss_pct	body	2	错，而是一段停顿（模
@@ -90,6 +157,29 @@ loss_pct	tip1	2	包率本身不决定停多
 loss_pct	tip1	3	久。
 loss_pct	tip2	0	填 100 会表现为完全传
 loss_pct	tip2	1	不动。
+loss_pct	tip3	0	这一项对上下行同时生
+loss_pct	tip3	1	效；要分开控制用
+loss_pct	tip3	2	「上行丢包」
+loss_pct	tip3	3	「下行丢包」，要控制
+loss_pct	tip3	4	「成串丢」用
+loss_pct	tip3	5	「丢包突发」。
+loss_up_pct	body	0	只作用于
+loss_up_pct	body	1	「本机 → 服务器」方向
+loss_up_pct	body	2	的丢包率。
+loss_up_pct	tip1	0	填 0 表示沿用上面的
+loss_up_pct	tip1	1	「丢包率」。
+loss_up_pct	tip2	0	想让某个方向完全不
+loss_up_pct	tip2	1	丢，把「丢包率」设为
+loss_up_pct	tip2	2	0，再只填另一个方向
+loss_up_pct	tip2	3	即可。
+loss_up_pct	tip3	0	典型用法：上行 2% /
+loss_up_pct	tip3	1	下行 8%，复现
+loss_up_pct	tip3	2	「请求发得出去、回包
+loss_up_pct	tip3	3	一直缺」—— 上行丢心
+loss_up_pct	tip3	4	跳会让服务端判离线，
+loss_up_pct	tip3	5	下行丢数据则是画面
+loss_up_pct	tip3	6	糊，两者影响完全不
+loss_up_pct	tip3	7	同。
 reject_pct	body	0	新连接按概率立刻被拒
 reject_pct	body	1	绝（直接返回 502），
 reject_pct	body	2	是「马上失败」而不是
@@ -97,6 +187,43 @@ reject_pct	body	3	挂住。
 reject_pct	tip1	0	模拟飞行模式 / 完全没
 reject_pct	tip1	1	网，用来验证 App 的快
 reject_pct	tip1	2	速失败与降级路径。
+reorder_depth	body	0	乱序深度：一次乱序最
+reorder_depth	body	1	多让一块数据越过几块
+reorder_depth	body	2	后面的数据。
+reorder_depth	tip1	0	默认 1 = 旧行为，只和
+reorder_depth	tip1	1	下一块相邻交换；调到
+reorder_depth	tip1	2	2~8 时，命中的块会被
+reorder_depth	tip1	3	额外延后一段随机时
+reorder_depth	tip1	4	间，有机会越过更多
+reorder_depth	tip1	5	块，更接近多路径与链
+reorder_depth	tip1	6	路切换时的真实乱序。
+reorder_depth	tip2	0	注意：只有「乱序率」
+reorder_depth	tip2	1	命中时才生效，乱序率
+reorder_depth	tip2	2	为 0 时本项不产生任何
+reorder_depth	tip2	3	效果；这是代理内存里
+reorder_depth	tip2	4	的块级重排，不经过
+reorder_depth	tip2	5	TCP 重组。
+reorder_pct	body	0	按概率让这一块晚到，
+reorder_pct	body	1	制造块级乱序；默认只
+reorder_pct	body	2	和下一块相邻交换，调
+reorder_pct	body	3	大「乱序深度」可越过
+reorder_pct	body	4	更多块。
+reorder_pct	tip1	0	1% = 平均每 100 块有 1
+reorder_pct	tip1	1	块晚到一步。
+reorder_pct	tip2	0	注意：这是代理内存里
+reorder_pct	tip2	1	的块级交换，不经过
+reorder_pct	tip2	2	TCP 重组 —— 开启后应
+reorder_pct	tip2	3	用读到的字节顺序可能
+reorder_pct	tip2	4	被改写（100% 时相邻
+reorder_pct	tip2	5	两块整段互换），测
+reorder_pct	tip2	6	HTTP 内容完整性请保
+reorder_pct	tip2	7	持 0；要测真实 TCP 乱
+reorder_pct	tip2	8	序重传请用
+reorder_pct	tip2	9	tc/netem。
+reorder_pct	tip3	0	常用于复现多路径传
+reorder_pct	tip3	1	输、链路切换、负载均
+reorder_pct	tip3	2	衡设备乱序转发导致的
+reorder_pct	tip3	3	问题。
 stall_ms	body	0	每次「丢包」命中后停
 stall_ms	body	1	顿多久，实际会在
 stall_ms	body	2	0.5~1.5 倍之间随机。
@@ -104,6 +231,10 @@ stall_ms	tip1	0	只在丢包率 > 0 时生效
 stall_ms	tip1	1	—— 丢包率为 0 时这项
 stall_ms	tip1	2	填什么都不影响结果。
 stall_ms	tip2	0	默认 600。
+stall_ms	tip3	0	开了「丢包突发」时，
+stall_ms	tip3	1	突发的每一块各停一
+stall_ms	tip3	2	次，所以总停顿 ≈ 突发
+stall_ms	tip3	3	块数 × 本项。
 timeout_pct	body	0	新连接按概率
 timeout_pct	body	1	「发出去没有回应」，
 timeout_pct	body	2	先挂住不返回，过一会

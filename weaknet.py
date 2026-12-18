@@ -138,7 +138,9 @@ from wn_proc import (_TCP_PID_MAP_CACHE, _TCP_PID_MAP_TTL, _lookup_proc_name,  #
 # 而门面又在模块级 `from wn_spec import COMBO_DOC` —— 谁先被 import 都会撞上
 # 「partially initialized module」。常量放进零依赖模块后环消失。
 # 这些符号都没有被测试打桩（见 tests/_engine_modules.PATCHED），下沉对打桩语义零影响。
-from wn_conf import (COMBO_SPEC, DEFAULTS, DEFAULT_COMBOS, DEFAULT_PROFILE_NAME,  # noqa: F401
+from wn_conf import (CL_ACTIONS, CL_COOLDOWN_SEC, CL_METRICS, CL_MIN_SAMPLES,  # noqa: F401
+                     CL_OPS, CL_WINDOW_SEC, CLOSED_LOOP_SPEC,  # noqa: F401
+                     COMBO_SPEC, DEFAULTS, DEFAULT_COMBOS, DEFAULT_PROFILE_NAME,  # noqa: F401
                      DEFAULT_SCENES, DEFAULT_SEED, MAX_COMBO_STEPS, MAX_INBOX,  # noqa: F401
                      MAX_SHARED_STEPS, NAME_MAX, PARAM_DEFAULTS, PARAM_MINS,  # noqa: F401
                      PARAM_NOTES, PARAM_SPECS, PIN_LEN, PRESETS, PRESET_NOTES,  # noqa: F401
@@ -150,7 +152,7 @@ from wn_conf import (COMBO_SPEC, DEFAULTS, DEFAULT_COMBOS, DEFAULT_PROFILE_NAME,
 # ---- L1 规格层已拆到 wn_spec.py；门面 re-export 保持外部 W.xxx 用法 ----
 from wn_spec import (COMBO_DOC, COMBO_DOC_SEP, COMBO_EXAMPLES, COMBO_INTRO,  # noqa: F401
                      COMBO_TIPS, LossState, default_profile, has_limits,  # noqa: F401
-                     limit_item_name, loss_rate)  # noqa: F401
+                     limit_item_name, loss_rate, reorder_extra_delay)  # noqa: F401
 
 
 # ---- L1 组合文档/预设/组合存储已拆到 wn_preset.py；门面 re-export 保持 W.xxx ----

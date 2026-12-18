@@ -19,6 +19,8 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.ArrayAdapter;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -57,6 +59,10 @@ public class ComboSheet {
     private String editing = "";              // 正在编辑的组合 id；"" = 新建
     private EditText edName;
     private CheckBox cbLoop;
+    private CheckBox cbTrigger;
+    private Spinner spTriggerMetric;
+    private Spinner spTriggerAction;
+    private EditText etTriggerThreshold;
     private LinearLayout stepBox;
     private SwipeDeleteRow openRow;   // 当前滑开着的行（同时只留一行）
     private Button btnAdd;
@@ -480,6 +486,31 @@ public class ComboSheet {
         cbLoop.setChecked(cur != null && cur.loop);
         card.addView(cbLoop, full(0, 0, 0, 8));
 
+        // 闭环触发：默认关闭，不增加任何使用门槛。
+        final MyCombos.Trigger oldTrig = cur == null ? null : cur.trigger;
+        cbTrigger = new CheckBox(a);
+        cbTrigger.setText("满足条件自动换段 / 停止（闭环）");
+        cbTrigger.setTextSize(13);
+        cbTrigger.setChecked(oldTrig != null);
+        card.addView(cbTrigger, full(0, 0, 0, 4));
+        spTriggerMetric = new Spinner(a);
+        spTriggerMetric.setAdapter(new ArrayAdapter<String>(a,
+                android.R.layout.simple_spinner_dropdown_item, SpecGen.CL_METRICS));
+        spTriggerMetric.setSelection(java.util.Arrays.asList(SpecGen.CL_METRICS)
+                .indexOf(oldTrig == null ? "rtt_ms" : oldTrig.metric));
+        card.addView(spTriggerMetric, full(0, 0, 0, 4));
+        spTriggerAction = new Spinner(a);
+        spTriggerAction.setAdapter(new ArrayAdapter<String>(a,
+                android.R.layout.simple_spinner_dropdown_item, SpecGen.CL_ACTIONS));
+        spTriggerAction.setSelection(java.util.Arrays.asList(SpecGen.CL_ACTIONS)
+                .indexOf(oldTrig == null ? "next" : oldTrig.action));
+        card.addView(spTriggerAction, full(0, 0, 0, 4));
+        etTriggerThreshold = new EditText(a);
+        etTriggerThreshold.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        etTriggerThreshold.setHint("阈值（如 RTT 300ms）");
+        etTriggerThreshold.setText(oldTrig == null ? "300" : String.valueOf(oldTrig.threshold));
+        card.addView(etTriggerThreshold, full(0, 0, 0, 8));
+
         TextView sub = new TextView(a);
         sub.setText("按顺序播放（每段都要填时间）");
         sub.setTextSize(13);
@@ -865,8 +896,20 @@ public class ComboSheet {
             Toast.makeText(a, "至少要排一段场景。", Toast.LENGTH_SHORT).show();
             return;
         }
+        MyCombos.Trigger trig = null;
+        if (cbTrigger.isChecked()) {
+            trig = new MyCombos.Trigger();
+            trig.metric = (String) spTriggerMetric.getSelectedItem();
+            trig.action = (String) spTriggerAction.getSelectedItem();
+            trig.op = ">=";
+            trig.threshold = doubleOf(etTriggerThreshold);
+            if (trig.threshold < 0) {
+                Toast.makeText(a, "闭环阈值需要是一个不小于 0 的数字。", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }
         MyCombos.Item it = MyCombos.save(editing.length() == 0 ? null : editing,
-                name, cbLoop.isChecked(), steps);
+                name, cbLoop.isChecked(), steps, trig);
         if (it == null) {
             // 一段都留不下（全是嵌套组合之类的脏数据）：不存空壳，原来的组合也不动
             Toast.makeText(a, "这个组合里没有一段能用的场景，没有保存。\n\n"
@@ -888,6 +931,7 @@ public class ComboSheet {
         try {
             edName.setText("");
             cbLoop.setChecked(false);
+        if (cbTrigger != null) cbTrigger.setChecked(false);
         } catch (Exception e) {
             // ignore
         }
@@ -908,6 +952,15 @@ public class ComboSheet {
             tvTitle.setText("新建弱网组合");
         } catch (Exception e) {
             // ignore
+        }
+    }
+
+    private double doubleOf(EditText ed) {
+        try {
+            CharSequence c = ed.getText();
+            return c == null ? -1 : Double.parseDouble(c.toString().trim());
+        } catch (Exception e) {
+            return -1;
         }
     }
 

@@ -152,6 +152,45 @@ public class _LossStateTest {
         h.reorderPct = 1;
         ck("乱序算限速", h.hasLimits(), "");
 
+
+        // 11) 丢包间隔：只改节奏，不放大长期丢包率
+        LossState distG = new LossState();
+        int distHits = 0;
+        for (int i = 0; i < 20000; i++) if (distG.hit(5, 8, 3, 4)) distHits++;
+        double distRate = distHits / 20000.0;
+        ck("间隔保持长期丢包率", distRate >= 0.03 && distRate <= 0.07,
+                String.format(java.util.Locale.US, "实测 %.3f", distRate));
+
+        // 12) 间隔强制静默：突发恢复后至少连续 gap 块不丢
+        LossState distGap = new LossState();
+        int minGap = Integer.MAX_VALUE, silent = 0;
+        for (int i = 0; i < 20000; i++) {
+            boolean hdr = distGap.hit(20, 8, 4, 6);
+            if (hdr) {
+                if (silent > 0 && silent < minGap) minGap = silent;
+                silent = 0;
+            } else {
+                silent++;
+            }
+        }
+        ck("突发后至少空 6 块", minGap >= 6, "实测最短 " + minGap);
+
+        // 13) 新增的分布参数单独改不算限速，且两端共享 20 项参数表
+        Profile distP = new Profile();
+        distP.jitterTailPct = 50;
+        distP.lossGapLen = 8;
+        distP.reorderDepth = 4;
+        ck("三项分布参数都不算限速", !distP.hasLimits(), "");
+        distP.reorderPct = 1;
+        ck("乱序率仍算限速", distP.hasLimits(), "");
+        boolean distHasAll = false;
+        for (String k : SpecGen.PARAM_KEYS) {
+            if ("jitter_tail_pct".equals(k)) distHasAll = true;
+        }
+        ck("spec 参数表含新分布项", SpecGen.PARAM_KEYS.length == 20 && distHasAll,
+                "共 " + SpecGen.PARAM_KEYS.length + " 项");
+
+
         System.out.println("  -- " + pass + " PASS / " + fail + " FAIL");
         if (fail > 0) System.exit(1);
     }

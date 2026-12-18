@@ -45,7 +45,9 @@ public class Pipe {
                 Profile cur = WeakNet.I.profile;
                 // 丢包 -> 传输停顿。方向取率：上行/下行可以各配一个丢包率，
                 // 方向项为 0 时沿用总丢包率（与桌面端 loss_rate 同一口径）。
-                if (loss.hit(up ? cur.lossRateUp() : cur.lossRateDown(), cur.lossBurstLen, WeakNet.I.profileGen)) {
+                if (loss.hit(up ? cur.lossRateUp() : cur.lossRateDown(), cur.lossBurstLen, WeakNet.I.profileGen, cur.lossGapLen)) {
+                    WeakNet.I.recordLossHit();
+                    WeakNet.I.recordLossHit();
                     Thread.sleep((long) (cur.stallMs * (0.5 + Math.random())));
                 }
                 final boolean reorder = cur.reorderPct > 0

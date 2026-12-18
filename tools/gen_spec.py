@@ -31,13 +31,16 @@ FIELD_OF = {
     "latency_up_ms": "latencyUpMs",
     "latency_down_ms": "latencyDownMs",
     "jitter_ms": "jitterMs",
+    "jitter_tail_pct": "jitterTailPct",
     "reorder_pct": "reorderPct",
+    "reorder_depth": "reorderDepth",
     "down_kbps": "downKbps",
     "up_kbps": "upKbps",
     "loss_pct": "lossPct",
     "loss_up_pct": "lossUpPct",
     "loss_down_pct": "lossDownPct",
     "loss_burst_len": "lossBurstLen",
+    "loss_gap_len": "lossGapLen",
     "stall_ms": "stallMs",
     "disconnect_pct": "disconnectPct",
     "timeout_pct": "timeoutPct",
@@ -137,6 +140,16 @@ def _emit_header(h, spec, share, combo, default_name, defaults,
     A("    public static final int COMBO_MAX_SECONDS = %d;" % combo["max_seconds"])
     A("    public static final int COMBO_EXAMPLE_COUNT = %d;" % len(combo["examples"]))
     A("    public static final String COMBO_DOC = %s;" % literal(combo_doc))
+    cl = spec["closed_loop"]
+    A("    // 闭环条件触发：指标 / 比较 / 动作 / 窗口与冷却，均来自 spec.json")
+    A("    public static final String[] CL_METRICS = {%s};" % ", ".join(literal(x) for x in cl["metrics"]))
+    A("    public static final String[] CL_OPS = {%s};" % ", ".join(literal(x) for x in cl["ops"]))
+    A("    public static final String[] CL_ACTIONS = {%s};" % ", ".join(literal(x) for x in cl["actions"]))
+    A("    public static final int CL_WINDOW_SEC = %d;" % int(cl["window_sec"]))
+    A("    public static final int CL_MIN_SAMPLES = %d;" % int(cl["min_samples"]))
+    A("    public static final int CL_COOLDOWN_SEC = %d;" % int(cl["cooldown_sec"]))
+    A("    public static final String CL_INTRO = %s;" % literal(cl["intro"]))
+    A("    public static final String CL_TIPS = %s;" % literal("\n".join(cl["tips"])))
     A("    public static final String DEFAULT_PROFILE_NAME = %s;" % literal(default_name))
     # 接管范围文案：Windows 与 Android 各一份。放在 spec 里是为了两端不会各写一句话、
     # 久而久之漂移成两种口径（实测过一次：界面说「全部流量」，实现只管 TCP）。

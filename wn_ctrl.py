@@ -9,6 +9,7 @@ wn_data(数据面)/wn_proxy(代理入口)/wn_loops(后台循环)。**不 import 
 本模块内的组合播放收尾走自己的全局（打 wn_ctrl）。两处都要覆盖。
 """
 import asyncio
+import inspect
 import time
 
 import wn_state as S
@@ -18,6 +19,8 @@ import wn_data as D
 import wn_proxy as PX
 import wn_loops as LO
 from wn_base import log
+from wn_conf import (CL_ACTIONS, CL_COOLDOWN_SEC, CL_METRICS, CL_MIN_SAMPLES,
+                     CL_OPS, CL_WINDOW_SEC)
 from wn_notes import step_seconds
 from wn_scope import log_event
 from wn_spec import default_profile, has_limits
@@ -134,6 +137,69 @@ async def select_scene(prof, key):
 # ---------------------------------------------------------------- 弱网组合播放
 
 
+def _trigger_value(metric, fault_base, now, window):
+    """闭环观测量的当前值 + 有效样本数（判定用）。
+
+    全部取「当前段内」的实测值：RTT 取请求头写出到响应头可读的中位数，
+    丢包命中数与故障次数取本段累计增量 —— 不用配置值自证配置值。
+    """
+    if metric == "rtt_ms":
+        vals = sorted(v for ts, v in G.rtt_samples if now - ts <= window)
+        if not vals:
+            return None, 0
+        return vals[len(vals) // 2], len(vals)
+    if metric == "loss_hits":
+        n = sum(1 for ts in G.loss_hits if now - ts <= window)
+        return n, n
+    if metric == "fault_count":
+        n = sum(max(0, int(G.fault_cum.get(k, 0)) - int(fault_base.get(k, 0)))
+                for k in ("disconnect", "dns", "timeout", "reject", "flap"))
+        return n, n
+    return None, 0
+
+
+def _trigger_action(combo, fault_base):
+    """评测组合上的闭环规则，返回 "next" / "stop" / None。
+
+    冷却 + 回落才重新武装：条件一直满足时只在第一次触发，不会把一段 30 秒
+    的组合瞬间跳完。指标 / 比较符 / 动作都按 spec 白名单校验，未知值直接忽略。
+    """
+    rule = combo.get("trigger")
+    if not isinstance(rule, dict):
+        return None
+    metric = str(rule.get("metric") or "")
+    op = str(rule.get("op") or ">=")
+    action = str(rule.get("action") or "next")
+    if metric not in CL_METRICS or op not in CL_OPS or action not in CL_ACTIONS:
+        return None
+    try:
+        threshold = float(rule.get("threshold"))
+    except (TypeError, ValueError):
+        return None
+    try:
+        window = max(1, int(rule.get("window_sec", CL_WINDOW_SEC)))
+        need = max(1, int(rule.get("min_samples", CL_MIN_SAMPLES)))
+        cooldown = max(0, int(rule.get("cooldown_sec", CL_COOLDOWN_SEC)))
+    except (TypeError, ValueError):
+        return None
+    now = time.monotonic()
+    value, samples = _trigger_value(metric, fault_base, now, window)
+    if value is None or samples < need:
+        G.combo_trigger_armed = True
+        return None
+    hit = value >= threshold if op == ">=" else value <= threshold
+    if not hit:
+        G.combo_trigger_armed = True
+        return None
+    if not G.combo_trigger_armed or now - G.combo_trigger_last < cooldown:
+        return None
+    G.combo_trigger_armed = False
+    G.combo_trigger_last = now
+    log_event("config", "闭环触发：%s %s %s（实测 %s）→ %s"
+              % (metric, op, threshold, value, action))
+    return action
+
+
 async def _combo_runner(combo):
     """按 steps 顺序换场景：每段跑满它的时长后自动切下一段。
 
@@ -162,7 +228,20 @@ async def _combo_runner(combo):
                 G.combo_deadline = time.time() + dur
                 await set_profile(prof, key)     # 不经 select_scene：那是手动切场景的入口
                 G.limit_on = has_limits(prof)    # 直连段不假装「弱网已开启」
-                await _sleep_step(dur, combo["id"])
+                fault_base = dict(G.fault_cum)
+                G.combo_trigger_armed = True
+                timeline = _sleep_step
+                if len(inspect.signature(timeline).parameters) >= 3:
+                    action = await timeline(
+                        dur, combo["id"],
+                        lambda: _trigger_action(combo, fault_base))
+                else:
+                    action = await timeline(dur, combo["id"])
+                if action == "stop":
+                    G.combo_deadline = 0
+                    log_event("config", "闭环触发停止组合「%s」，停在第 %d 段"
+                              % (combo["name"], i + 1))
+                    return
                 if P.find_combo(combo["id"]) is None:
                     # 播放途中被删掉了：到这里就停，不能再替它改参数
                     log("组合「%s」已被删除，停止播放" % combo["name"])
@@ -193,7 +272,7 @@ async def _combo_runner(combo):
             G.combo_deadline = 0
 
 
-async def _sleep_step(dur, cid):
+async def _sleep_step(dur, cid, on_tick=None):
     """睡满一段，但每 0.5s 醒一次看组合还在不在：删掉后不该傻等到这段跑完
 
     计时用**单调钟**：这段的时长是「跑多久」，不是「日历上的哪一刻」。用墙上
@@ -207,6 +286,10 @@ async def _sleep_step(dur, cid):
         if rest <= 0:
             return
         await asyncio.sleep(min(0.5, rest))
+        if on_tick is not None:
+            action = on_tick()
+            if action:
+                return action
         if P.find_combo(str(cid)) is None:
             return
 
@@ -278,7 +361,8 @@ def combo_state():
     return {"id": combo["id"], "name": combo["name"],
             "step": G.combo_step + 1, "total": len(combo["steps"]),
             "left": max(0, int(G.combo_deadline - time.time())),
-            "loop": bool(combo.get("loop"))}
+            "loop": bool(combo.get("loop")),
+            "trigger": P.combo_trigger_text(combo)}
 
 
 async def set_limit(on):

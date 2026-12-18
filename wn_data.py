@@ -24,12 +24,13 @@
 """
 import asyncio
 import itertools
+import math
 import random
 import time
 
 from wn_conf import BITS_PER_KBPS
 from wn_scope import log_event, nap
-from wn_spec import LossState, loss_rate
+from wn_spec import LossState, loss_rate, reorder_extra_delay
 from wn_state import G
 
 
@@ -181,6 +182,16 @@ class ConnCtx:
 def _latency_delay(prof, direction):
     base = prof["latency_up_ms"] if direction == "up" else prof["latency_down_ms"]
     jit = prof["jitter_ms"]
+    # 长尾抖动：默认 0%，走下面的均匀分布，与旧行为逐位一致。
+    # 大于 0 时按概率用指数分布再追加一段正向延迟 —— 真实链路的抖动是重尾的，
+    # 均匀模型只能产生「有界的小幅忽快忽慢」，做不出偶发的超大延迟尖峰。
+    try:
+        tail = min(1.0, max(0.0, float(prof.get("jitter_tail_pct") or 0) / 100.0))
+    except (TypeError, ValueError):
+        tail = 0.0
+    if tail > 0 and random.random() < tail:
+        extra = -math.log(1.0 - random.random()) * (max(jit, 1.0) if jit > 0 else 1.0)
+        return (base + extra) / 1000.0
     if base <= 0:
         # 没有基础延迟时，「抖动」只能表现为 0~jit 的正向离散（不存在负延迟）
         return (random.uniform(0, jit) / 1000.0) if jit > 0 else 0.0
@@ -624,7 +635,9 @@ async def pipe(reader, writer, prof, direction, ctx):
             # 直通连接不吃任何弱网参数，这里也必须跳过：否则「接管范围」之外的
             # 程序照样会被停住，与「原样直通」的承诺矛盾。
             if not ctx.fixed and loss.hit(loss_rate(prof, direction),
-                                          prof.get("loss_burst_len", 1), G.gen):
+                                          prof.get("loss_burst_len", 1), G.gen,
+                                          prof.get("loss_gap_len", 0)):
+                G.loss_hits.append(time.monotonic())
                 await nap(prof["stall_ms"] / 1000.0 * (0.5 + random.random()), G.gen)
                 prof = getattr(ctx, "prof_override", None) or G.profile
             # 随机断连 -> 立即掐断整条连接（两侧 RST/FIN）
@@ -642,8 +655,11 @@ async def pipe(reader, writer, prof, direction, ctx):
                 if sbm:
                     await nap(sbm / 1000.0, G.gen)
             _record_stage(ctx, direction, n, "scheduled")
-            await dl.submit(data, _latency_delay(prof, direction), G.gen,
-                            reorder=bool(rp) and random.random() * 100 < rp)
+            do_reorder = bool(rp) and random.random() * 100 < rp
+            delay = _latency_delay(prof, direction)
+            if do_reorder:
+                delay += reorder_extra_delay(prof)
+            await dl.submit(data, delay, G.gen, reorder=do_reorder)
     except Abort:
         dl.abort()
         raise

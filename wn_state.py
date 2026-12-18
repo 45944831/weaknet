@@ -104,6 +104,11 @@ class G:
     combo_id = None             # 正在播放/暂停在手的组合 id
     combo_step = -1             # 当前播到第几段（0 起）
     combo_deadline = 0          # 当前段什么时候结束（time.time()，界面倒计时用）
+    # 闭环条件触发的观测量（单调钟时间戳，秒）：请求→响应头的 RTT、注入丢包命中
+    rtt_samples = deque(maxlen=300)
+    loss_hits = deque(maxlen=300)
+    combo_trigger_last = 0.0    # 上次触发的单调钟时刻（冷却用）
+    combo_trigger_armed = True  # 条件回落后重新允许触发
     # ---- 环境共享 ----
     self_id = ""                # 本机标识（区分广播是不是自己发的）
     user_name = ""              # 局域网上显示的名字

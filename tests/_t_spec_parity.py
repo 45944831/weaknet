@@ -50,6 +50,13 @@ KEY_OF_FIELD = {
     "latencyUpMs": "latency_up_ms",
     "latencyDownMs": "latency_down_ms",
     "jitterMs": "jitter_ms",
+    "jitterTailPct": "jitter_tail_pct",
+    "reorderPct": "reorder_pct",
+    "reorderDepth": "reorder_depth",
+    "lossBurstLen": "loss_burst_len",
+    "lossGapLen": "loss_gap_len",
+    "lossUpPct": "loss_up_pct",
+    "lossDownPct": "loss_down_pct",
     "downKbps": "down_kbps",
     "upKbps": "up_kbps",
     "lossPct": "loss_pct",
@@ -260,6 +267,16 @@ def check_static(spec):
         % (len(py_caveats or []), len(j_caveats or []),
            "" if py_caveats == j_caveats else "（内容不同）"))
 
+    rec("A13 闭环触发规格与派生常量一致",
+        W.CLOSED_LOOP_SPEC == spec["closed_loop"]
+        and (W.CL_WINDOW_SEC, W.CL_MIN_SAMPLES, W.CL_COOLDOWN_SEC) ==
+        (spec["closed_loop"]["window_sec"], spec["closed_loop"]["min_samples"],
+         spec["closed_loop"]["cooldown_sec"])
+        and W.CL_METRICS == tuple(spec["closed_loop"]["metrics"])
+        and W.CL_OPS == tuple(spec["closed_loop"]["ops"])
+        and W.CL_ACTIONS == tuple(spec["closed_loop"]["actions"]),
+        "%d 指标 / %d 动作" % (len(W.CL_METRICS), len(W.CL_ACTIONS)))
+
 
 def check_generated(spec):
     proc = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "gen_spec.py"),
@@ -315,6 +332,16 @@ def check_generated(spec):
          const_int(src, "INBOX_MAX"), const_int(src, "SHARE_MAX_STEPS")) ==
         (spec["share"]["ver"], spec["share"]["pin_len"],
          spec["share"]["inbox_max"], spec["share"]["max_shared_steps"]))
+    cl = spec["closed_loop"]
+    rec("B10 闭环触发常量一致",
+        string_array(src, "CL_METRICS") == cl["metrics"]
+        and string_array(src, "CL_OPS") == cl["ops"]
+        and string_array(src, "CL_ACTIONS") == cl["actions"]
+        and (const_int(src, "CL_WINDOW_SEC"), const_int(src, "CL_MIN_SAMPLES"),
+             const_int(src, "CL_COOLDOWN_SEC")) ==
+        (cl["window_sec"], cl["min_samples"], cl["cooldown_sec"])
+        and const_string(src, "CL_INTRO") == cl["intro"],
+        "%d 指标 / %d 动作" % (len(cl["metrics"]), len(cl["actions"])))
 
 
 def http_json(host, port, path):

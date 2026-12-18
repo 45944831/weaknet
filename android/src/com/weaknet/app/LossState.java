@@ -20,9 +20,13 @@ final class LossState {
     /** 上次看到的场景代数：变了就清状态（实例分散在每条连接里，没法集中遍历） */
     private int gen = -1;
 
+    /** 突发恢复后还要强制正常多少块（丢包间隔，0 = 旧模型） */
+    private int goodLeft = 0;
+
     /** 清状态：切场景、重连时调用，别把上一段的坏状态带进来 */
     void reset() {
         bad = false;
+        goodLeft = 0;
     }
 
     /** 供单测观察状态：生产代码不依赖它 */
@@ -35,9 +39,14 @@ final class LossState {
         return gen;
     }
 
-    /** 保留无代数的重载，供纯逻辑单测直接掷骰 */
+    /** 保留旧重载，供纯逻辑单测与老调用点直接掷骰 */
     boolean hit(double ratePct, int burstLen) {
-        return hit(ratePct, burstLen, 0);
+        return hit(ratePct, burstLen, 0, 0);
+    }
+
+    /** 旧三参重载 = 不带丢包间隔 */
+    boolean hit(double ratePct, int burstLen, int sceneGen) {
+        return hit(ratePct, burstLen, sceneGen, 0);
     }
 
     /**
@@ -46,14 +55,17 @@ final class LossState {
      * @param ratePct  该方向实际生效的丢包率（0~100）
      * @param burstLen 平均每次连续影响几块，1 = 每块独立掷骰
      * @param sceneGen 当前场景代数，变化即视为切场景并清掉上一段的坏状态
+     * @param gapLen  突发结束后至少连续多少块不丢，0 = 旧模型
      */
-    boolean hit(double ratePct, int burstLen, int sceneGen) {
+    boolean hit(double ratePct, int burstLen, int sceneGen, int gapLen) {
         if (sceneGen != gen) {
             gen = sceneGen;
             bad = false;
+            goodLeft = 0;
         }
         if (ratePct <= 0) {
             bad = false;
+            goodLeft = 0;
             return false;
         }
         double l = ratePct / 100.0;
@@ -62,13 +74,25 @@ final class LossState {
         if (b <= 1 || l >= 1.0) {
             // 不聚合（或 100% 丢包）：回到独立掷骰，语义与旧版本完全一致
             bad = false;
+            goodLeft = 0;
             return l >= 1.0 || Math.random() < l;
         }
         double pBg = 1.0 / b;
-        double pGb = l * pBg / (1.0 - l);
+        // 扣掉「丢包间隔」后重新求好→坏概率，长期丢包率保持不变。
+        // gap=0 时 pGb = min(1, l*pBg/(1-l))，与旧实现逐位等价。
+        double meanGood = b * (1.0 - l) / l;
+        int gap = (int) Math.floor(meanGood - 1.0);
+        if (gap < 0) gap = 0;
+        if (gap > gapLen) gap = Math.max(0, gapLen);
+        double pGb = 1.0 / Math.max(1.0, meanGood - gap);
         if (pGb > 1.0) pGb = 1.0;
         if (bad) {
-            if (Math.random() < pBg) bad = false;
+            if (Math.random() < pBg) {
+                bad = false;
+                goodLeft = gap;
+            }
+        } else if (goodLeft > 0) {
+            goodLeft--;
         } else if (Math.random() < pGb) {
             bad = true;
         }

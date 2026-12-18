@@ -6,6 +6,8 @@ import java.net.NetworkInterface;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.Enumeration;
 import java.util.HashMap;
@@ -92,6 +94,28 @@ public class WeakNet {
     public final Map<String, Integer> faultCum = new HashMap<String, Integer>();
     public static final String[] FAULT_TYPES =
             {"disconnect", "dns", "timeout", "reject", "flap"};
+
+    // 闭环触发的实测样本：{单调毫秒, 耗时毫秒} 与丢包命中时刻。
+    // 记在引擎而不是某条连接上：组合播放横跨多条连接，按连接统计会每段都归零。
+    public final java.util.concurrent.ConcurrentLinkedDeque<long[]> rttSamples =
+            new java.util.concurrent.ConcurrentLinkedDeque<long[]>();
+    public final java.util.concurrent.ConcurrentLinkedDeque<Long> lossHits =
+            new java.util.concurrent.ConcurrentLinkedDeque<Long>();
+    volatile long comboTriggerLastMs = 0;   // 包内可见：纯 JDK 单测直接复位冷却状态
+    volatile boolean comboTriggerArmed = true;
+
+    /** RTT 样本：Windows 取请求→响应头，Android 无响应头解析，取上游建连耗时 */
+    public void recordRtt(long ms) {
+        if (ms < 0) ms = 0;
+        rttSamples.addLast(new long[]{MonoClock.millis(), ms});
+        while (rttSamples.size() > 300) rttSamples.pollFirst();
+    }
+
+    /** 注入丢包命中一次（每条连接每个方向都调这里） */
+    public void recordLossHit() {
+        lossHits.addLast(Long.valueOf(MonoClock.millis()));
+        while (lossHits.size() > 300) lossHits.pollFirst();
+    }
 
     /** 整机共享的上/下行令牌桶（手机只有一条无线链路，所有连接共享带宽） */
     public volatile Pipe.Bucket upBucket = new Pipe.Bucket(0);
@@ -740,7 +764,16 @@ public class WeakNet {
                         limitOn = true;
                         played++;
                     }
-                    if (!sleepOwning(waitMs, key)) return;
+                    Map<String, Integer> faultBase = faultSnapshot();
+                    comboTriggerArmed = true;
+                    int stepResult = sleepOwning(waitMs, key, c.trigger, faultBase);
+                    if (stepResult == 0) return;
+                    if (stepResult == 2) {
+                        comboDeadline = 0;
+                        log("config", "闭环触发停止组合「" + c.name + "」，停在第 " + (i + 1) + " 段");
+                        return;
+                    }
+                    if (stepResult == 1) continue;   // 闭环触发：不睡满，直接切下一段
                     if (MyCombos.find(c.id) == null) {
                         log("config", "组合「" + c.name + "」已被删除，停止播放");
                         return;
@@ -787,19 +820,75 @@ public class WeakNet {
      *
      * @return true = 睡满了；false = 被抢占，调用方应直接收工
      */
-    private boolean sleepOwning(long ms, String key) {
+    /** 0 = 不再拥有播放权；1 = 闭环要求切下一段；2 = 闭环要求停止；3 = 正常睡满 */
+    private int sleepOwning(long ms, String key, MyCombos.Trigger trig,
+                            Map<String, Integer> faultBase) {
         long end = MonoClock.millis() + Math.max(0, ms);
         while (true) {
             // 三项准入条件同一把锁里判断，避免校验后被切场景/暂停抢占（历史竞态 bug）
-            if (!pauseState.comboAllowed(key, presetKey, limitOn)) return false;
+            if (!pauseState.comboAllowed(key, presetKey, limitOn)) return 0;
             long left = end - MonoClock.millis();
-            if (left <= 0) return true;
+            if (left <= 0) return 3;
             try {
                 Thread.sleep(Math.min(200, left));
             } catch (InterruptedException e) {
-                return false;
+                return 0;
             }
+            int fired = evalTrigger(trig, faultBase);
+            if (fired != 0) return fired;
         }
+    }
+
+    /**
+     * 闭环规则判定：指标 / 比较符 / 动作都按 spec 白名单校验，未知值直接忽略。
+     * 冷却 + 回落才重新武装：条件一直满足时只在第一次触发，不会把一段 30 秒
+     * 的组合瞬间跳完。返回 0 未触发 / 1 下一段 / 2 停止。
+     */
+    int evalTrigger(MyCombos.Trigger t, Map<String, Integer> faultBase) {
+        if (t == null) return 0;
+        boolean known = false;
+        for (String m : SpecGen.CL_METRICS) if (m.equals(t.metric)) known = true;
+        for (String v : SpecGen.CL_OPS) if (v.equals(t.op)) known = true;
+        for (String v : SpecGen.CL_ACTIONS) if (v.equals(t.action)) known = true;
+        if (!known) return 0;
+        long now = MonoClock.millis();
+        long since = now - (long) t.windowSec * 1000L;
+        double value;
+        int samples;
+        if ("rtt_ms".equals(t.metric)) {
+            List<long[]> vals = new ArrayList<long[]>();
+            for (long[] s : rttSamples) if (s[0] >= since) vals.add(s);
+            if (vals.isEmpty()) { comboTriggerArmed = true; return 0; }
+            Collections.sort(vals, new Comparator<long[]>() {
+                public int compare(long[] a, long[] b) {
+                    return a[1] < b[1] ? -1 : (a[1] > b[1] ? 1 : 0);
+                }
+            });
+            value = vals.get(vals.size() / 2)[1];
+            samples = vals.size();
+        } else if ("loss_hits".equals(t.metric)) {
+            samples = 0;
+            for (Long at : lossHits) if (at.longValue() >= since) samples++;
+            value = samples;
+        } else {
+            Map<String, Integer> nowCum = faultSnapshot();
+            samples = 0;
+            for (String k : FAULT_TYPES) {
+                int cur = nowCum.containsKey(k) ? nowCum.get(k).intValue() : 0;
+                int old = faultBase.containsKey(k) ? faultBase.get(k).intValue() : 0;
+                samples += Math.max(0, cur - old);
+            }
+            value = samples;
+        }
+        if (samples < t.minSamples) { comboTriggerArmed = true; return 0; }
+        boolean hit = ">=".equals(t.op) ? value >= t.threshold : value <= t.threshold;
+        if (!hit) { comboTriggerArmed = true; return 0; }
+        if (!comboTriggerArmed || now - comboTriggerLastMs < (long) t.cooldownSec * 1000L) return 0;
+        comboTriggerArmed = false;
+        comboTriggerLastMs = now;
+        log("config", "闭环触发：" + t.metric + " " + t.op + " " + t.threshold
+                + "（实测 " + value + "）→ " + t.action);
+        return "stop".equals(t.action) ? 2 : 1;
     }
 
     /** 组合的一行摘要：5G 0:30 → 4G 弱网 1:00（循环） */

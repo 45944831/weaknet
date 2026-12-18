@@ -317,10 +317,20 @@ public class DelayLine {
         }
     }
 
+    /** 乱序深度 > 1 时押住块释放后的额外延迟（毫秒），深度 1 恒为 0（旧行为） */
+    private static long reorderExtraMs() {
+        if (WeakNet.I == null || WeakNet.I.profile == null) return 0;
+        Profile p = WeakNet.I.profile;
+        if (p.reorderDepth <= 1) return 0;
+        long scale = Math.max(20L, p.jitterMs);
+        return (long) (Math.random() * (p.reorderDepth - 1) * scale);
+    }
+
     /** 调用方必须持有 lock */
     private void enqueueLocked(int dir, long delayMs, Runnable job, int bytes, boolean reorder) {
         // 先把上一块押住的放出来：它要排在「当前这一块」之后，也就是相邻交换。
-        // 队列是按到期时间排序的，所以给它一个比当前块晚 1ms 的到期时间即可。
+        // 队列是按到期时间排序的，所以给它一个比当前块晚 1ms 的到期时间即可；
+        // 乱序深度 > 1 时再追加一段随机延迟，让它有机会越过更多块。
         Item held = takeHeld(dir);
 
         long due = MonoClock.millis() + Math.max(0, delayMs);
@@ -329,14 +339,15 @@ public class DelayLine {
         if (queued(dir) == 0 && inFlight(dir) == 0) setLastDue(dir, 0);   // 基准已过去，重置
         long last = lastDue(dir);
         if (due < last) due = last;
-        // 水位必须覆盖「本轮入队的最晚到期时间」。有 held 块时它排在 due+1，
-        // 若水位只设 due，下一块会被钳制到 due 而不是 due+1 —— 两者到期时间
-        // 相同就按 seq 排，held 反而落到下一块后面，乱序深度从 1 放大到 2。
-        setLastDue(dir, held != null ? due + 1 : due);
+        long heldDue = due + 1 + (held != null ? reorderExtraMs() : 0);
+        // 水位必须覆盖「本轮入队的最晚到期时间」。有 held 块时它排在 heldDue，
+        // 若水位只设 due，下一块会被钳制到 due —— 深度 1 时 heldDue=due+1，
+        // 两项按 seq 排仍会颠倒；深度 > 1 时钳制反而保证 held 能越过更多块。
+        setLastDue(dir, held != null ? heldDue : due);
 
         if (held != null) {
             // pending 在押住时已经计过，这里只补「在队数」
-            q.add(new Item(due + 1, seqGen++, held.job, held.bytes, dir));
+            q.add(new Item(heldDue, seqGen++, held.job, held.bytes, dir));
             addQueued(dir, 1);
         }
 
@@ -517,6 +528,13 @@ public class DelayLine {
         Profile p = WeakNet.I.profile;
         int base = up ? p.latencyUpMs : p.latencyDownMs;
         int jit = p.jitterMs;
+        // 长尾抖动：0% 走原均匀模型；>0 时按概率追加一段指数随机量，
+        // 做出均匀抖动产生不了的偶发超大延迟尖峰（只往后推，不会提前）。
+        if (p.jitterTailPct > 0 && Math.random() * 100.0 < p.jitterTailPct) {
+            double scale = jit > 0 ? jit : 1.0;
+            double extra = -Math.log(1.0 - Math.random()) * scale;
+            return (long) (base + extra);
+        }
         if (base <= 0) {
             // 没有基础延迟时，抖动只能表现为 0~jit 的正向离散
             return jit > 0 ? (long) (Math.random() * jit) : 0;

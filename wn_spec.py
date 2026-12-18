@@ -46,25 +46,29 @@ class LossState:
     平均突发长度 = 1/p_bg = 设定的块数。
     """
 
-    __slots__ = ("bad", "gen")
+    __slots__ = ("bad", "gen", "good_left")
 
     def __init__(self):
         self.bad = False
         self.gen = -1
+        self.good_left = 0
 
     def reset(self):
         """切场景 / 重连时清状态，别把上一段的坏状态带进来"""
         self.bad = False
+        self.good_left = 0
 
-    def hit(self, rate_pct, burst_len=1, gen=0):
+    def hit(self, rate_pct, burst_len=1, gen=0, gap_len=0):
         # 代数变化 = 切了场景：清掉上一段的「坏」状态。
         # 实例分散在每条连接里没法集中遍历，改成调用时自带代数、这里顺手比对。
         # gen<=0 的调用（单测里的无参调用）不会误清：首次 -1→0 清一次，之后稳定。
         if gen != self.gen:
             self.gen = gen
             self.bad = False
+            self.good_left = 0
         if rate_pct <= 0:
             self.bad = False
+            self.good_left = 0
             return False
         loss = min(1.0, rate_pct / 100.0)
         try:
@@ -75,13 +79,45 @@ class LossState:
             self.bad = False
             return True if loss >= 1.0 else random.random() < loss
         p_bg = 1.0 / b
-        p_gb = min(1.0, loss * p_bg / (1.0 - loss))
+        # 「丢包间隔」= 突发结束后至少连续多少块不丢。为保持长期丢包率不变，
+        # 把好状态的几何部分从 mean_good 里扣掉同样的块数再决定 p_gb；
+        # gap=0 时 p_gb = min(1, loss*p_bg/(1-loss))，与旧模型逐位等价。
+        mean_good = b * (1.0 - loss) / loss
+        try:
+            want_gap = max(0, int(gap_len or 0))
+        except (TypeError, ValueError):
+            want_gap = 0
+        gap = min(want_gap, max(0, int(mean_good - 1.0)))
+        p_gb = min(1.0, 1.0 / max(1.0, mean_good - gap))
         if self.bad:
             if random.random() < p_bg:
                 self.bad = False
+                self.good_left = gap
+        elif self.good_left > 0:
+            self.good_left -= 1
         elif random.random() < p_gb:
             self.bad = True
         return self.bad
+
+
+def reorder_extra_delay(prof):
+    """乱序深度 > 1 时命中的块额外延后多少秒。
+
+    深度 1 保持旧的「相邻两块交换」语义（由 DelayLine 的押块逻辑实现）；
+    深度 > 1 时在押块释放的基础上再追加 0~(depth-1)*scale 毫秒，
+    尺度取抖动值与 20ms 中的较大者 —— 无基础延迟的直连档也能越过后续块。
+    """
+    try:
+        depth = int(prof.get("reorder_depth") or 1)
+    except (TypeError, ValueError):
+        depth = 1
+    if depth <= 1:
+        return 0.0
+    try:
+        scale = max(20.0, float(prof.get("jitter_ms") or 0))
+    except (TypeError, ValueError):
+        scale = 20.0
+    return random.uniform(0.0, (depth - 1) * scale) / 1000.0
 
 
 def loss_rate(prof, direction):
@@ -112,12 +148,15 @@ def has_limits(prof):
 
     ``stall_ms`` / ``flap_blackout_sec`` / ``loss_burst_len`` 不算：前两个分别
     只在 loss_pct>0、flap_sec>0 时才被用到，第三个只改变丢包的「分布」而不改变
-    总量 —— 单独改这三项不会改变任何流量，与 Java 端 Profile.hasLimits() 的
+    总量 —— 单独改这几项不会改变任何流量，与 Java 端 Profile.hasLimits() 的
     口径保持一致（否则同一份参数在两端会得出「有没有在限速」的不同结论）。
+    ``loss_gap_len`` / ``reorder_depth`` 同理：前者只改丢包节奏、后者只在
+    ``reorder_pct > 0`` 时生效。
     """
     d = default_profile()
     for k, dv in d.items():
-        if k in ("name", "stall_ms", "flap_blackout_sec", "loss_burst_len"):
+        if k in ("name", "stall_ms", "flap_blackout_sec", "loss_burst_len",
+                 "jitter_tail_pct", "loss_gap_len", "reorder_depth"):
             continue
         if prof.get(k, dv) != dv:      # 缺项按默认值算，部分字典也能判定
             return True

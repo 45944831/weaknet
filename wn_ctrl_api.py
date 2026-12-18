@@ -185,7 +185,8 @@ async def _h_combo_save(writer, method, body):
         return
     combo, _all = P.upsert_combo(data.get("name") or "", steps,
                                loop=bool(data.get("loop")),
-                               cid=data.get("id"))
+                               cid=data.get("id"),
+                               trigger=data.get("trigger"))
     if combo is None:
         # 一段都留不下：不当成保存成功，否则调用方会以为库里多了一支空组合
         CH.send_response(writer, 400, CH.JSON_CT, json.dumps(

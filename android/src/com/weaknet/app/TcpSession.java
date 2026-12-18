@@ -324,7 +324,9 @@ public class TcpSession {
             }
             try {
                 Profile p = WeakNet.I.profile;
-                if (lossUp.hit(p.lossRateUp(), p.lossBurstLen, WeakNet.I.profileGen)) {
+                if (lossUp.hit(p.lossRateUp(), p.lossBurstLen, WeakNet.I.profileGen, p.lossGapLen)) {
+                    WeakNet.I.recordLossHit();
+                    WeakNet.I.recordLossHit();
                     sleep((long) (p.stallMs * (0.5 + Math.random())));
                 }
                 if (p.disconnectPct > 0 && Math.random() * 100 < p.disconnectPct) {
@@ -435,7 +437,9 @@ public class TcpSession {
                 WeakNet.I.recordBytes(false, n, "accepted");
                 lastActive = MonoClock.millis();
                 Profile p = WeakNet.I.profile;
-                if (lossDown.hit(p.lossRateDown(), p.lossBurstLen, WeakNet.I.profileGen)) {
+                if (lossDown.hit(p.lossRateDown(), p.lossBurstLen, WeakNet.I.profileGen, p.lossGapLen)) {
+                    WeakNet.I.recordLossHit();
+                    WeakNet.I.recordLossHit();
                     sleep((long) (p.stallMs * (0.5 + Math.random())));
                 }
                 if (p.disconnectPct > 0 && Math.random() * 100 < p.disconnectPct) {

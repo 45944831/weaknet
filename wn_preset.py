@@ -27,8 +27,9 @@ import time
 from pathlib import Path
 
 from wn_base import _app_dir, log
-from wn_conf import (DEFAULT_COMBOS, DEFAULT_SCENES, DEFAULT_SEED,
-                     MAX_COMBO_STEPS, NAME_MAX, PARAM_MINS,
+from wn_conf import (CL_ACTIONS, CL_COOLDOWN_SEC, CL_METRICS, CL_MIN_SAMPLES,
+                     CL_OPS, CL_WINDOW_SEC, DEFAULT_COMBOS, DEFAULT_SCENES,
+                     DEFAULT_SEED, MAX_COMBO_STEPS, NAME_MAX, PARAM_MINS,
                      PRESETS, PROF_LIMITS, STEP_MAX_MINUTES, STEP_MAX_SECONDS)
 from wn_scope import log_event
 from wn_spec import default_profile, limit_item_name
@@ -174,13 +175,19 @@ def _combos_payload(combos=None):
     """
     if combos is None:
         combos = get_combos()
-    return [{"id": c["id"], "name": c["name"], "loop": bool(c.get("loop")),
-             "summary": combo_summary(c),
-             "steps": [{"key": s["key"],
-                        "minutes": _safe_int(s.get("minutes", 0), 0),
-                        "seconds": _safe_int(s.get("seconds", 0), 0)}
-                       for s in c.get("steps", [])]}
-            for c in combos]
+    out = []
+    for c in combos:
+        row = {"id": c["id"], "name": c["name"], "loop": bool(c.get("loop")),
+               "summary": combo_summary(c),
+               "steps": [{"key": s["key"],
+                          "minutes": _safe_int(s.get("minutes", 0), 0),
+                          "seconds": _safe_int(s.get("seconds", 0), 0)}
+                         for s in c.get("steps", [])]}
+        t = c.get("trigger")
+        if t:
+            row["trigger"] = dict(t)
+        out.append(row)
+    return out
 
 
 def _dump_store(items=None, combos=None):
@@ -409,6 +416,51 @@ COMBO_KEY_PREFIX = "c:"
 
 
 
+def norm_combo_trigger(trigger):
+    """把外部传入的闭环规则收敛成合法字典；不合法返回 None。
+
+    白名单来自 spec，避免控制口 / 共享数据塞进未知指标后在播放器里变成
+    「写了规则但永远不触发」。缺项用 spec 默认值补齐，老组合没有该字段时
+    返回 None，保持四字段旧结构不变。
+    """
+    if not isinstance(trigger, dict) or not trigger:
+        return None
+    metric = str(trigger.get("metric") or "")
+    op = str(trigger.get("op") or "")
+    action = str(trigger.get("action") or "next")
+    if metric not in CL_METRICS or op not in CL_OPS or action not in CL_ACTIONS:
+        return None
+    try:
+        threshold = float(trigger.get("threshold"))
+    except (TypeError, ValueError):
+        return None
+    if threshold < 0 or threshold > 1000000:
+        return None
+
+    def _int(key, default, lo, hi):
+        try:
+            return max(lo, min(hi, int(trigger.get(key, default))))
+        except (TypeError, ValueError):
+            return default
+
+    return {"metric": metric, "op": op, "threshold": threshold,
+            "action": action,
+            "window_sec": _int("window_sec", CL_WINDOW_SEC, 1, 3600),
+            "min_samples": _int("min_samples", CL_MIN_SAMPLES, 1, 100),
+            "cooldown_sec": _int("cooldown_sec", CL_COOLDOWN_SEC, 0, 600)}
+
+
+def combo_trigger_text(combo):
+    """闭环规则的一行说明（界面 / 日志用）"""
+    t = (combo or {}).get("trigger")
+    if not t:
+        return ""
+    metric = {"rtt_ms": "RTT", "loss_hits": "丢包次数",
+              "fault_count": "故障次数"}.get(t.get("metric"), t.get("metric"))
+    return "%s %s %s → %s" % (metric, t.get("op"), t.get("threshold"),
+                              "下一段" if t.get("action") == "next" else "停止")
+
+
 def norm_combo_steps(steps, rejected=None):
     """把外部传入的步骤收敛成合法列表：丢掉没有场景 / 时长全空的段，超上限的裁掉。
 
@@ -471,8 +523,12 @@ def load_combos():
                 if not steps:              # 全被拦掉的空壳组合没必要显示
                     continue
                 name = _unique_name(out, name)
-                out.append({"id": str(c.get("id") or ""), "name": name,
-                            "loop": bool(c.get("loop")), "steps": steps})
+                item = {"id": str(c.get("id") or ""), "name": name,
+                        "loop": bool(c.get("loop")), "steps": steps}
+                trigger = norm_combo_trigger(c.get("trigger"))
+                if trigger:
+                    item["trigger"] = trigger
+                out.append(item)
             except Exception:
                 continue
         ids = {x["id"] for x in out if x["id"]}
@@ -522,7 +578,7 @@ def scene_name(key):
         return key
 
 
-def upsert_combo(name, steps, loop=False, cid=None):
+def upsert_combo(name, steps, loop=False, cid=None, trigger=None):
     """新增或覆盖一个组合，返回 (combo, combos)
 
     归一化后一段都不剩时（全是嵌套组合 / 全是空时长）**不落库**，返回
@@ -548,6 +604,15 @@ def upsert_combo(name, steps, loop=False, cid=None):
     combo["name"] = _unique_name(combos, name, combo["id"])
     combo["loop"] = bool(loop)
     combo["steps"] = steps
+    if trigger is None:
+        # 老入口（共享 / 老 GUI）不传这一项：保留已有规则，别把用户配的闭环悄悄抹掉
+        pass
+    else:
+        t = norm_combo_trigger(trigger)
+        if t:
+            combo["trigger"] = t
+        else:
+            combo.pop("trigger", None)
     ok = _dump_store(combos=combos)
     if not ok:
         log("保存弱网组合失败（存储位置均不可写）")
@@ -574,7 +639,8 @@ def combo_summary(combo):
     for s in combo.get("steps", []):
         parts.append("%s %s" % (scene_name(s["key"]), step_text(s)))
     tail = "（循环）" if combo.get("loop") else ""
-    return " → ".join(parts) + tail
+    t = combo_trigger_text(combo)
+    return " → ".join(parts) + tail + ("｜闭环：" + t if t else "")
 
 
 def combo_missing_refs(steps):

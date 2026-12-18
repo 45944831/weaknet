@@ -189,8 +189,10 @@ public class ProxyServer implements Runnable {
                 return;
             }
             Socket up = new Socket();
+            long rttStart = System.nanoTime();
             try {
                 up.connect(new InetSocketAddress(host, port), 15000);
+                WeakNet.I.recordRtt((System.nanoTime() - rttStart) / 1000000L);
             } catch (Exception e) {
                 Util.writeAscii(client, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 WeakNet.I.log("error", host + ":" + port + " 上游连接失败");
@@ -218,8 +220,10 @@ public class ProxyServer implements Runnable {
             }
 
             Socket up = new Socket();
+            long rttStart = System.nanoTime();
             try {
                 up.connect(new InetSocketAddress(host, port), 15000);
+                WeakNet.I.recordRtt((System.nanoTime() - rttStart) / 1000000L);
             } catch (Exception e) {
                 Util.writeAscii(client, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 WeakNet.I.log("error", host + ":" + port + " 上游连接失败");

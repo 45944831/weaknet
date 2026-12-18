@@ -179,7 +179,7 @@ mixin，不碰 30s 的 `cb` 子进程探针）：`gui/notes.py` 84→87%、`gui/
 - `#330` 规则层 GUI 编辑面板：`gui/rules.py` `RulesMixin`，诊断区「按域名规则」
   入口。纯函数 `rule_summary` / `rule_to_form` / `form_to_rule` 以 `/api/rules`
   契约为真值；表单把状态码转 int（`normalize_rule` 要求），故障用显式 dict
-  （避免 `True` 被 `int(True)=1` 当成 pct=1）；完整 17 项参数仍由 API/CLI 编辑。
+  （避免 `True` 被 `int(True)=1` 当成 pct=1）；完整 20 项参数仍由 API/CLI 编辑。
 - `#331` GUI 实时速率曲线：`gui/chart.py`，诊断区「实时曲线」二级窗。定容环形
   缓冲（60 点 ≈ 30 秒）、纵轴 1/2/5×10^n 取整、假 widget 驱动的 Canvas 视图；
   与顶栏上下行同源（`refresh()` 的 `self._rate`），窗口关着只采样不画、零开销。

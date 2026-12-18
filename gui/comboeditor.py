@@ -243,6 +243,28 @@ class ComboEditorMixin:
                        activebackground=CARD, selectcolor=SELECT).pack(
             anchor="w", pady=(6, 0))
 
+        # 闭环条件触发：满足实测阈值就跳下一段 / 停下。默认关闭，不增加任何使用门槛。
+        trig = (combo or {}).get("trigger") or {}
+        self.combo_trigger_on = tk.BooleanVar(value=bool(trig))
+        self.combo_metric = tk.StringVar(value=str(trig.get("metric") or "rtt_ms"))
+        self.combo_op = tk.StringVar(value=str(trig.get("op") or ">="))
+        self.combo_threshold = tk.StringVar(value=str(trig.get("threshold", 300)))
+        self.combo_action = tk.StringVar(value=str(trig.get("action") or "next"))
+        trow = tk.Frame(inner, bg=CARD)
+        trow.pack(fill="x", pady=(8, 0))
+        tk.Checkbutton(trow, text="闭环触发：", font=FONT, bg=CARD, fg=TEXT,
+                       variable=self.combo_trigger_on, activebackground=CARD,
+                       selectcolor=SELECT).pack(side="left")
+        tk.Label(trow, text="指标", font=FONT, bg=CARD, fg=MUTED).pack(side="left", padx=(6, 2))
+        ttk.Combobox(trow, textvariable=self.combo_metric, state="readonly", width=12,
+                     values=list(W.CL_METRICS)).pack(side="left")
+        ttk.Combobox(trow, textvariable=self.combo_op, state="readonly", width=4,
+                     values=list(W.CL_OPS)).pack(side="left", padx=4)
+        tk.Entry(trow, textvariable=self.combo_threshold, width=7, relief="flat",
+                 highlightthickness=1, highlightbackground=LINE, bg=FIELD, fg=TEXT).pack(side="left")
+        ttk.Combobox(trow, textvariable=self.combo_action, state="readonly", width=6,
+                     values=list(W.CL_ACTIONS)).pack(side="left", padx=(4, 0))
+
         tk.Label(inner, text="按顺序播放（最多 %d 段，每段都要填时间）"
                  % W.MAX_COMBO_STEPS, font=FONT_B, bg=CARD, fg=TEXT).pack(
             anchor="w", pady=(12, 4))
@@ -405,8 +427,19 @@ class ComboEditorMixin:
         if not steps:
             messagebox.showinfo("弱网组合", "至少要排一段场景。")
             return
+        trigger = None
+        if getattr(self, "combo_trigger_on", None) is not None and self.combo_trigger_on.get():
+            try:
+                threshold = float(self.combo_threshold.get() or 0)
+            except Exception:
+                threshold = None
+            if threshold is None:
+                messagebox.showinfo("弱网组合", "闭环触发需要一个有效的阈值数字。")
+                return
+            trigger = {"metric": self.combo_metric.get(), "op": self.combo_op.get(),
+                       "threshold": threshold, "action": self.combo_action.get()}
         combo, _combos = W.upsert_combo(name, steps, loop=self.combo_loop.get(),
-                                        cid=self._combo_editing)
+                                        cid=self._combo_editing, trigger=trigger)
         if combo is None:
             # 一段都留不下（全是嵌套组合之类的脏数据）：不存空壳，原来的组合也不动
             messagebox.showinfo(
@@ -426,6 +459,8 @@ class ComboEditorMixin:
         try:
             self.combo_name.set("")
             self.combo_loop.set(False)
+            if getattr(self, "combo_trigger_on", None) is not None:
+                self.combo_trigger_on.set(False)
         except Exception:
             pass
         for r in list(getattr(self, "_combo_rows", [])):
