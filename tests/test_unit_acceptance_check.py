@@ -177,3 +177,45 @@ def test_url_mode_fetches_json_without_extra_headers(tmp_path, monkeypatch, caps
     assert seen["timeout"] == 2.0
     assert not any(k.lower() in ("authorization", "x-token") for k in seen["headers"])
     assert "PASS 1/1" in capsys.readouterr().out
+
+
+def test_junit_xml_pass_shape():
+    results = [{"metric": "session.total", "op": ">=", "expected": 1,
+                "actual": 12, "ok": True, "label": "连接数"}]
+    xml = AC.render(results, {}, False, as_junit=True)
+    assert '<?xml version="1.0" encoding="UTF-8"?>' in xml
+    assert 'tests="1" failures="0"' in xml
+    assert 'name="连接数"' in xml
+    assert "<failure" not in xml
+
+
+def test_junit_xml_failure_escapes_and_counts():
+    results = [
+        {"metric": "first_paint", "op": "<=", "expected": 3000,
+         "actual": 9999, "ok": False, "label": '首屏<"慢">'},
+        {"metric": "session.total", "op": ">=", "expected": 1,
+         "actual": 12, "ok": True, "label": "连接数"},
+    ]
+    xml = AC.render(results, {}, False, as_junit=True)
+    assert 'tests="2" failures="1"' in xml
+    assert "<failure" in xml
+    # 真正的契约：label 里的引号/尖括号经转义后 XML 仍可解析
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(xml)
+    names = [c.get("name") for c in root.iter("testcase")]
+    assert names == ['首屏<"慢">', "连接数"]  # 原文完好回读
+    assert root.find("testsuite").get("failures") == "1"
+
+
+def test_main_junit_exit_code_matches_verdict(capsys, tmp_path):
+    snap_path = tmp_path / "snap.json"
+    snap_path.write_text(json.dumps(_snapshot()), encoding="utf-8")
+    rc = AC.main(["--snapshot", str(snap_path),
+                  "--junit", "--assert", "data_valid==1"])
+    out = capsys.readouterr().out
+    assert rc == 0 and "<testsuite" in out and "<failure" not in out
+
+
+def test_junit_and_json_are_mutually_exclusive():
+    with pytest.raises(SystemExit):
+        AC.main(["--snapshot", "x.json", "--junit", "--json", "--assert", "a>=1"])

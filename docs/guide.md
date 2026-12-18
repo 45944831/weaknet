@@ -296,6 +296,12 @@ App 固定竖屏，不随手机方向旋转；设置浮层点 ✕、点外部或
 | `wn_config.py` | 自定义场景 / 组合的模板导出与校验导入（默认只校验，`--apply` 才下发） | `py -3 tools/wn_config.py export --out tpl.json`；`import --file tpl.json`；`import --file tpl.json --apply` |
 | `wn_timeline.py` | 从 `weaknet.log` 导出全量事件时间线（突破 GUI 最近 60 条限制），`--gantt` 输出按事件类型分泳道的 SVG 甘特图 | `py -3 tools/wn_timeline.py --type disconnect --summary`；`--gantt --out timeline.svg` |
 | `wn_i18n.py` | 术语表覆盖检查与翻译 CSV 导出（英文界面/报告基础）；核心界面示例见 `i18n_runtime.py` | `py -3 tools/wn_i18n.py check`；`py -3 tools/wn_i18n.py csv --out terms.csv` |
+| `weaknet_check.py` | 断言式验收：快照 + 外部测量 → PASS/FAIL + CI 退出码 0/1/2，可输出 JUnit XML | `py -3 tools/weaknet_check.py --snapshot s.json --assert 'session.total>=1' --junit` |
+| `wn_api.py` | 从控制口路由真源导出机器可读 API 契约（JSON / Markdown） | `py -3 tools/wn_api.py --json --out api.json`；`--md` |
+| `wn_profile.py` | 从真实测量/HAR 反推最接近的内置场景与可复现参数，附误差与边界说明 | `py -3 tools/wn_profile.py --measure app.json --out profile.json`；`--har site.har` |
+
+SDK：`wn_client.py` 提供 `WeakNetClient`（`status()` / `select_preset()` / `set_limit()` /
+`set_profile()` / `set_rules()` / `set_tun()` 等），默认连本机 8899、无鉴权、标准库实现，CI 脚本可直接 import。
 
 口径：
 - `wn_trace` 录制的是参数快照序列（可含临时自定义参数），回放用 `/api/profile` 施加参数、`/api/run` 开关限速，不依赖内置组合 key。
@@ -303,6 +309,8 @@ App 固定竖屏，不随手机方向旋转；设置浮层点 ✕、点外部或
 - `wn_config` 导入不会创建内置预设，只写自定义场景与组合，与 GUI 走同一条校验路径；`spec_hash` 不一致默认拒绝，`--allow-other-spec` 才放行。
 - `wn_compare` / `wn_plot` / `wn_timeline` 均为离线处理文件；`wn_timeline` 输出可用于长测事后定位，不影响运行中的引擎。
 - 多语言：默认中文（恒等变换，零门槛）；`WEAKNET_LANG=en` 时核心界面按 `i18n/glossary.json` 查表翻译，缺词回退中文。全量 GUI 英文需同步金样测试与双端规格，属另一次发版范围。
+- `wn_profile` 只用 WeakNet 可表达的维度（时延/抖动/带宽/丢包/断连率）拟合；HAR 首包时延含服务端处理时间，作为 RTT 近似，须用端到端 RTT 校准。它给的是「可复现起点」，不是真实网络的等价还原。
+- `weaknet_check --junit` 的退出码与文本/JSON 完全一致（0 过 / 1 失败 / 2 输入错误），CI 不要只看 JUnit 文件判定，必须同时用退出码区分输入错误。
 
 ### 按目标差异化与连接级故障（Windows）
 

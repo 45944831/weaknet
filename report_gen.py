@@ -851,3 +851,163 @@ def default_filename(payload=None, at=None):
     """报告默认文件名，带时间戳避免覆盖上一次的测试。"""
     t = at or datetime.now()
     return "WeakNet测试报告_%s.md" % t.strftime("%Y%m%d_%H%M%S")
+
+
+# ---------------------------------------------------------------------------
+# 导出格式扩展（HTML / CSV）：以 build() 的 Markdown 真源为基础，不重算任何统计。
+# 这样 HTML / CSV 与 Markdown 永远同源，不会出现「三种格式三种数字」。
+
+def _html_escape(text):
+    """HTML 文本转义：& < > " 都要挡，避免报告内容注入脚本。"""
+    s = str(text if text is not None else "")
+    return (s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+             .replace('"', "&quot;"))
+
+
+def _md_inline_html(text):
+    """受控的行内 Markdown → HTML：仅处理 build() 实际产生的 `code` 与 **bold**。
+
+    build() 的输出经 _md_text 转义过 * 等字符，这里只把剩余成对的 `...` 与
+    **...** 转成标签；不解析链接/图片（报告里本就不该有外链）。
+    """
+    s = _html_escape(text)
+    # 先保护行内代码：code 里的内容不再解析粗体
+    parts = []
+    idx = 0
+    while True:
+        a = s.find("`", idx)
+        if a < 0:
+            parts.append(s[idx:])
+            break
+        b = s.find("`", a + 1)
+        if b < 0:
+            parts.append(s[idx:])
+            break
+        parts.append(s[idx:a])
+        parts.append("<code>" + s[a + 1:b] + "</code>")
+        idx = b + 1
+    s = "".join(parts)
+    # 粗体：**...**
+    s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
+    return s
+
+
+def markdown_to_html(md, title="WeakNet 弱网测试报告"):
+    """把 build() 的 Markdown 渲染成自包含 HTML（内联样式、无外链、无脚本）。
+
+    只识别报告实际用到的结构：#/## 标题、> 引用、| 表格 |、- 列表、空行分段。
+    逐行状态机，遇到不支持的行当普通段落原样转义，保证不丢内容。
+    """
+    lines = md.splitlines()
+    out = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i]
+        stripped = line.strip()
+        if not stripped:
+            i += 1
+            continue
+        # 表格：连续的 | 行，第二行是 --- 分隔
+        if stripped.startswith("|") and i + 1 < n and re.match(
+                r"^\|[\s\-:|]+\|$", lines[i + 1].strip()):
+            def cells(row):
+                return [c.strip() for c in row.strip().strip("|").split("|")]
+            head = cells(lines[i])
+            i += 2
+            body = []
+            while i < n and lines[i].strip().startswith("|"):
+                body.append(cells(lines[i]))
+                i += 1
+            out.append("<table><thead><tr>"
+                       + "".join("<th>%s</th>" % _md_inline_html(c) for c in head)
+                       + "</tr></thead><tbody>")
+            for row in body:
+                out.append("<tr>" + "".join(
+                    "<td>%s</td>" % _md_inline_html(c) for c in row) + "</tr>")
+            out.append("</tbody></table>")
+            continue
+        if stripped.startswith("## "):
+            out.append("<h2>%s</h2>" % _md_inline_html(stripped[3:]))
+        elif stripped.startswith("# "):
+            out.append("<h1>%s</h1>" % _md_inline_html(stripped[2:]))
+        elif stripped.startswith("> "):
+            out.append("<blockquote>%s</blockquote>" % _md_inline_html(stripped[2:]))
+        elif stripped.startswith("- "):
+            items = []
+            while i < n and lines[i].strip().startswith("- "):
+                items.append("<li>%s</li>" % _md_inline_html(lines[i].strip()[2:]))
+                i += 1
+            out.append("<ul>" + "".join(items) + "</ul>")
+            continue
+        else:
+            out.append("<p>%s</p>" % _md_inline_html(stripped))
+        i += 1
+    css = ("body{font-family:'Microsoft YaHei UI',system-ui,sans-serif;"
+           "max-width:960px;margin:32px auto;padding:0 20px;line-height:1.6;"
+           "color:#1f2430;background:#fff}"
+           "h1{border-bottom:2px solid #2d7ff9;padding-bottom:8px}"
+           "h2{margin-top:28px;border-left:4px solid #2d7ff9;padding-left:10px}"
+           "table{border-collapse:collapse;width:100%;margin:12px 0}"
+           "th,td{border:1px solid #d7dde7;padding:6px 10px;text-align:left}"
+           "th{background:#f1f4fa}code{background:#f1f4fa;padding:1px 4px;"
+           "border-radius:3px}blockquote{color:#6b7280;border-left:3px solid #d7dde7;"
+           "padding-left:12px;margin:8px 0}")
+    return ("<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+            "<title>%s</title><style>%s</style></head><body>\n%s\n</body></html>"
+            % (_html_escape(title), css, "\n".join(out)))
+
+
+def build_html(payload, param_specs=(), param_notes=None, frames=None,
+               generated_at=None, redact=True):
+    """与 build() 同参，产出自包含 HTML（内容来自同一份 Markdown 真源）。"""
+    return markdown_to_html(build(payload, param_specs, param_notes, frames,
+                                  generated_at, redact))
+
+
+def build_csv(payload, param_specs=(), param_notes=None, frames=None,
+              generated_at=None, redact=True):
+    """结构化指标 CSV：key,value,note 三列，供电子表格/数据管线消费。
+
+    数据来自与 build() 相同的真源函数（tested_profile / counted_stats /
+    merge_fault_counts / summarize_events），不重算；脱敏口径同样走 redact_text。
+    值里的逗号/引号/换行按 RFC 4180 转义。
+    """
+    import csv
+    import io
+    prof = tested_profile(payload)
+    stats, session = counted_stats(payload)
+    events = payload.get("events") or []
+    if session is not None and "event_base" in session:
+        events = [e for e in events if e.get("session_id") == session["seq"]]
+    counts = merge_fault_counts(payload, summarize_events(events))
+
+    rows = []
+    def add(key, value, note=""):
+        rows.append((key, "" if value is None else str(value), note))
+
+    add("generated_at", generated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    add("version", payload.get("version"), "产品版本")
+    add("build", payload.get("build"), "构建号")
+    add("spec_hash", payload.get("spec_hash"), "规格哈希（前 8 位）")
+    add("result", "PASS" if payload.get("conclusion", {}).get("pass") else "UNKNOWN",
+        "结论由 interpretation 给出，此处只标记未知，避免臆断")
+    add("profile_name", prof.get("name"), "被测场景")
+    for key in sorted(stats):
+        add("stat." + key, stats[key], "流量/连接统计（本次会话口径）")
+    for kind in sorted(counts):
+        add("event." + kind, counts[kind], "事件次数")
+    if isinstance(frames, dict):
+        for key in sorted(frames):
+            add("frame." + key, frames[key], "GUI 刷新帧统计")
+    tun = payload.get("tun") if isinstance(payload.get("tun"), dict) else {}
+    add("tun.active", bool(tun.get("active")), "整机接管是否开启")
+    add("redacted", bool(redact), "IP 是否已脱敏")
+
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(("key", "value", "note"))
+    for row in rows:
+        writer.writerow(tuple(_cell(v) for v in row))
+    text = buf.getvalue()
+    return redact_text(text) if redact else text

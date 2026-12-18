@@ -10,6 +10,9 @@
   首屏时间）。引擎本身没有「首屏耗时」，不能凭连接数猜。
 * 不引入鉴权：只有显式传 `--url` 时才访问该地址，默认完全离线读文件。
 
+输出格式：默认人类可读文本；`--json` 结构化 JSON；`--junit` JUnit XML（CI 直接
+消费，一条断言一个 testcase，失败为 <failure>）。三者退出码一致。
+
 退出码：0 全部通过；1 至少一条失败；2 输入/配置错误（缺指标、坏规则、读不到
 快照——这类不是「测试失败」，不能被 CI 当成 PASS）。
 
@@ -30,6 +33,7 @@ import re
 import sys
 import urllib.request
 from datetime import datetime
+from xml.sax.saxutils import escape, quoteattr
 
 RULE_RE = re.compile(
     r"^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*(<=|>=|==|!=|<|>)\s*(-?\d+(?:\.\d+)?)\s*$")
@@ -194,11 +198,42 @@ def provenance(snapshot, source):
     }
 
 
-def render(results, meta, as_json):
+def render_junit(results, meta):
+    """JUnit XML（CI 通用格式）：一条断言一个 testcase，失败带 message。
+
+    不引入第三方库；所有外部值（label / 指标名 / source）都经 XML 转义，
+    避免快照里的文本破坏 XML 结构。suite 名固定，便于 CI 按名字过滤。
+    """
+    passed = sum(1 for r in results if r["ok"])
+    failed = len(results) - passed
+    attrs = 'tests="%d" failures="%d" errors="0" skipped="0"' % (
+        len(results), failed)
+    parts = ['<?xml version="1.0" encoding="UTF-8"?>',
+             '<testsuites>',
+             '<testsuite name="weaknet.acceptance" %s>' % attrs]
+    for r in results:
+        case = ('<testcase name=%s classname="weaknet.acceptance">'
+                % quoteattr(str(r.get("label") or r["metric"])))
+        if r["ok"]:
+            parts.append(case + "</testcase>")
+        else:
+            msg = "%s %s %s（实际 %s）" % (
+                r["metric"], r["op"], r["expected"], r["actual"])
+            parts.append(case + '<failure message=' + quoteattr(msg)
+                         + ' type="assertion">' + escape(msg)
+                         + "</failure></testcase>")
+    parts.append("</testsuite>")
+    parts.append("</testsuites>")
+    return "\n".join(parts)
+
+
+def render(results, meta, as_json, as_junit=False):
     passed = sum(1 for r in results if r["ok"])
     summary = {"result": "PASS" if passed == len(results) else "FAIL",
                "passed": passed, "total": len(results), "source": meta,
                "checks": results}
+    if as_junit:
+        return render_junit(results, meta)
     if as_json:
         return json.dumps(summary, ensure_ascii=False, indent=2)
     stamp = meta.get("captured_at")
@@ -226,7 +261,10 @@ def main(argv=None):
     ap.add_argument("--rules", help="规则 JSON 文件")
     ap.add_argument("--assert", dest="asserts", action="append", default=[],
                     help="规则字符串，可重复，如 'session.total>=1'")
-    ap.add_argument("--json", action="store_true", help="输出结构化 JSON 而非文本")
+    fmt = ap.add_mutually_exclusive_group()
+    fmt.add_argument("--json", action="store_true", help="输出结构化 JSON 而非文本")
+    fmt.add_argument("--junit", action="store_true",
+                     help="输出 JUnit XML（CI 通用格式；失败为 <failure>，退出码不变）")
     ap.add_argument("--timeout", type=float, default=5.0, help="--url 读取超时秒数")
     args = ap.parse_args(argv)
 
@@ -249,7 +287,7 @@ def main(argv=None):
         print("输入错误：" + str(e), file=sys.stderr)
         return 2
 
-    print(render(results, meta, args.json))
+    print(render(results, meta, args.json, as_junit=args.junit))
     return 0 if all(r["ok"] for r in results) else 1
 
 

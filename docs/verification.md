@@ -18,6 +18,7 @@ v1.1.26 / v1.1.25 / v1.1.24；更早的版本段与 2026-12-10 / 12-11 的阶段
 
 ### 本页保留（v1.1.24 – v1.1.30）
 
+- 产品缺口第一批 · 2026-12-17（未发版：CI 自动化 / 报告 HTML+CSV / 网络画像反推）
 - 收尾能力落地 · 2026-12-17（未发版：规则 GUI / 实时曲线 / 时间线甘特图 / i18n 运行时 / 工程化遗留）
 - 能力扩展 · 2026-12-17 P0-1 Windows 整机接管（TUN，未发版；真驱动未验证）
 - 覆盖率第三档 · 2026-12-17（可选补测，未发版：notes/share/usb 纯逻辑与防御分支）
@@ -112,6 +113,47 @@ mixin，不碰 30s 的 `cb` 子进程探针）：`gui/notes.py` 84→87%、`gui/
   **有意不覆盖**：强行打桩只会测到替身本身，且 headless 的 ready / 超时 / ALREADY
   逻辑早由 `_cb_probe`（`_sec_20`）覆盖并在默认套件消费，另有 e2e 启动分支层。
 - 只新增测试与门禁登记，**未改产品代码**，故 EXE / APK 不受影响；未提交、未推送、未发版。
+
+## 产品缺口第一批 · 2026-12-17（本地未发版）
+
+用户「真正的产品功能缺口（可做，按价值排序）落地」后，只落地**不需要新平台、
+不需真机、本机可完整验收**的一批；会动 `spec_hash` / 双端同步 / 需真机的三项
+（损伤分布模型、闭环条件触发、多设备独立链路）与 HAR 在线录制标注为边界，不擅自改。
+版本号仍 **v1.1.30 / build 140**。
+
+**能力**
+- **CI/自动化一等公民**：`weaknet_check.py --junit` 输出 JUnit XML（一条断言一个
+  testcase、失败为 `<failure>`、外部文本 XML 转义；退出码 0/1/2 不变）；
+  `wn_client.py` Python SDK（`WeakNetClient`：status/params/presets/rules/tun_status
+  查询 + set_limit/stop/set_profile/select_preset/set_rules/set_tun 控制，布尔严格校验、
+  默认本机无鉴权）；`tools/wn_api.py` 从 `_CTRL_ROUTES` 真源导出 JSON/Markdown
+  API 契约（不另抄路由表）。
+- **报告导出格式**：`report_gen.build_html()`（从 build() 的 Markdown 真源渲染
+  自包含 HTML，内联样式无外链，注入文本转义）/`build_csv()`（key,value,note
+  三列，统计取自与 Markdown 相同的真源函数，RFC 4180 转义）。金样 Markdown 不变。
+- **网络画像反推**：`tools/wn_profile.py` 从真实测量（RTT/吞吐/丢包，或 HAR 经
+  wn_har 指标）选最接近的内置预设并微调，参数范围/类型取 spec 真源、按类型取整，
+  输出可下发的 profile + 误差与边界说明。明确标注 HAR 首包含服务端时间、只拟合
+  WeakNet 可表达的维度。
+
+**实测**
+- 全量 pytest + 覆盖率（重打 EXE 前一次，golden 因源码变更预期红、重打后复验）：
+  覆盖 **94.24%**（9942 语句 / 500 缺失 / 3046 分支 / 216 半分支，门槛 94 成立）；
+  `report_gen.py` 99%、`wn_client.py` 86%。
+- 期望登记 **136 模块 / 3993 断言 / 22 镜像**；marker 136 文件四档全归属；
+  职责块 8/8、打桩运行时、期望登记、测试资产、EOL 全过。
+- 新增 4 个测试文件：`test_unit_acceptance_check.py` 追加 JUnit 5 条、
+  `test_unit_client_sdk.py`（7）、`test_unit_api_contract_export.py`（5）、
+  `test_report_export_formats.py`（7）、`test_unit_profile_inference.py`（8）。
+- EXE 已重打（`source_sha256=b728ce62…`；产品源码 `report_gen.py` + 新增 `wn_client.py` 均进打包清单）。
+  踩坑：`wn_client` 是 SDK、GUI 不 import，`product_manifest.python_sources` 把根目录
+  `*.py` 全登记为运行时代码，首次重打后 `_t_version` 报「EXE 内没有 wn_client 模块」；
+  在 `packaging/WeakNet.spec` 的 `hiddenimports` 显式加 `wn_client` 后过。
+  `wn_profile.py` / `wn_api.py` 是 CLI 工具不入包，符合既有约定。
+- 边界（未做，需条件）：损伤分布模型改 spec 会动 `spec_hash` + 双端 + APK + 真机；
+  闭环条件触发改引擎控制语义且需真机；多设备独立链路改令牌桶核心设计且需多设备；
+  HAR 在线录制需真实浏览器抓包验收。四者不因「可做」二字就无验收条件地上线。
+- 本轮改动**未提交、未推送、未打 tag、未发版**。
 
 ## 收尾能力落地 · 2026-12-17（本地未发版）
 

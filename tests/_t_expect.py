@@ -262,6 +262,14 @@ SOURCES = {
     "test_unit_core_edges.py": ["现状契约", "产品决策"],
     # 断言式验收：规则格式/退出码/指标来源按工具契约定义
     "test_unit_acceptance_check.py": ["产品决策", "实测真值"],
+    # CI/自动化：JUnit 是 CI 通用格式契约，SDK 断言「发的请求对不对」（路径/body/无鉴权），
+    # API 导出真值是 wn_ctrl_api 的路由表——三者都不复制引擎判定逻辑。
+    "test_unit_client_sdk.py": ["产品决策", "wn_ctrl_api.py"],
+    "test_unit_api_contract_export.py": ["wn_ctrl_api.py", "现状契约"],
+    # 报告 HTML/CSV：与 Markdown 同源（build 真源），转义/结构/数字一致是契约
+    "test_report_export_formats.py": ["实测真值", "report_gen.py"],
+    # 画像反推：预设/参数范围/类型真值来自 spec（wn_conf），只断言拟合方向与可下发性
+    "test_unit_profile_inference.py": ["spec/spec.json", "产品决策"],
     "test_unit_wn_trace.py": ["产品决策", "实测真值"],
     "test_unit_wn_har.py": ["产品决策", "协议真值"],
     "test_unit_wn_plot.py": ["产品决策", "实测真值"],

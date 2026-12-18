@@ -91,8 +91,8 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 `report_gen.py` 等），排除 `tests/` 与 `tools/`。不排除的话测试代码自己
 覆盖自己，总数会从 60% 虚高到 72%，看不出真正的盲区。
 
-**当前实测（2026-12-17 收尾能力落地后）：生产模块 94%（94.35%）**（含分支，
-9772 语句 / 484 缺失 + 2996 分支 / 208 半分支，1755 passed / 2 skipped / 24 deselected）。
+**当前实测（2026-12-17 产品缺口第一批落地后）：生产模块 94%（94.24%）**（含分支，
+9942 语句 / 500 缺失 + 3046 分支 / 216 半分支，1762 passed / 2 skipped / 24 deselected）。
 历史基线：2026-12-09 为 92.11%（1366 passed），拆分后 92.32%（1398 passed），
 2026-12-11 补测后为 92.70%（8206 语句 / 1411 passed），2026-12-12 为 93%（1426 passed），
 2026-12-14 v1.1.29 为 92.56%（1460 passed），2026-12-16 v1.1.30 为 92.52%（1477 passed），
@@ -103,10 +103,11 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 同日补 P0-1 整机接管（`wn_tun.py` 90%，新增 43 条用例）后为 94.39%（1681 passed）；
 再补覆盖率第三档（`test_unit_coverage_tier3.py` 28 条，notes 84→87%、share 87→92%、
 usb 89→91%）后为 94.70%（1709 passed；期望来源 127 模块 / 3822 断言 / 22 镜像）；
-同日收尾能力落地（规则 GUI / 实时曲线 / 甘特图 / i18n 运行时 + 工程化遗留）新增 4 个
-测试文件后为 94.35%（1755 passed；期望来源 132 模块 / 3922 断言 / 22 镜像，
-新模块以 `test_unit_gui_views_tier4.py` 假 widget 直驱 Tk 视图路径）。
-CI 的 `unit-tests` job 用 `--cov-fail-under=94` 防倒退；当前 94.35% 余量约 0.35 个点。
+同日收尾能力落地（规则 GUI / 实时曲线 / 甘特图 / i18n 运行时 + 工程化遗留）后为
+94.35%（1755 passed；132 模块 / 3922 断言；`test_unit_gui_views_tier4.py` 假 widget
+直驱 Tk 视图路径）；再落地产品缺口第一批（CI 自动化 / 报告 HTML+CSV / 画像反推）
+新增 4 个测试文件后为 94.24%（1762 passed；期望来源 136 模块 / 3993 断言 / 22 镜像）。
+CI 的 `unit-tests` job 用 `--cov-fail-under=94` 防倒退；当前 94.24% 余量约 0.24 个点。
 
 > **拆分后模块基准变了，别再按旧文件名读这张表。** `weaknet.py` 已从整块引擎降为
 > **440 行门面**，业务分散到 28 个 `wn_*.py`。当前覆盖率较低的模块是
