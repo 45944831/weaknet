@@ -69,17 +69,31 @@ public class MyCombos {
             t.metric = o.optString("metric", "");
             t.op = o.optString("op", "");
             t.action = o.optString("action", "next");
-            boolean ok = false;
-            for (String m : SpecGen.CL_METRICS) if (m.equals(t.metric)) ok = true;
-            for (String v : SpecGen.CL_OPS) if (v.equals(t.op)) ok = true;
-            for (String v : SpecGen.CL_ACTIONS) if (v.equals(t.action)) ok = true;
-            if (!ok) return null;
+            if (!valid(t.metric, t.op, t.action)) return null;
             t.threshold = o.optDouble("threshold", -1);
-            if (t.threshold < 0 || t.threshold > 1000000) return null;
+            if (!validThreshold(t.threshold)) return null;
             t.windowSec = clamp(o.optInt("window_sec", t.windowSec), 1, 3600, t.windowSec);
             t.minSamples = clamp(o.optInt("min_samples", t.minSamples), 1, 100, t.minSamples);
             t.cooldownSec = clamp(o.optInt("cooldown_sec", t.cooldownSec), 0, 600, t.cooldownSec);
             return t;
+        }
+
+        /** 三个字段都要各自命中白名单；任一命中就放行会让非法规则存进去却永不触发 */
+        static boolean valid(String metric, String op, String action) {
+            if (!in(metric, SpecGen.CL_METRICS)) return false;
+            if (!in(op, SpecGen.CL_OPS)) return false;
+            return in(action, SpecGen.CL_ACTIONS);
+        }
+
+        /** 阈值必须是 0-1000000 的有限数：NaN 与比较恒为 false，存进去就是死规则 */
+        public static boolean validThreshold(double v) {
+            return !Double.isNaN(v) && !Double.isInfinite(v) && v >= 0 && v <= 1000000;
+        }
+
+        private static boolean in(String value, String[] allowed) {
+            if (value == null) return false;
+            for (String v : allowed) if (v.equals(value)) return true;
+            return false;
         }
 
         private static int clamp(int v, int lo, int hi, int dflt) {
@@ -98,6 +112,15 @@ public class MyCombos {
                 // ignore
             }
             return o;
+        }
+
+        /** 规则的一行说明（与桌面 combo_trigger_text 同格式）：RTT >= 300.0 → 下一段 */
+        public String text() {
+            String m = "rtt_ms".equals(metric) ? "RTT"
+                    : ("loss_hits".equals(metric) ? "丢包次数"
+                    : ("fault_count".equals(metric) ? "故障次数" : metric));
+            return m + " " + op + " " + threshold + " → "
+                    + ("next".equals(action) ? "下一段" : "停止");
         }
     }
 
@@ -218,6 +241,19 @@ public class MyCombos {
     /** trigger 传 null 时保留已有组合上的规则，老入口不会把用户配的闭环悄悄抹掉 */
     public static Item save(String id, String name, boolean loop, List<Step> steps,
                             Trigger trigger) {
+        return save(id, name, loop, steps, trigger, false);
+    }
+
+    /**
+     * replaceTrigger=true 时以本次传入的规则为准（传 null 即清空）。
+     * 共享的「覆盖 / 另存」走这条：对方那份组合是完整快照，没带规则就不能把本地旧规则留下。
+     */
+    public static Item save(String id, String name, boolean loop, List<Step> steps,
+                            Trigger trigger, boolean replaceTrigger) {
+        if (trigger != null && !Trigger.validThreshold(trigger.threshold)) {
+            WeakNet.I.log("config", "闭环规则阈值非法，未保存");
+            return null;
+        }
         List<Item> items = load();
         String nm = NameLimit.clean(name, "弱网组合");
 
@@ -241,7 +277,7 @@ public class MyCombos {
         target.name = uniqueName(items, target, nm);
         target.loop = loop;
         target.steps = normed;
-        target.trigger = trigger == null ? target.trigger : trigger;
+        if (replaceTrigger || trigger != null) target.trigger = trigger;
         store(items);
         return target;
     }

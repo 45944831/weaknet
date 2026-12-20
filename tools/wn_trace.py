@@ -71,6 +71,13 @@ def group_segments(samples):
     return out
 
 
+def _seg_ms(seg, key):
+    try:
+        return int(seg.get(key, 0))
+    except (TypeError, ValueError, OverflowError):
+        raise TraceError("轨迹段落的 %s 必须是整数毫秒" % key) from None
+
+
 def build_schedule(trace):
     """轨迹 → 调度：段落起点下发参数+限速，末尾恢复直连。"""
     segs = trace.get("segments") if isinstance(trace, dict) else None
@@ -78,17 +85,26 @@ def build_schedule(trace):
         raise TraceError("轨迹里没有可回放的段落")
     actions = []
     for seg in segs:
-        at = int(seg.get("start_ms", 0))
+        if not isinstance(seg, dict):
+            raise TraceError("轨迹段落必须是对象")
+        prof = seg.get("profile")
+        if prof is not None and not isinstance(prof, dict):
+            raise TraceError("轨迹段落的 profile 必须是对象")
+        at = _seg_ms(seg, "start_ms")
         actions.append({"at_ms": at, "path": "/api/profile",
-                        "payload": dict(seg.get("profile") or {})})
+                        "payload": dict(prof or {})})
         actions.append({"at_ms": at, "path": "/api/run",
                         "payload": {"enable": bool(seg.get("limit_on"))}})
-    end = max(int(s.get("end_ms", 0)) for s in segs)
+    end = max(_seg_ms(s, "end_ms") for s in segs)
     actions.append({"at_ms": end, "path": "/api/stop", "payload": {}})
     return actions
 
 
 def record(url, duration, interval, out_path, timeout=5, fetcher=None, sleeper=None):
+    if duration < 0:
+        raise TraceError("duration 不能为负")
+    if interval <= 0:
+        raise TraceError("interval 必须大于 0")
     fetch = fetcher or (lambda u: _get(u, timeout))
     sleep = sleeper or time.sleep
     started = time.monotonic()

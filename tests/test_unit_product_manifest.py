@@ -42,3 +42,19 @@ def test_spec_is_tracked_input_not_ignored():
     ignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     # 允许 `*.spec` 通用规则，但必须有针对正式 spec 的 `!` 例外
     assert "!packaging/WeakNet.spec" in ignore
+
+
+def test_i18n_glossary_is_packaged_at_runtime_relative_path():
+    """术语表必须真的进 EXE：只入库不入包时 WEAKNET_LANG=en 会静默全回退中文。
+
+    运行时按 `i18n_runtime.GLOSSARY`（模块目录下的 i18n/glossary.json）读表，
+    所以打包清单与 spec 的 datas 目标目录必须与它逐段一致。
+    """
+    import i18n_runtime as IX
+    rel = "i18n/glossary.json"
+    assert rel in PM.packaged_sources(ROOT)
+    assert (ROOT / rel).is_file()
+    assert IX.GLOSSARY == ROOT / rel
+    spec_text = (ROOT / "packaging/WeakNet.spec").read_text(encoding="utf-8")
+    assert "i18n/glossary.json" in spec_text and "'i18n'" in spec_text
+    assert IX.load_terms() != {}, "仓库内术语表必须可读（空表会让英文界面失效）"

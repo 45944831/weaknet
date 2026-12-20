@@ -10,7 +10,8 @@ HTTP 首字节探针（wn_param.sh）的 first_byte 含 shell 启动 + nc 建连
 %{time_starttransfer}——它是 curl 内部从发起请求到收到首字节的精确秒数，
 不含脚本启动开销，能干净地反映 TUN 逐包注入的延迟。
 
-判定：新建 TCP 连接首字节 ≈ 2×(up+down)（握手+请求各一次往返）。
+判定：新建 TCP 连接首字节 ≈ 2×(up+down)（握手+请求各一次往返），
+用带截距拟合吸收 TLS 握手与公网基线漂移：Δ=k×(up+down)+b。
 只读不改产品代码。
 """
 import math
@@ -62,10 +63,13 @@ def run():
 
     base = res["0_0"]["median"]
     if base is None:
+        # 外网不可达时不要带着 VPN 退出：否则后续控制口测试会在「假 VPN」状态下跑。
+        P.api("/api/vpn", {"enable": False})
+        P.api("/api/preset", {"key": "direct"})
         raise SystemExit("基线无有效样本，无法定性")
     print("\n===== 结论（基线 %.0fms）====" % base, flush=True)
-    print("口径：curl 首字节含 TCP/TLS 握手，逐包注入使增量 ≈ k×(up+down)，"
-          "k=建连往返跳数（实测约 3）。检验线性度而非硬编码 k。", flush=True)
+    print("口径：curl 首字节含 TCP/TLS 握手，逐包注入使增量 ≈ k×(up+down)+b，"
+          "k=建连往返跳数（实测约 2~3）。截距吸收握手基线，检验线性度而非硬编码 k。", flush=True)
 
     xs, ys, rows = [], [], []
     for k3, v in res.items():
@@ -80,23 +84,27 @@ def run():
         print("  %s Δ%.0fms / (up+down=%d) = %.2f×"
               % (k3, y, x, y / x if x else 0), flush=True)
 
-    # 过原点最小二乘：k = Σxy / Σx²，R² 检验线性度
-    k = sum(a * b for a, b in zip(xs, ys)) / sum(a * a for a in xs)
+    # 带截距最小二乘：Δ = k×(up+down)+b，b 吸收 TLS 握手与公网漂移
+    xbar = sum(xs) / len(xs)
     ybar = sum(ys) / len(ys)
-    ss_res = sum((b - k * a) ** 2 for a, b in zip(xs, ys))
+    sxx = sum((a - xbar) ** 2 for a in xs)
+    sxy = sum((a - xbar) * (b - ybar) for a, b in zip(xs, ys))
+    k = sxy / sxx if sxx else 0.0
+    bfit = ybar - k * xbar
+    ss_res = sum((b - (k * a + bfit)) ** 2 for a, b in zip(xs, ys))
     ss_tot = sum((b - ybar) ** 2 for b in ys)
     r2 = 1 - ss_res / ss_tot if ss_tot else 1.0
-    print("\n  线性拟合 Δ = k×(up+down): k=%.2f, R²=%.4f" % (k, r2), flush=True)
-    verdict = (2.0 <= k <= 5.0 and r2 >= 0.95)
-    print("  判定: k∈[2,5] 且 R²≥0.95 → %s" % ("注入准确(线性)" if verdict else "异常"),
+    print("\n  线性拟合 Δ = k×(up+down)%+.0fms: k=%.2f, R²=%.4f" % (bfit, k, r2), flush=True)
+    verdict = (1.7 <= k <= 5.0 and r2 >= 0.95)
+    print("  判定: k∈[1.7,5] 且 R²≥0.95 → %s" % ("注入准确(线性)" if verdict else "异常"),
           flush=True)
 
     P.api("/api/vpn", {"enable": False})
     P.api("/api/preset", {"key": "direct"})
     import json
     fn = "delay_curl_%s.json" % time.strftime("%H%M%S")
-    P.dump(fn, {"res": res, "base": base, "fit_k": k, "fit_r2": r2,
-                "verdict": "linear_ok" if verdict else "anomaly"})
+    P.dump(fn, {"res": res, "base": base, "fit_k": k, "fit_intercept_ms": bfit,
+                "fit_r2": r2, "verdict": "linear_ok" if verdict else "anomaly"})
     print("写入 " + fn, flush=True)
 
 

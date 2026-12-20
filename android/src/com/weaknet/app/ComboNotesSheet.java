@@ -222,7 +222,17 @@ public class ComboNotesSheet {
             }
         }
 
-        // ---- 4. 注意 ----
+        // ---- 4. 闭环触发 ----
+        // 文案来自 SpecGen.CL_INTRO / CL_TIPS，与桌面说明窗、控件旁提示同源。
+        body.addView(sectionLabel("闭环触发（按实测结果自动换段）", 0xFF2F6FED, dp(14)));
+        for (String line : SpecGen.CL_INTRO.split("\n")) {
+            body.addView(text(line, 14, 0xFF1F2430, dp(6)));
+        }
+        for (String tip : SpecGen.CL_TIPS.split("\n")) {
+            body.addView(tipRow(tip));
+        }
+
+        // ---- 5. 注意 ----
         body.addView(sectionLabel("注意", 0xFFD97706, dp(14)));
         if (tips != null) {
             for (Object o : tips) {

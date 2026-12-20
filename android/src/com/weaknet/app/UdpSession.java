@@ -120,7 +120,6 @@ public class UdpSession {
             // 直接丢弃数据报，而不是停顿），这里保持一致，不新增语义。
             if (loss.hit(p.lossRateUp(), p.lossBurstLen, WeakNet.I.profileGen, p.lossGapLen)) {
                 WeakNet.I.recordLossHit();
-                WeakNet.I.recordLossHit();
                 Thread.sleep((long) (p.stallMs * (0.5 + Math.random())));
             }
             synchronized (sendLock) {

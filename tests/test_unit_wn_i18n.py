@@ -37,3 +37,8 @@ def test_main_check_and_csv(tmp_path, capsys):
     bad.write_text('{}', encoding="utf-8")
     assert IX.main(["check", "--glossary", str(bad)]) == 2
     assert "术语表错误" in capsys.readouterr().err
+    bad2 = tmp_path / "bad2.json"
+    bad2.write_text('{"terms": []}', encoding="utf-8")
+    assert IX.main(["csv", "--glossary", str(bad2),
+                    "--out", str(tmp_path / "x.csv")]) == 2
+    assert "术语表错误" in capsys.readouterr().err

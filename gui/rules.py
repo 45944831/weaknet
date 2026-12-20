@@ -5,7 +5,7 @@
 `/api/rules`，此前只能靠 CLI/curl 用。本面板把它暴露给 GUI：查看当前规则、
 添加（目标 + 端口 + 常用参数 + 连接级故障）、删除、整批保存。
 
-这里只覆盖常用参数（上下行带宽、延迟、丢包）与故障类型；完整 17 项参数仍可
+这里只覆盖常用参数（上下行带宽、延迟、丢包）与故障类型；完整 20 项参数仍可
 用 `tools/wn_config.py` 或 `/api/rules` 编辑 —— GUI 不重复造一套参数编辑器。
 纯函数（摘要 / 表单↔规则转换）不碰 Tk，便于单测。
 """
@@ -13,6 +13,7 @@ import tkinter as tk
 from tkinter import ttk
 
 import wn_rules as RULES
+from wn_scope import log_event
 
 from gui.theme import (BG, TEXT, MUTED, ACCENT, BTN2, FONT, FONT_B, WARN, OK)
 
@@ -43,7 +44,7 @@ def fault_name(faults):
 
 
 def rule_summary(rule):
-    """一条规则的人类可读摘要；只列非默认的关键项，避免 17 项全铺出来。"""
+    """一条规则的人类可读摘要；只列非默认的关键项，避免所有参数全铺出来。"""
     prof = rule.get("profile") or {}
     bits = []
     for key, label, unit in (("down_kbps", "下行", "kbps"),
@@ -218,8 +219,12 @@ class RulesMixin:
         if not sel:
             return
         try:
-            rule = RULES.get_rules()[int(sel[0])]
-        except (ValueError, IndexError):
+            # 列表显示的是待提交列表（_rules_pending）时，回填也必须读同一份，
+            # 否则选中刚编辑但未保存的规则，表单会跳回已生效的旧值。
+            pending = getattr(self, "_rules_pending", None)
+            rules = pending if pending is not None else RULES.get_rules()
+            rule = rules[int(sel[0])]
+        except (ValueError, IndexError, TypeError):
             return
         form = rule_to_form(rule)
         for key, var in self.rule_vars.items():
@@ -236,7 +241,8 @@ class RulesMixin:
         if err:
             self._rules_tip("规则无效：" + err, error=True)
             return
-        current = RULES.get_rules()
+        pending = getattr(self, "_rules_pending", None)
+        current = list(pending) if pending is not None else RULES.get_rules()
         # 同 match+port 视为更新，否则追加（只在内存里，点保存才写引擎）
         key = (rule["match"], rule["port"])
         replaced = False
@@ -256,7 +262,8 @@ class RulesMixin:
         sel = tree.selection() if tree is not None else ()
         if not sel:
             return
-        current = list(getattr(self, "_rules_pending", None) or RULES.get_rules())
+        pending = getattr(self, "_rules_pending", None)
+        current = list(pending) if pending is not None else RULES.get_rules()
         for iid in sorted(sel, reverse=True):
             try:
                 current.pop(int(iid))
@@ -288,6 +295,8 @@ class RulesMixin:
             return
         self._rules_pending = None
         self.reload_rules()
+        # 与控制口 POST /api/rules 同一条事件文案：GUI 保存也要进事件时间线/报告
+        log_event("config", "按域名规则已更新（%d 条）" % len(applied))
         self._rules_tip("已生效：%d 条规则（只影响新建连接）" % len(applied))
 
     def _rules_tip(self, text, error=False):

@@ -40,7 +40,7 @@ def test_fault_name_priority():
 
 def test_rule_summary_lists_only_nondefault_and_fault():
     assert RG.rule_summary(_rule()) == "（默认参数）"
-    s = RG.rule_summary(_rule(down_kbps=500, loss_pct=10, faults={"rst": True}))
+    s = RG.rule_summary(_rule(down_kbps=500, loss_pct=10, faults={"rst": 100}))
     assert "下行 500kbps" in s and "丢包 10%" in s and "RST" in s
     s2 = RG.rule_summary(_rule(faults={"status": 503}))
     assert "指定状态码" in s2 and "503" in s2
@@ -48,7 +48,7 @@ def test_rule_summary_lists_only_nondefault_and_fault():
 
 def test_form_roundtrip_keeps_match_port_params_and_fault():
     rule = _rule("cdn.example.com", 443, down_kbps=800, latency_down_ms=120,
-                 faults={"slow_body": True})
+                 faults={"slow_body": {"ms": 500, "pct": 100}})
     form = RG.rule_to_form(rule)
     assert form["match"] == "cdn.example.com" and form["port"] == 443
     assert form["down_kbps"] == 800 and form["latency_down_ms"] == 120
@@ -159,3 +159,53 @@ def test_save_without_pending_is_noop(monkeypatch):
     monkeypatch.setattr(RULES, "set_rules", lambda r: called.append(r))
     _app()._rules_save()
     assert called == []
+
+
+def test_fill_form_reads_pending_rules_when_editing(monkeypatch):
+    """列表显示待提交规则时，选中回填也要读待提交列表，不能跳回已生效旧值"""
+    active = _rule(down_kbps=999)
+    pending = [_rule(down_kbps=123)]
+    monkeypatch.setattr(RULES, "get_rules", lambda: [active])
+    o = _app()
+    o._rules_pending = pending
+    o.rules_tree.selection = lambda: ("0",)
+    o._rules_fill_form()
+    assert o.rule_vars["down_kbps"].get() == 123
+
+
+def test_save_logs_config_event(monkeypatch):
+    events = []
+    monkeypatch.setattr(RG, "log_event", lambda t, m: events.append((t, m)))
+    monkeypatch.setattr(RULES, "set_rules", lambda r: [dict(x) for x in r])
+    monkeypatch.setattr(RULES, "get_rules", lambda: [])
+    o = _app()
+    o.rule_vars["match"].set("log.test")
+    o._rules_upsert()
+    o._rules_save()
+    assert events == [("config", "按域名规则已更新（1 条）")]
+
+
+def test_upsert_accumulates_multiple_rules_before_save(monkeypatch):
+    """连续添加两条不同规则都必须留在待提交列表里，不能被第二次 upsert 覆盖"""
+    monkeypatch.setattr(RULES, "get_rules", lambda: [])
+    o = _app()
+    o.rule_vars["match"].set("a.com")
+    o._rules_upsert()
+    o.rule_vars["match"].set("b.com")
+    o._rules_upsert()
+    assert [r["match"] for r in o._rules_pending] == ["a.com", "b.com"]
+
+
+def test_delete_all_pending_then_add_keeps_only_new(monkeypatch):
+    """待提交列表被删空后不能再回退去读已生效规则（空列表是合法状态）"""
+    active = [_rule("old.com")]
+    monkeypatch.setattr(RULES, "get_rules", lambda: active)
+    o = _app()
+    o._rules_pending = [_rule("old.com")]
+    o.rules_tree.selection = lambda: ("0",)
+    o._rules_delete()
+    assert o._rules_pending == []
+    o.rules_tree.selection = lambda: ()
+    o.rule_vars["match"].set("new.com")
+    o._rules_upsert()
+    assert [r["match"] for r in o._rules_pending] == ["new.com"]

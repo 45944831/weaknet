@@ -159,7 +159,8 @@ SOURCES = {
     # 「段时长 / TTL 要用单调钟」来自 time 模块的语义（monotonic 不受校时影响）；
     # 「界面上显示的还是墙上时间」是产品决策
     "test_unit_clock_robustness.py": ["平台真值", "产品决策"],
-    "test_integration_share.py": ["spec/spec.json", "RFC 9112 §6.3"],
+    "test_integration_share.py": ["spec/spec.json", "RFC 9112 §6.3",
+                                  "wn_share.py", "wn_preset.py"],
     "test_perf.py": ["实测真值", "tests/perf/_perf_baseline.json"],
     "test_prop_invariants.py": ["spec/spec.json", "RFC 3986 §3.2.2", "数学真值"],
     # report_gen 的 63 条用例按「结构解读 / 脱敏 / 审查回归」拆成 3 个兄弟文件，
@@ -174,7 +175,13 @@ SOURCES = {
     "test_security_manifest.py": ["android/AndroidManifest.xml", "RFC 3986 §3.2.2", "产品决策"],
     # 隐私红线（产品决策）：真机序列号与设备地址不得进仓库，只认环境变量。
     "test_security_redaction.py": ["产品决策"],
-    "test_unit_combo_guard.py": ["产品决策"],
+    "test_unit_combo_guard.py": ["产品决策",
+                                 "android/src/com/weaknet/app/ShareNet.java",
+                                 "android/src/com/weaknet/app/MyCombos.java",
+                                 "android/src/com/weaknet/app/ComboNotesSheet.java",
+                                 "android/src/com/weaknet/app/ComboSheet.java",
+                                 "android/src/com/weaknet/app/CtrlServer.java",
+                                 "gui/notes.py", "gui/comboeditor.py"],
     "test_unit_defaults.py": ["spec/spec.json", "跨端对拍"],
     "test_unit_delayline.py": ["实测真值", "现状契约"],
     # 33 条按「令牌桶/突发/nap/场景切换」与「协议过滤/头上限/脱敏/Host/换绑」
@@ -192,7 +199,8 @@ SOURCES = {
     "test_unit_product_manifest.py": ["平台真值", "docs/build.md"],
     "test_unit_release_truth.py": ["tests/_t_release.py", "产品决策"],
     "test_unit_session.py": ["产品决策", "docs/verification.md"],
-    "test_unit_share.py": ["spec/spec.json", "产品决策"],
+    "test_unit_share.py": ["spec/spec.json", "产品决策",
+                           "wn_share.py", "wn_preset.py"],
     # PIN 退避/畸形输入、局域网发现按节拆出，真值来源与原文件相同
     "test_unit_share_rules.py": ["spec/spec.json", "产品决策"],
     "test_unit_share_discovery.py": ["spec/spec.json", "产品决策"],
@@ -274,7 +282,8 @@ SOURCES = {
     "test_unit_wn_har.py": ["产品决策", "协议真值"],
     "test_unit_wn_plot.py": ["产品决策", "实测真值"],
     "test_unit_wn_compare.py": ["产品决策", "实测真值"],
-    "test_unit_wn_config.py": ["产品决策", "spec/spec.json"],
+    "test_unit_wn_config.py": ["产品决策", "spec/spec.json",
+                               "tools/wn_config.py"],
     "test_unit_wn_timeline.py": ["产品决策", "实测真值"],
     "test_unit_wn_i18n.py": ["产品决策", "spec/spec.json"],
     # 多语言运行时：语言解析/查表/回退是构造数据的实测，核心译文真值在 glossary.json

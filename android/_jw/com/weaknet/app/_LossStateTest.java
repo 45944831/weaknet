@@ -161,19 +161,21 @@ public class _LossStateTest {
         ck("间隔保持长期丢包率", distRate >= 0.03 && distRate <= 0.07,
                 String.format(java.util.Locale.US, "实测 %.3f", distRate));
 
-        // 12) 间隔强制静默：突发恢复后至少连续 gap 块不丢
+        // 12) 间隔强制静默：突发恢复后至少连续 gap 块不丢（首次命中前的起始静默不算间隔）
         LossState distGap = new LossState();
         int minGap = Integer.MAX_VALUE, silent = 0;
+        boolean seenHit = false;
         for (int i = 0; i < 20000; i++) {
             boolean hdr = distGap.hit(20, 8, 4, 6);
             if (hdr) {
-                if (silent > 0 && silent < minGap) minGap = silent;
+                if (seenHit && silent > 0 && silent < minGap) minGap = silent;
+                seenHit = true;
                 silent = 0;
-            } else {
+            } else if (seenHit) {
                 silent++;
             }
         }
-        ck("突发后至少空 6 块", minGap >= 6, "实测最短 " + minGap);
+        ck("突发后至少空 6 块", seenHit && minGap >= 6, "实测最短 " + minGap);
 
         // 13) 新增的分布参数单独改不算限速，且两端共享 20 项参数表
         Profile distP = new Profile();

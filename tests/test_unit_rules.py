@@ -202,3 +202,29 @@ def test_apply_faults_no_faults_is_noop():
     rule = _rule(match="a.test", profile={"down_kbps": 1})
     assert run_async(R.apply_faults(_Writer(), ctx, rule, "a.test:443")) is True
     assert ctx.prof_override is None
+
+
+def test_normalize_rejects_bad_port_and_profile_values():
+    """规则进入数据面前必须校验端口/参数范围与类型：port=0 会被当「任意端口」误匹配"""
+    base = {"match": "a.test"}
+    cases = [
+        (dict(base, port=0, profile={"down_kbps": 1}), "port"),
+        (dict(base, port=65536, profile={"down_kbps": 1}), "port"),
+        (dict(base, port=True, profile={"down_kbps": 1}), "port"),
+        ({"match": "a.test:99999", "profile": {"down_kbps": 1}}, "端口"),
+        ({"match": ":443", "profile": {"down_kbps": 1}}, "match"),
+        ({"match": "a.test:443", "port": 8443, "profile": {"down_kbps": 1}}, "冲突"),
+        (dict(base, profile={"down_kbps": "fast"}), "数字"),
+        (dict(base, profile={"down_kbps": True}), "数字"),
+        (dict(base, profile={"down_kbps": float("nan")}), "有限"),
+        (dict(base, profile={"down_kbps": -1}), "范围"),
+        (dict(base, profile={"down_kbps": 10 ** 9}), "范围"),
+        (dict(base, profile={"down_kbps": 1}, faults={"rst": True}), "整数"),
+        (dict(base, profile={"down_kbps": 1}, faults={"rst": 10.5}), "整数"),
+    ]
+    for raw, word in cases:
+        bad, err = R.normalize_rule(raw)
+        assert bad is None and word in err, (raw, err)
+    ok, err = R.normalize_rule(dict(base, port=65535,
+                                    profile={"down_kbps": 1.5}))
+    assert err is None and ok["port"] == 65535 and ok["profile"]["down_kbps"] == 1.5

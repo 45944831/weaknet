@@ -109,7 +109,7 @@ def render_gantt(events, width=1000):
 
     parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" '
              'viewBox="0 0 %d %d" font-family="sans-serif">' % (width, height, width, height)]
-    parts.append('<rect width="100%%" height="100%%" fill="#fff"/>')
+    parts.append('<rect width="100%" height="100%" fill="#fff"/>')
     parts.append('<text x="20" y="28" font-size="16" fill="#222">弱网事件时间线</text>')
     # 时间刻度：首、中、尾三个
     for frac, anchor in ((0, "start"), (0.5, "middle"), (1, "end")):

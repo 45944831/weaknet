@@ -16,6 +16,17 @@ from _share_unit_support import names, payload  # noqa: F401,E402
 
 pytestmark = pytest.mark.unit
 
+TRIGGER = {"metric": "rtt_ms", "op": ">=", "threshold": 300,
+           "action": "next", "min_samples": 2, "cooldown_sec": 1}
+
+
+def _combo(name, trigger=None):
+    row = {"name": name, "loop": False,
+           "steps": [{"key": "wifi", "minutes": 1, "seconds": 0}]}
+    if trigger is not None:
+        row["trigger"] = trigger
+    return row
+
 # ---------------------------------------------------------------- 鉴权
 
 def test_auth_rejects_legacy_without_optin(tmp_store):
@@ -139,3 +150,48 @@ def test_combo_with_no_local_steps_is_dropped(tmp_store):
         {"name": "空组合", "steps": [{"key": "no-such-scene", "minutes": 1}]}]))
     assert res["accepted"] == []
     assert res["dropped"] and res["dropped"][0]["name"] == "空组合"
+
+
+def test_shared_combo_keeps_valid_trigger(tmp_store):
+    res = W.receive_share(payload(combos=[_combo("闭环共享", TRIGGER)]))
+    assert res["ok"] is True
+    got = W.find_combo([c["id"] for c in W.get_combos() if c["name"] == "闭环共享"][0])
+    assert got["trigger"]["metric"] == "rtt_ms"
+    assert got["trigger"]["threshold"] == 300
+    assert got["trigger"]["min_samples"] == 2
+
+
+def test_shared_combo_ignores_invalid_trigger_without_losing_steps(tmp_store):
+    bad = dict(TRIGGER, op="==")
+    res = W.receive_share(payload(combos=[_combo("坏规则", bad)]))
+    assert res["ok"] is True
+    got = W.get_combos()
+    assert len(got) == 1 and len(got[0]["steps"]) == 1
+    assert "trigger" not in got[0]
+
+
+def test_inbox_overwrite_applies_and_clears_trigger(tmp_store):
+    local, _ = W.upsert_combo("闭环共享", [{"key": "direct", "minutes": 1}],
+                              trigger=TRIGGER)
+    iid = W.receive_share(payload(combos=[_combo("闭环共享")]))["pending"][0]["id"]
+    assert W.resolve_inbox(iid, "overwrite")["ok"] is True
+    after = W.find_combo(local["id"])
+    assert "trigger" not in after, "对方没带规则时，覆盖不能留下看不见的旧闭环"
+
+    other, _ = W.upsert_combo("闭环共享", [{"key": "direct", "minutes": 1}],
+                              trigger=TRIGGER)
+    W.G.inbox.clear()
+    iid = W.receive_share(payload(combos=[_combo("闭环共享", TRIGGER)]))["pending"][0]["id"]
+    assert W.resolve_inbox(iid, "overwrite")["ok"] is True
+    assert W.find_combo(other["id"])["trigger"]["metric"] == "rtt_ms"
+
+
+def test_inbox_rename_keeps_trigger(tmp_store):
+    remote = _combo("闭环共享", TRIGGER)
+    W.upsert_combo("闭环共享", [{"key": "direct", "minutes": 1}])
+    iid = W.receive_share(payload(combos=[remote]))["pending"][0]["id"]
+    res = W.resolve_inbox(iid, "rename", "闭环副本")
+    assert res["ok"] is True
+    got = {c["name"]: c for c in W.get_combos()}
+    assert got["闭环副本"]["trigger"]["action"] == "next"
+    assert "trigger" not in got["闭环共享"]

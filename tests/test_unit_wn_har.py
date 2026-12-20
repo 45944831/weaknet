@@ -57,3 +57,29 @@ def test_main_metrics_json_and_bad_har(tmp_path, capsys):
     bad.write_text("{}", encoding="utf-8")
     assert HR.main(["report", "--har", str(bad)]) == 2
     assert "HAR 错误" in capsys.readouterr().err
+
+
+def test_parse_har_tolerates_malformed_entry_shapes(tmp_path):
+    """外部 HAR 的 request/response/timings 可能是字符串或数组，不能 AttributeError"""
+    data = {"log": {"entries": [
+        {"startedDateTime": "2026-01-01T00:00:00Z", "time": "nan",
+         "request": "not-a-dict", "response": [1], "timings": "bad"},
+        {"startedDateTime": "2026-01-01T00:00:01Z", "time": 50,
+         "request": {"url": "https://example.com/ok", "method": "GET"},
+         "response": {"status": 200}, "timings": {"wait": True, "receive": "nan"}},
+    ]}}
+    p = tmp_path / "malformed.har"
+    p.write_text(json.dumps(data), encoding="utf-8")
+    entries = HR.parse_har(str(p))
+    assert len(entries) == 2
+    assert entries[0]["url"] == "" and entries[0]["total_ms"] == 0.0
+    assert entries[0]["status"] == 0 and entries[0]["wait_ms"] == 0.0
+    assert entries[1]["url"] == "https://example.com/ok"
+    assert entries[1]["wait_ms"] == 0.0 and entries[1]["receive_ms"] == 0.0
+
+
+def test_parse_har_rejects_non_object_log(tmp_path):
+    p = tmp_path / "bad_log.har"
+    p.write_text('{"log": "oops"}', encoding="utf-8")
+    with pytest.raises(HR.HarError, match="没有 entries"):
+        HR.parse_har(str(p))

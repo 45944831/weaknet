@@ -9,6 +9,7 @@
 """
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -19,6 +20,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 import version as VER  # noqa: E402
 import wn_conf as CF  # noqa: E402
+import wn_preset as P  # noqa: E402
 
 DEFAULT_URL = "http://127.0.0.1:8899"
 _SPECS = getattr(CF, "PARAM_SPECS", None)
@@ -53,12 +55,19 @@ def export_config(base_url, timeout=5, getter=None):
     clean_presets = [{"id": p.get("id"), "name": p.get("name"),
                       "profile": dict(p.get("profile") or {})}
                      for p in presets if isinstance(p, dict)]
-    clean_combos = [{"id": c.get("id"), "name": c.get("name"),
-                     "loop": bool(c.get("loop")),
-                     "steps": [{"key": s.get("key"), "minutes": s.get("minutes", 0),
-                                "seconds": s.get("seconds", 0)}
-                               for s in (c.get("steps") or []) if isinstance(s, dict)]}
-                    for c in combos if isinstance(c, dict)]
+    clean_combos = []
+    for c in combos:
+        if not isinstance(c, dict):
+            continue
+        row = {"id": c.get("id"), "name": c.get("name"),
+               "loop": bool(c.get("loop")),
+               "steps": [{"key": s.get("key"), "minutes": s.get("minutes", 0),
+                          "seconds": s.get("seconds", 0)}
+                         for s in (c.get("steps") or []) if isinstance(s, dict)]}
+        trigger = P.norm_combo_trigger(c.get("trigger"))
+        if trigger:
+            row["trigger"] = trigger
+        clean_combos.append(row)
     return {"schema": 1, "spec_hash": spec_hash, "version": VER.VERSION,
             "exported_at": int(time.time()), "source": base_url,
             "presets": clean_presets, "combos": clean_combos}
@@ -84,15 +93,40 @@ def validate(bundle, allow_other_spec=False):
             bad = [k for k in prof if k not in keys]
             if bad:
                 raise ConfigError("第 %d 个自定义场景含未知参数：%s" % (i + 1, ", ".join(bad)))
+        for k, v in prof.items():
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                raise ConfigError("第 %d 个自定义场景参数 %s 必须是数字" % (i + 1, k))
+            if not math.isfinite(float(v)):
+                raise ConfigError("第 %d 个自定义场景参数 %s 必须是有限数字" % (i + 1, k))
+            lo = getattr(CF, "PARAM_MINS", {}).get(k, 0)
+            hi = getattr(CF, "PROF_LIMITS", {}).get(k)
+            if v < lo or (hi is not None and v > hi):
+                raise ConfigError("第 %d 个自定义场景参数 %s 超出范围（%s-%s）"
+                                  % (i + 1, k, lo, hi))
     for i, c in enumerate(combos):
         if not isinstance(c, dict) or not str(c.get("name") or "").strip():
             raise ConfigError("第 %d 个组合缺少名称" % (i + 1))
+        if "loop" in c and not isinstance(c.get("loop"), bool):
+            raise ConfigError("第 %d 个组合的 loop 必须是布尔值" % (i + 1))
         steps = c.get("steps")
         if not isinstance(steps, list) or not steps:
             raise ConfigError("第 %d 个组合没有有效步骤" % (i + 1))
-        for s in steps:
+        for j, s in enumerate(steps, 1):
             if not isinstance(s, dict) or not str(s.get("key") or "").strip():
                 raise ConfigError("第 %d 个组合有空步骤" % (i + 1))
+            mi = 0 if s.get("minutes") is None else s.get("minutes")
+            se = 0 if s.get("seconds") is None else s.get("seconds")
+            for label, val in (("minutes", mi), ("seconds", se)):
+                if isinstance(val, bool) or not isinstance(val, (int, float)) \
+                        or not math.isfinite(float(val)) or val < 0:
+                    raise ConfigError("第 %d 个组合第 %d 段的 %s 必须是非负数字"
+                                      % (i + 1, j, label))
+            if int(mi) > CF.STEP_MAX_MINUTES or int(se) > CF.STEP_MAX_SECONDS:
+                raise ConfigError("第 %d 个组合第 %d 段时长超出上限" % (i + 1, j))
+            if int(mi) <= 0 and int(se) <= 0:
+                raise ConfigError("第 %d 个组合第 %d 段时长为空" % (i + 1, j))
+        if c.get("trigger") is not None and P.norm_combo_trigger(c.get("trigger")) is None:
+            raise ConfigError("第 %d 个组合的闭环规则不合法" % (i + 1))
     return True
 
 
@@ -103,8 +137,12 @@ def import_plan(bundle):
         plan.append({"/api/upreset": {"name": p["name"], "profile": p["profile"],
                                      "id": p.get("id")}})
     for c in bundle["combos"]:
-        plan.append({"/api/combo": {"name": c["name"], "loop": bool(c.get("loop")),
-                                   "steps": c["steps"], "id": c.get("id")}})
+        action = {"name": c["name"], "loop": bool(c.get("loop")),
+                  "steps": c["steps"], "id": c.get("id")}
+        trigger = P.norm_combo_trigger(c.get("trigger"))
+        if trigger:
+            action["trigger"] = trigger
+        plan.append({"/api/combo": action})
     return plan
 
 

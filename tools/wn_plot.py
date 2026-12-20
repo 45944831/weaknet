@@ -8,6 +8,7 @@
 import argparse
 import json
 import sys
+from xml.sax.saxutils import escape
 
 W, H = 900, 360
 PAD = 46
@@ -18,13 +19,23 @@ class PlotError(Exception):
     pass
 
 
+def _num(v, label):
+    """坏轨迹里的非数字要变成可读的 PlotError，而不是在 main 外面抛 AttributeError。"""
+    try:
+        return int(v or 0)
+    except (TypeError, ValueError):
+        raise PlotError("%s 必须是数字" % label) from None
+
+
 def rate_series(samples, key):
     """字节增量 → kbps；首样本无差分，从 0 起。"""
     pts = []
     prev_t = prev_v = None
     for s in samples:
-        t = int(s.get("at_ms", 0)) / 1000.0
-        v = int(s.get(key, 0) or 0)
+        if not isinstance(s, dict):
+            raise PlotError("samples 的元素必须是对象")
+        t = _num(s.get("at_ms"), "at_ms") / 1000.0
+        v = _num(s.get(key), key)
         if prev_t is None:
             pts.append((t, 0.0))
         else:
@@ -37,8 +48,13 @@ def rate_series(samples, key):
 def fault_series(samples):
     out = []
     for s in samples:
+        if not isinstance(s, dict):
+            raise PlotError("samples 的元素必须是对象")
         f = s.get("faults") or {}
-        out.append((int(s.get("at_ms", 0)) / 1000.0, sum(int(v or 0) for v in f.values())))
+        if not isinstance(f, dict):
+            raise PlotError("faults 必须是 {类型: 次数} 对象")
+        total = sum(_num(v, "faults 次数") for v in f.values())
+        out.append((_num(s.get("at_ms"), "at_ms") / 1000.0, total))
     return out
 
 
@@ -64,8 +80,9 @@ def svg(trace, title="弱网轨迹曲线"):
     ymax = max(1.0, max((v for _, pts, _ in series for _, v in pts), default=1.0)) * 1.1
     lines = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d">'
              % (W, H, W, H),
-             '<rect width="100%%" height="100%%" fill="#ffffff"/>',
-             '<text x="%d" y="24" font-size="16" fill="#111827">%s</text>' % (PAD, title)]
+             '<rect width="100%" height="100%" fill="#ffffff"/>',
+             '<text x="%d" y="24" font-size="16" fill="#111827">%s</text>'
+             % (PAD, escape(str(title)))]
     for i in range(5):
         y = PAD + (H - 2 * PAD) * i / 4.0
         val = ymax * (1 - i / 4.0)

@@ -644,7 +644,7 @@ def main():
                          "区间报告时长会剧烈波动（iperf.fr/issues）")
     ap.add_argument("--affinity", type=int, default=-1,
                     help="iperf3 -A 绑定的 CPU 核号（-1=不指定）。高 UDP 速率下"
-                         "接收端可能恒定报 ~20%% 假丢包（Known Issue #55），"
+                         "接收端可能恒定报 ~20% 假丢包（Known Issue #55），"
                          "绑核可缓解；绑定后归档里会记下来供横向比较")
     args = ap.parse_args()
 

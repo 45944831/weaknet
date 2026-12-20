@@ -971,7 +971,8 @@ def build_csv(payload, param_specs=(), param_notes=None, frames=None,
 
     数据来自与 build() 相同的真源函数（tested_profile / counted_stats /
     merge_fault_counts / summarize_events），不重算；脱敏口径同样走 redact_text。
-    值里的逗号/引号/换行按 RFC 4180 转义。
+    值里的逗号/引号/换行/竖线按 RFC 4180 原样交给 csv.writer 转义 —— 不能先过
+    Markdown 单元格的 _cell（它会把 `|` 加反斜杠、把换行压成空格，破坏原值）。
     """
     import csv
     import io
@@ -990,7 +991,9 @@ def build_csv(payload, param_specs=(), param_notes=None, frames=None,
     add("version", payload.get("version"), "产品版本")
     add("build", payload.get("build"), "构建号")
     add("spec_hash", payload.get("spec_hash"), "规格哈希（前 8 位）")
-    add("result", "PASS" if payload.get("conclusion", {}).get("pass") else "UNKNOWN",
+    concl = payload.get("conclusion")
+    passed = isinstance(concl, dict) and bool(concl.get("pass"))
+    add("result", "PASS" if passed else "UNKNOWN",
         "结论由 interpretation 给出，此处只标记未知，避免臆断")
     add("profile_name", prof.get("name"), "被测场景")
     for key in sorted(stats):
@@ -1008,7 +1011,7 @@ def build_csv(payload, param_specs=(), param_notes=None, frames=None,
     writer = csv.writer(buf, lineterminator="\n")
     writer.writerow(("key", "value", "note"))
     for row in rows:
-        writer.writerow(tuple(_cell(v) for v in row))
+        writer.writerow(tuple(str(v) for v in row))
     text = buf.getvalue()
     return redact_text(text) if redact else text
 

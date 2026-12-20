@@ -33,6 +33,20 @@ public class _ClosedLoopTest {
         for (String m : SpecGen.CL_METRICS) if ("rtt_ms".equals(m)) known = true;
         ck("指标白名单来自 spec", known && SpecGen.CL_METRICS.length == 3
                 && SpecGen.CL_OPS.length == 2 && SpecGen.CL_ACTIONS.length == 2, "");
+        // 三个字段必须各自命中：任一命中就放行的写法会把非法规则存成死规则
+        ck("未知指标被拒", !MyCombos.Trigger.valid("unknown", ">=", "next"), "");
+        ck("未知比较符被拒", !MyCombos.Trigger.valid("rtt_ms", "==", "next"), "");
+        ck("未知动作被拒", !MyCombos.Trigger.valid("rtt_ms", ">=", "jump"), "");
+        ck("合法三元组通过", MyCombos.Trigger.valid("rtt_ms", ">=", "next"), "");
+        // 阈值必须有限且在 0-1000000：NaN/Infinity 与任何数比较都为 false，会变成死规则
+        ck("阈值 0 与上限合法", MyCombos.Trigger.validThreshold(0)
+                && MyCombos.Trigger.validThreshold(300)
+                && MyCombos.Trigger.validThreshold(1000000), "");
+        ck("阈值负数/超上限被拒", !MyCombos.Trigger.validThreshold(-1)
+                && !MyCombos.Trigger.validThreshold(1000001), "");
+        ck("阈值 NaN/Infinity 被拒", !MyCombos.Trigger.validThreshold(Double.NaN)
+                && !MyCombos.Trigger.validThreshold(Double.POSITIVE_INFINITY)
+                && !MyCombos.Trigger.validThreshold(Double.NEGATIVE_INFINITY), "");
         ck("规格默认窗口与冷却来自 spec", SpecGen.CL_WINDOW_SEC > 0
                 && SpecGen.CL_MIN_SAMPLES >= 1 && SpecGen.CL_COOLDOWN_SEC >= 0, "");
 
@@ -58,6 +72,26 @@ public class _ClosedLoopTest {
         w.comboTriggerLastMs = 0;
         w.comboTriggerArmed = true;
         ck("丢包命中触发停止", w.evalTrigger(loss, base) == 2, "");
+
+        // 摘要文案与桌面 combo_trigger_text 同格式，不能只有桌面看得到闭环规则
+        MyCombos.Trigger tx = rule("rtt_ms", ">=", 300, "next");
+        ck("规则文案与桌面一致", "RTT >= 300.0 → 下一段".equals(tx.text()), tx.text());
+        MyCombos.Trigger tl = rule("loss_hits", ">=", 5, "stop");
+        ck("丢包规则文案", "丢包次数 >= 5.0 → 停止".equals(tl.text()), tl.text());
+        MyCombos.Trigger tf = rule("fault_count", "<=", 2, "next");
+        ck("故障规则文案", "故障次数 <= 2.0 → 下一段".equals(tf.text()), tf.text());
+        MyCombos.Item item = new MyCombos.Item();
+        item.name = "文案";
+        MyCombos.Step st = new MyCombos.Step();
+        st.key = "4g";
+        st.seconds = 30;
+        item.steps.add(st);
+        item.trigger = tx;
+        ck("组合摘要带闭环规则", WeakNet.summaryOf(item).endsWith("｜闭环：RTT >= 300.0 → 下一段"),
+                WeakNet.summaryOf(item));
+        item.trigger = null;
+        ck("无规则时摘要不出现闭环字样", !WeakNet.summaryOf(item).contains("闭环"),
+                WeakNet.summaryOf(item));
 
         System.out.println("  -- " + pass + " PASS / " + fail + " FAIL");
         if (fail > 0) System.exit(1);

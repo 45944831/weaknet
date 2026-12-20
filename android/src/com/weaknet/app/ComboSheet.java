@@ -61,6 +61,7 @@ public class ComboSheet {
     private CheckBox cbLoop;
     private CheckBox cbTrigger;
     private Spinner spTriggerMetric;
+    private Spinner spTriggerOp;
     private Spinner spTriggerAction;
     private EditText etTriggerThreshold;
     private LinearLayout stepBox;
@@ -360,6 +361,16 @@ public class ComboSheet {
         notes.show();
     }
 
+    /** 闭环触发的就地说明：文案取自 SpecGen（与组合说明窗、桌面端同源）。 */
+    void showClosedLoopHelp() {
+        String msg = SpecGen.CL_INTRO + "\n\n" + SpecGen.CL_TIPS;
+        new AlertDialog.Builder(a)
+                .setTitle("闭环触发说明")
+                .setMessage(msg)
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
     /** 关掉组合说明页（编辑器重建 / 关闭时调用，免得留个孤儿页浮在上面） */
     private void closeNotes() {
         if (notes != null) notes.close();
@@ -499,6 +510,13 @@ public class ComboSheet {
         spTriggerMetric.setSelection(java.util.Arrays.asList(SpecGen.CL_METRICS)
                 .indexOf(oldTrig == null ? "rtt_ms" : oldTrig.metric));
         card.addView(spTriggerMetric, full(0, 0, 0, 4));
+        // 比较符与桌面端一致：>= / <= 都来自 spec 白名单，不能只给 >= 让用户没得选
+        spTriggerOp = new Spinner(a);
+        spTriggerOp.setAdapter(new ArrayAdapter<String>(a,
+                android.R.layout.simple_spinner_dropdown_item, SpecGen.CL_OPS));
+        spTriggerOp.setSelection(Math.max(0, java.util.Arrays.asList(SpecGen.CL_OPS)
+                .indexOf(oldTrig == null ? ">=" : oldTrig.op)));
+        card.addView(spTriggerOp, full(0, 0, 0, 4));
         spTriggerAction = new Spinner(a);
         spTriggerAction.setAdapter(new ArrayAdapter<String>(a,
                 android.R.layout.simple_spinner_dropdown_item, SpecGen.CL_ACTIONS));
@@ -509,7 +527,19 @@ public class ComboSheet {
         etTriggerThreshold.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         etTriggerThreshold.setHint("阈值（如 RTT 300ms）");
         etTriggerThreshold.setText(oldTrig == null ? "300" : String.valueOf(oldTrig.threshold));
-        card.addView(etTriggerThreshold, full(0, 0, 0, 8));
+        card.addView(etTriggerThreshold, full(0, 0, 0, 4));
+
+        // 控件下面直接写一句人话 + 点开细说：rtt_ms / next 这类值不解释没人看得懂。
+        // 文案与组合说明窗共用 SpecGen 真值源，改 spec 即两端同步。
+        String clIntro = SpecGen.CL_INTRO;
+        TextView clHint = new TextView(a);
+        clHint.setText(clIntro.split("\n")[0] + "　点这里看详情");
+        clHint.setTextSize(12);
+        clHint.setTextColor(0xFF6B7280);
+        clHint.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showClosedLoopHelp(); }
+        });
+        card.addView(clHint, full(0, 0, 0, 8));
 
         TextView sub = new TextView(a);
         sub.setText("按顺序播放（每段都要填时间）");
@@ -900,16 +930,18 @@ public class ComboSheet {
         if (cbTrigger.isChecked()) {
             trig = new MyCombos.Trigger();
             trig.metric = (String) spTriggerMetric.getSelectedItem();
+            trig.op = (String) spTriggerOp.getSelectedItem();
             trig.action = (String) spTriggerAction.getSelectedItem();
-            trig.op = ">=";
             trig.threshold = doubleOf(etTriggerThreshold);
-            if (trig.threshold < 0) {
-                Toast.makeText(a, "闭环阈值需要是一个不小于 0 的数字。", Toast.LENGTH_SHORT).show();
+            if (!MyCombos.Trigger.validThreshold(trig.threshold)) {
+                Toast.makeText(a, "闭环阈值需要是 0 到 1000000 之间的数字。", Toast.LENGTH_SHORT).show();
                 return;
             }
         }
+        // 编辑器是闭环规则的权威快照：replaceTrigger=true 保证取消勾选保存时
+        // 真的清掉旧规则（trig=null 在老入口 save(..., null) 里是「保留已有」）。
         MyCombos.Item it = MyCombos.save(editing.length() == 0 ? null : editing,
-                name, cbLoop.isChecked(), steps, trig);
+                name, cbLoop.isChecked(), steps, trig, true);
         if (it == null) {
             // 一段都留不下（全是嵌套组合之类的脏数据）：不存空壳，原来的组合也不动
             Toast.makeText(a, "这个组合里没有一段能用的场景，没有保存。\n\n"
@@ -931,7 +963,7 @@ public class ComboSheet {
         try {
             edName.setText("");
             cbLoop.setChecked(false);
-        if (cbTrigger != null) cbTrigger.setChecked(false);
+            if (cbTrigger != null) cbTrigger.setChecked(false);
         } catch (Exception e) {
             // ignore
         }

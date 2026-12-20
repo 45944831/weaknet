@@ -29,6 +29,7 @@
 """
 import argparse
 import json
+import math
 import re
 import sys
 import urllib.request
@@ -36,7 +37,8 @@ from datetime import datetime
 from xml.sax.saxutils import escape, quoteattr
 
 RULE_RE = re.compile(
-    r"^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*(<=|>=|==|!=|<|>)\s*(-?\d+(?:\.\d+)?)\s*$")
+    r"^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*(<=|>=|==|!=|<|>)\s*"
+    r"(-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)\s*$")
 OPS = {
     "<=": lambda a, b: a <= b,
     "<": lambda a, b: a < b,
@@ -61,11 +63,15 @@ def _number(value, path):
     if isinstance(value, bool):
         return 1 if value else 0
     if isinstance(value, (int, float)):
+        if not math.isfinite(value):
+            raise CheckError("指标 %s 不是有限数值：%r" % (path, value))
         return value
     try:
         n = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise CheckError("指标 %s 不是数值：%r" % (path, value))
+    if not math.isfinite(n):
+        raise CheckError("指标 %s 不是有限数值：%r" % (path, value))
     return n
 
 
@@ -95,14 +101,18 @@ def resolve_metric(name, snapshot, measures):
         # 与 report_gen._interp_validity 的有效口径对齐：本次有接管连接，
         # 且确实开了弱网或注入过故障。只有历史连接不算本次样本。
         total = _number(session.get("total", 0), "session.total")
-        faults = session.get("faults") or {}
+        faults = session.get("faults")
+        if not isinstance(faults, dict):
+            faults = {}
         injected = any(_number(faults.get(k, 0), "faults." + k) for k in FAULT_TYPES)
         weaknet = bool(snapshot.get("limit_on")) or injected or bool(session.get("scenes"))
         return 1 if total > 0 and weaknet else 0
     if name == "fault_rate":
         # 注意：这是引擎注入的故障次数 / 本次连接数，不是 App 的业务错误率。
         total = _number(session.get("total", 0), "session.total")
-        faults = session.get("faults") or {}
+        faults = session.get("faults")
+        if not isinstance(faults, dict):
+            faults = {}
         n = sum(_number(faults.get(k, 0), "faults." + k) for k in FAULT_TYPES)
         return n / float(max(1, total))
 
@@ -122,7 +132,10 @@ def parse_rule(text):
     if not m:
         raise CheckError("规则格式错误：%s（应如 'session.total>=1'）" % text)
     metric, op, value = m.groups()
-    return {"metric": metric, "op": op, "value": float(value), "label": metric}
+    value = float(value)
+    if not math.isfinite(value):
+        raise CheckError("规则数值不是有限数：%s" % text)
+    return {"metric": metric, "op": op, "value": value, "label": metric}
 
 
 def load_rules(path, inline):

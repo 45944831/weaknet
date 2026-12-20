@@ -70,11 +70,13 @@ def test_csv_has_key_value_header_and_stats():
 
 
 def test_csv_rfc4180_escaping_and_redaction():
-    p = base_payload(profile={"name": '带,逗号"和换行\n的场景'})
+    raw_name = '带,逗号"、竖线|和换行\n的场景'
+    p = base_payload(profile={"name": raw_name})
     text = R.build_csv(p, SPECS, NOTES, generated_at="t")
     rows = list(csv.reader(io.StringIO(text)))  # 能被标准 csv 读回 = 转义正确
     mapping = {r[0]: r[1] for r in rows[1:]}
-    assert "逗号" in mapping["profile_name"] and '"' in mapping["profile_name"]
+    # 值必须原样往返：逗号/引号/换行按 RFC 4180 转义，竖线不能被 Markdown 规则改写
+    assert mapping["profile_name"] == raw_name
 
 
 def test_markdown_build_unchanged_by_export_additions():

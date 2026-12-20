@@ -10,6 +10,7 @@
   * 保存 / 删场景时能说清哪些段受影响。
 """
 import asyncio
+from pathlib import Path
 
 import pytest
 
@@ -22,6 +23,7 @@ pytestmark = pytest.mark.unit
 
 DEAD = [{"key": "u:00000001", "minutes": 1, "seconds": 0},
         {"key": "u:00000002", "minutes": 1, "seconds": 0}]
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def _combo(steps=None, loop=True, cid="deadbeef"):
@@ -175,6 +177,178 @@ def test_runner_logs_unexpected_failure(engine, monkeypatch):
     assert W.G.combo_id is None
 
 
+def test_android_share_propagates_closed_loop_trigger():
+    """Android 共享也要带闭环规则：推送 / 接收 / 收件箱三处都不能漏。
+
+    JDK 单测跑不了 org.json 的真实现，这里用源码接线门禁兜底；真正的
+    JSON 往返由真机跨端对拍覆盖。
+    """
+    share = (ROOT / "android/src/com/weaknet/app/ShareNet.java").read_text(encoding="utf-8")
+    combos = (ROOT / "android/src/com/weaknet/app/MyCombos.java").read_text(encoding="utf-8")
+    assert 'o.put("trigger", it.trigger.toJson());' in share
+    assert "cs.put(comboShareJson(it));" in share
+    assert "MyCombos.Trigger trig = sharedTrigger(c);" in share
+    assert "MyCombos.Trigger trig = sharedTrigger(item.combo);" in share
+    assert share.count("steps, trig, true") == 3
+    assert "boolean replaceTrigger" in combos
+    assert "if (replaceTrigger || trigger != null)" in combos
+
+
+def test_both_editors_are_authoritative_when_saving_trigger():
+    """两端编辑器取消勾选保存必须清掉旧闭环规则。
+
+    老入口 save(..., null) 表示「保留已有规则」；编辑器若不显式传「清空」，
+    用户取消勾选保存后旧规则还会继续触发 —— 这是真实回归。
+    """
+    sheet = (ROOT / "android/src/com/weaknet/app/ComboSheet.java").read_text(encoding="utf-8")
+    assert "name, cbLoop.isChecked(), steps, trig, true);" in sheet
+    ctrl = (ROOT / "android/src/com/weaknet/app/CtrlServer.java").read_text(encoding="utf-8")
+    assert 'boolean hasTrig = o.has("trigger") && !o.isNull("trigger");' in ctrl
+    assert "trig, hasTrig);" in ctrl
+
+
+def test_android_loss_hit_counted_once_and_summary_carries_trigger():
+    """Android 丢包命中每个注入点只记一次；摘要与桌面一样带闭环规则。
+
+    重复调用 recordLossHit 会让 loss_hits 翻倍、阈值提前一半触发（Windows 每个
+    命中点只记一次）；摘要漏规则则只有桌面看得到闭环条件。源码门禁锁接线，
+    计数行为另由真机闭环真流量用例覆盖。
+    """
+    app = ROOT / "android/src/com/weaknet/app"
+    for name in ("Pipe.java", "TcpSession.java", "UdpSession.java"):
+        src = (app / name).read_text(encoding="utf-8")
+        hits = src.count(".hit(")
+        recs = src.count("recordLossHit()")
+        assert hits > 0 and recs == hits, "%s: 丢包命中 %d 处却记了 %d 次" % (name, hits, recs)
+
+    weak = (app / "WeakNet.java").read_text(encoding="utf-8")
+    combos = (app / "MyCombos.java").read_text(encoding="utf-8")
+    assert 'sb.append("｜闭环：").append(c.trigger.text());' in weak
+    assert "public String text()" in combos
+    # 每段开始时清掉上一段的样本，否则新段第 1 秒就会被上一段的高延迟判越阈
+    assert "rttSamples.clear();" in weak and "lossHits.clear();" in weak
+
+    sheet = (app / "ComboSheet.java").read_text(encoding="utf-8")
+    assert "SpecGen.CL_OPS" in sheet, "Android 编辑器也要能选 >= / <=，不能写死 >="
+    assert "trig.op = (String) spTriggerOp.getSelectedItem();" in sheet
+    assert 'trig.op = ">=";' not in sheet
+
+
+def test_python_combo_summary_carries_closed_loop_text(tmp_store):
+    """桌面组合摘要末尾带闭环规则（与 Android Trigger.text() 同格式）"""
+    combo, _ = W.upsert_combo("摘要闭环", [{"key": "4g", "seconds": 30}],
+                              trigger={"metric": "rtt_ms", "op": ">=",
+                                       "threshold": 300, "action": "next"})
+    assert W.combo_summary(combo).endswith("｜闭环：RTT >= 300.0 → 下一段")
+
+
+def test_combo_runner_clears_trigger_samples_at_each_segment(engine, monkeypatch):
+    """每段开始清空 RTT/丢包样本：上一段的实测值不能触发新段的闭环规则。"""
+    import time
+    combo = {"id": "segclear", "name": "两段", "loop": False,
+             "steps": [{"key": "4g", "minutes": 0, "seconds": 30},
+                       {"key": "5g", "minutes": 0, "seconds": 30}]}
+    seen = []
+
+    async def _noop_profile(*_a, **_k):
+        return None
+
+    async def _fake_sleep(dur, cid, on_tick=None):
+        seen.append((len(W.G.rtt_samples), len(W.G.loss_hits)))
+        W.G.rtt_samples.append((time.monotonic(), 999.0))   # 模拟本段积累
+        W.G.loss_hits.append(time.monotonic())
+        return None
+
+    monkeypatch.setattr(C, "set_profile", _noop_profile)
+    monkeypatch.setattr(C, "_sleep_step", _fake_sleep)
+    monkeypatch.setattr(P, "find_combo", lambda cid: combo if str(cid) == combo["id"] else None)
+    W.G.rtt_samples.clear()
+    W.G.loss_hits.clear()
+
+    async def _run():
+        W.G.combo_task = asyncio.current_task()
+        await W._combo_runner(combo)
+
+    asyncio.run_coroutine_threadsafe(_run(), engine.loop).result(timeout=5)
+    assert seen == [(0, 0), (0, 0)], seen
+
+
+def test_desktop_editor_uncheck_clears_trigger(tmp_store):
+    """桌面组合编辑器：取消勾选闭环后保存，旧规则必须真的消失；重新勾选则写入。"""
+    import gui.comboeditor as CE
+
+    class _Var:
+        def __init__(self, v):
+            self.v = v
+
+        def get(self):
+            return self.v
+
+        def set(self, v):
+            self.v = v
+
+    class _Idx:
+        def current(self):
+            return 0
+
+    class _Ed(CE.ComboEditorMixin):
+        def reload_combo(self):
+            pass
+
+        def refresh(self):
+            pass
+
+        def _combo_reset_to_new(self, tip=""):
+            pass
+
+    ed = object.__new__(_Ed)
+    ed.combo_name = _Var("闭环组合")
+    ed.combo_loop = _Var(False)
+    ed.combo_trigger_on = _Var(False)
+    ed.combo_metric = _Var("rtt_ms")
+    ed.combo_op = _Var(">=")
+    ed.combo_threshold = _Var("300")
+    ed.combo_action = _Var("next")
+    ed._combo_rows = [{"keys": ["4g"], "cb": _Idx(), "mv": _Var("0"), "sv": _Var("10")}]
+    ed._combo_editing = None
+
+    trig = {"metric": "loss_hits", "op": ">=", "threshold": 5, "action": "stop"}
+    combo, _ = W.upsert_combo("闭环组合", [{"key": "4g", "seconds": 10}], trigger=trig)
+    ed._combo_editing = combo["id"]
+    ed.combo_name.set(combo["name"])
+    ed.save_combo()                       # 取消勾选 → 必须清空
+    assert "trigger" not in P.find_combo(combo["id"])
+
+    ed._combo_editing = combo["id"]
+    ed.combo_name.set("闭环组合")
+    ed.combo_trigger_on.set(True)         # 重新勾选 → 必须写入
+    ed.combo_threshold.set("250")
+    ed.save_combo()
+    got = P.find_combo(combo["id"])
+    assert got["trigger"]["metric"] == "rtt_ms"
+    assert got["trigger"]["threshold"] == 250
+
+
+def test_both_uis_show_closed_loop_help_from_single_source():
+    """新增的闭环触发必须在两端界面上看得见说明，且共用 spec 真值源。
+
+    桌面说明窗读 W.closed_loop_parts()；Android 说明窗读 SpecGen.CL_*。
+    只用断言「接线存在」，真实渲染由截图 / 真机覆盖（JDK 测不了 TextView）。
+    """
+    notes_py = (ROOT / "gui/notes.py").read_text(encoding="utf-8")
+    editor_py = (ROOT / "gui/comboeditor.py").read_text(encoding="utf-8")
+    assert "W.closed_loop_parts()" in notes_py       # 桌面说明窗章节
+    assert "cl_intro, _cl_tips = W.closed_loop_parts()" in editor_py  # 控件旁提示
+
+    notes_java = (ROOT / "android/src/com/weaknet/app/ComboNotesSheet.java").read_text(
+        encoding="utf-8")
+    sheet_java = (ROOT / "android/src/com/weaknet/app/ComboSheet.java").read_text(
+        encoding="utf-8")
+    assert "SpecGen.CL_INTRO" in notes_java and "SpecGen.CL_TIPS" in notes_java
+    assert "SpecGen.CL_INTRO" in sheet_java          # 闭环控件旁提示
+    assert "showClosedLoopHelp" in sheet_java
+
+
 def test_norm_combo_trigger_uses_spec_whitelist():
     """未知指标 / 比较符 / 动作不能存成「写了但永远不触发」的死规则"""
     assert P.norm_combo_trigger({"metric": "unknown", "op": ">=",
@@ -241,3 +415,59 @@ def test_combo_trigger_survives_store_roundtrip():
     again, _ = W.upsert_combo("闭环组合", [{"key": "4g", "seconds": 10}],
                               cid=combo["id"])
     assert again["trigger"]["metric"] == "loss_hits"
+
+
+def test_norm_combo_trigger_rejects_non_finite_threshold():
+    """NaN/Inf/越界/布尔阈值会变成「永不触发」的死规则，入库前必须拒绝"""
+    base = {"metric": "rtt_ms", "op": ">=", "action": "next"}
+    for bad in (float("nan"), float("inf"), float("-inf"), -1, 1000001, True, "nan"):
+        assert P.norm_combo_trigger(dict(base, threshold=bad)) is None, bad
+    assert P.norm_combo_trigger(dict(base, threshold=0))["threshold"] == 0
+    assert P.norm_combo_trigger(dict(base, threshold=1000000))["threshold"] == 1000000
+
+
+def test_trigger_action_ignores_non_finite_threshold():
+    """旧存档/直接构造的 NaN/Inf 规则不能靠比较恒 False 静默混过去"""
+    combo = {"trigger": {"metric": "rtt_ms", "op": ">=",
+                         "threshold": float("nan"), "min_samples": 1}}
+    assert C._trigger_action(combo, {}) is None
+    combo["trigger"]["threshold"] = float("inf")
+    assert C._trigger_action(combo, {}) is None
+
+
+def test_desktop_editor_rejects_non_finite_threshold(monkeypatch):
+    """桌面编辑器输入 NaN/Inf 时必须提示并中止，不能落库成死规则"""
+    import gui.comboeditor as CE
+
+    class _Var:
+        def __init__(self, v):
+            self.v = v
+
+        def get(self):
+            return self.v
+
+        def set(self, v):
+            self.v = v
+
+    class _Idx:
+        def current(self):
+            return 0
+
+    class _Ed(CE.ComboEditorMixin):
+        pass
+
+    ed = object.__new__(_Ed)
+    ed.combo_name = _Var("闭环组合")
+    ed.combo_loop = _Var(False)
+    ed.combo_trigger_on = _Var(True)
+    ed.combo_metric = _Var("rtt_ms")
+    ed.combo_op = _Var(">=")
+    ed.combo_threshold = _Var("NaN")
+    ed.combo_action = _Var("next")
+    ed._combo_rows = [{"keys": ["4g"], "cb": _Idx(), "mv": _Var("0"), "sv": _Var("10")}]
+    ed._combo_editing = None
+    seen = []
+    monkeypatch.setattr(CE.messagebox, "showinfo", lambda *a, **k: seen.append(a))
+    ed.save_combo()
+    assert seen and "0 到 1000000" in seen[0][1]
+    assert ed._combo_editing is None

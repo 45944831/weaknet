@@ -20,10 +20,11 @@ faults 写法（概率均为 0-100，缺省 100）
 * `half_open`: `30` 或 `{"pct": 30, "hang_ms": 60000}` —— 挂起后断开
 * `slow_body`: `800` 或 `{"ms": 800, "pct": 50}` —— 响应体每块延迟 ms 毫秒
 """
+import math
 import random
 from http.client import responses as _HTTP_REASONS
 
-from wn_conf import PARAM_DEFAULTS
+from wn_conf import PARAM_DEFAULTS, PARAM_MINS, PROF_LIMITS
 from wn_data import abort_writer
 from wn_scope import log_event, nap
 from wn_state import G
@@ -41,13 +42,27 @@ def normalize_rule(raw):
     match = str(raw.get("match") or "").strip().lower()
     if not match:
         return None, "规则缺少 match"
+    port = raw.get("port", None)
+    if port is not None:
+        if isinstance(port, bool) or not isinstance(port, int):
+            return None, "port 必须是整数"
+        if not 1 <= port <= 65535:
+            return None, "port 必须在 1-65535"
+    if ":" in match:
+        host_part, _, port_part = match.rpartition(":")
+        if port_part.isdigit():
+            if not host_part.strip():
+                return None, "规则缺少 match"
+            mport = int(port_part)
+            if not 1 <= mport <= 65535:
+                return None, "match 里的端口必须在 1-65535"
+            if port is not None and port != mport:
+                return None, "match 里的端口与 port 冲突"
     prof = raw.get("profile")
     if prof is None and raw.get("faults"):
         prof = {}
     if not isinstance(prof, dict):
         return None, "规则缺少 profile"
-    if not isinstance(raw.get("port", None), (int, type(None))):
-        return None, "port 必须是整数"
     faults_raw = raw.get("faults") or {}
     if not isinstance(faults_raw, dict):
         return None, "faults 必须是对象"
@@ -57,6 +72,14 @@ def normalize_rule(raw):
     for key, val in prof.items():
         if key not in PARAM_DEFAULTS:
             return None, "未知参数：" + str(key)
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            return None, "参数 %s 必须是数字" % key
+        if not math.isfinite(float(val)):
+            return None, "参数 %s 必须是有限数字" % key
+        lo = PARAM_MINS.get(key, 0)
+        hi = PROF_LIMITS.get(key)
+        if val < lo or (hi is not None and val > hi):
+            return None, "参数 %s 超出范围（%s-%s）" % (key, lo, hi)
         merged[key] = val
     faults = {}
     for name, val in faults_raw.items():
@@ -64,14 +87,18 @@ def normalize_rule(raw):
         if err:
             return None, err
         faults[name] = norm
-    return {"match": match, "port": raw.get("port"),
+    return {"match": match, "port": port,
             "profile": merged, "faults": faults}, None
 
 
 def _parse_pct(val, name):
+    if isinstance(val, bool):
+        return None, "故障百分比必须是整数：" + name
     try:
         n = int(val)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        return None, "故障百分比必须是整数：" + name
+    if isinstance(val, float) and val != n:
         return None, "故障百分比必须是整数：" + name
     if n < 0 or n > _MAX_PCT:
         return None, "故障百分比必须在 0-100：" + name
@@ -81,9 +108,13 @@ def _parse_pct(val, name):
 def _parse_ms(val, name, default=None):
     if val is None and default is not None:
         return default, None
+    if isinstance(val, bool):
+        return None, name + " 必须是整数毫秒"
     try:
         n = int(val)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        return None, name + " 必须是整数毫秒"
+    if isinstance(val, float) and val != n:
         return None, name + " 必须是整数毫秒"
     if n < 0 or n > _MAX_MS:
         return None, name + " 必须在 0-%d 毫秒" % _MAX_MS

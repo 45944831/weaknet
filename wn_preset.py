@@ -20,6 +20,7 @@
   日志 sink，否则会和它们各写一份缓冲区到同一个文件。
 """
 import json
+import math
 from wn_store import atomic_json, read_json
 import os
 import random
@@ -39,7 +40,8 @@ from wn_state import G
 
 
 from wn_notes import (  # noqa: F401
-    combo_doc_parts, split_param_note, _split_sentences, step_seconds, step_text)
+    closed_loop_parts, combo_doc_parts, split_param_note, _split_sentences,
+    step_seconds, step_text)
 
 
 def build_preset_profile(key):
@@ -430,11 +432,16 @@ def norm_combo_trigger(trigger):
     action = str(trigger.get("action") or "next")
     if metric not in CL_METRICS or op not in CL_OPS or action not in CL_ACTIONS:
         return None
+    raw_threshold = trigger.get("threshold")
+    if isinstance(raw_threshold, bool):
+        return None
     try:
-        threshold = float(trigger.get("threshold"))
+        threshold = float(raw_threshold)
     except (TypeError, ValueError):
         return None
-    if threshold < 0 or threshold > 1000000:
+    # NaN 会绕过下面两个比较（NaN < 0 与 NaN > 1000000 都为 False），
+    # 存进去就是一条「写了规则但永远不触发」的死规则；±inf 也一并拦掉。
+    if not math.isfinite(threshold) or threshold < 0 or threshold > 1000000:
         return None
 
     def _int(key, default, lo, hi):

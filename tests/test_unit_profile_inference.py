@@ -104,3 +104,16 @@ def test_main_writes_json_and_exit_codes(tmp_path, capsys):
     bad.write_text("not json", encoding="utf-8")
     assert PF.main(["--measure", str(bad)]) == 2
     assert "输入错误" in capsys.readouterr().err
+
+
+def test_normalize_measure_rejects_non_finite_and_bool():
+    for bad in (float("nan"), float("inf"), True):
+        with pytest.raises(ValueError):
+            PF.normalize_measure({"rtt_ms": bad})
+
+
+def test_bad_har_reports_input_error_not_traceback(tmp_path, capsys):
+    bad = tmp_path / "bad.har"
+    bad.write_text("{}", encoding="utf-8")
+    assert PF.main(["--har", str(bad)]) == 2
+    assert "输入错误" in capsys.readouterr().err

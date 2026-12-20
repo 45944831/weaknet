@@ -10,6 +10,7 @@ wn_data(数据面)/wn_proxy(代理入口)/wn_loops(后台循环)。**不 import 
 """
 import asyncio
 import inspect
+import math
 import time
 
 import wn_state as S
@@ -140,8 +141,9 @@ async def select_scene(prof, key):
 def _trigger_value(metric, fault_base, now, window):
     """闭环观测量的当前值 + 有效样本数（判定用）。
 
-    全部取「当前段内」的实测值：RTT 取请求头写出到响应头可读的中位数，
-    丢包命中数与故障次数取本段累计增量 —— 不用配置值自证配置值。
+    全部取「当前段内」的实测值：RTT 取窗口内样本中位数，丢包命中数取窗口内
+    命中次数（两类样本在每段开始时清空），故障次数取本段累计增量 —— 不用
+    配置值自证配置值。
     """
     if metric == "rtt_ms":
         vals = sorted(v for ts, v in G.rtt_samples if now - ts <= window)
@@ -175,6 +177,9 @@ def _trigger_action(combo, fault_base):
     try:
         threshold = float(rule.get("threshold"))
     except (TypeError, ValueError):
+        return None
+    # 旧存档 / 直接构造的规则可能带 NaN：比较恒为 False，静默失效不如直接忽略。
+    if not math.isfinite(threshold):
         return None
     try:
         window = max(1, int(rule.get("window_sec", CL_WINDOW_SEC)))
@@ -228,6 +233,10 @@ async def _combo_runner(combo):
                 G.combo_deadline = time.time() + dur
                 await set_profile(prof, key)     # 不经 select_scene：那是手动切场景的入口
                 G.limit_on = has_limits(prof)    # 直连段不假装「弱网已开启」
+                # 闭环只看当前段：上一段的高延迟/丢包命中若留在窗口里，新段第 1 秒
+                # 就会被判越阈（例如「4G 弱网 → 5G 正常，仍慢就停止」直接停在新段开头）
+                G.rtt_samples.clear()
+                G.loss_hits.clear()
                 fault_base = dict(G.fault_cum)
                 G.combo_trigger_armed = True
                 timeline = _sleep_step

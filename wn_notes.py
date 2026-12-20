@@ -1,6 +1,7 @@
 """Pure scene/combo note formatting; no runtime state or persistence."""
-from wn_conf import STEP_MAX_MINUTES, STEP_MAX_SECONDS
+from wn_conf import CLOSED_LOOP_SPEC, STEP_MAX_MINUTES, STEP_MAX_SECONDS
 from wn_spec import COMBO_DOC, COMBO_DOC_SEP, COMBO_EXAMPLES
+
 
 def combo_doc_parts(doc=None):
     """把文档串拆回 (说明, 例子列表, 提醒列表)。例子每条 4 行。"""
@@ -18,6 +19,17 @@ def combo_doc_parts(doc=None):
                          "effect": lines[2], "steps": lines[3]})
     tips = blocks[len(COMBO_EXAMPLES) + 1:]
     return intro, examples, tips
+
+
+def closed_loop_parts():
+    """闭环触发的界面文案：(intro, tips 列表)，直接来自 spec 单一真值源。
+
+    spec.closed_loop 的 intro/tips 同时被 Android 的 SpecGen 生成成
+    CL_INTRO/CL_TIPS，两端说明窗共用同一份文字，改一处即两端同步。
+    """
+    intro = str(CLOSED_LOOP_SPEC.get("intro") or "")
+    tips = [str(t) for t in (CLOSED_LOOP_SPEC.get("tips") or [])]
+    return intro, tips
 
 
 def split_param_note(note):

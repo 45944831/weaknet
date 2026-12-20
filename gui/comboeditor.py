@@ -4,6 +4,7 @@
 从 `weaknet_gui.py` 的 App 类整段搬出（方法体与原文件逐字一致，只补了 import）。
 App 通过多继承复用：面板之间通过 self.X() 互调，MRO 负责解析，不依赖模块级状态。
 """
+import math
 import tkinter as tk
 from tkinter import ttk, messagebox
 import weaknet as W
@@ -265,6 +266,18 @@ class ComboEditorMixin:
         ttk.Combobox(trow, textvariable=self.combo_action, state="readonly", width=6,
                      values=list(W.CL_ACTIONS)).pack(side="left", padx=(4, 0))
 
+        # 控件下面直接写一句人话 + 「？」入口：rtt_ms / next 这类值不解释没人看得懂。
+        # 文案取自 spec 单一真值源，与说明窗、Android 同源。
+        cl_intro, _cl_tips = W.closed_loop_parts()
+        cl_hint = tk.Frame(inner, bg=CARD)
+        cl_hint.pack(fill="x", pady=(3, 0))
+        tk.Label(cl_hint, text=(cl_intro or "按实测阈值自动切下一段或停止。").split("\n")[0],
+                 font=FONT, bg=CARD, fg=MUTED, anchor="w", justify="left",
+                 wraplength=430).pack(side="left", fill="x", expand=True)
+        tk.Button(cl_hint, text="？", font=FONT, bg=CARD, fg=ACCENT, relief="flat",
+                  bd=0, padx=5, cursor="hand2", takefocus=0,
+                  command=self._combo_open_notes).pack(side="right")
+
         tk.Label(inner, text="按顺序播放（最多 %d 段，每段都要填时间）"
                  % W.MAX_COMBO_STEPS, font=FONT_B, bg=CARD, fg=TEXT).pack(
             anchor="w", pady=(12, 4))
@@ -427,14 +440,18 @@ class ComboEditorMixin:
         if not steps:
             messagebox.showinfo("弱网组合", "至少要排一段场景。")
             return
-        trigger = None
+        # 编辑器是闭环规则的权威快照：不勾 = 清空规则，传 {} 而不是 None。
+        # None 在 upsert_combo 里表示「老入口不碰规则、保留已有」，用它会导致
+        # 用户取消勾选保存后旧规则还在偷偷触发。
+        trigger = {}
         if getattr(self, "combo_trigger_on", None) is not None and self.combo_trigger_on.get():
             try:
                 threshold = float(self.combo_threshold.get() or 0)
             except Exception:
                 threshold = None
-            if threshold is None:
-                messagebox.showinfo("弱网组合", "闭环触发需要一个有效的阈值数字。")
+            if threshold is None or not math.isfinite(threshold) \
+                    or threshold < 0 or threshold > 1000000:
+                messagebox.showinfo("弱网组合", "闭环触发需要一个 0 到 1000000 之间的有效数字。")
                 return
             trigger = {"metric": self.combo_metric.get(), "op": self.combo_op.get(),
                        "threshold": threshold, "action": self.combo_action.get()}

@@ -51,7 +51,7 @@ adb reverse tcp:8899 tcp:8899
 | `*` | `/api/params` | `spec.json` 派生参数规格与 `spec_hash` |
 | `*` | `/api/presets` | 内置场景列表（取 `key` 给 `/api/preset`） |
 | `*` | `/api/upresets` | 用户自定义场景 |
-| `*` | `/api/combos` | 时间轴组合列表 |
+| `*` | `/api/combos` | 时间轴组合列表（每项含 `steps` 与可选 `trigger`；`summary` 末尾带 `｜闭环：<规则>` 说明，与桌面同格式） |
 | `*` | `/api/share/status` | 局域网共享状态；Android 也接受旧路径 `/api/share` |
 | `*` | `/api/share/pin` | 局域网分享 PIN 状态（用于共享，不是控制口鉴权） |
 | `*` | `/api/peers` | 已发现的对端 |
@@ -68,7 +68,7 @@ adb reverse tcp:8899 tcp:8899
 |---|---|---|
 | POST | `/api/preset` | `{"key": "<内置场景 key 或 c:<组合 id>>"}`；只选中，不替用户偷偷开启限速 |
 | POST | `/api/profile` | 自定义参数 JSON；按规格夹上限、忽略未知键，返回 `{"ok":true}` |
-| POST | `/api/combo` | `{"name","loop","steps":[{"key","minutes","seconds"}]}`；引用不存在的场景会 400 |
+| POST | `/api/combo` | `{"name","loop","steps":[{"key","minutes","seconds"}],"trigger?":{"metric":"rtt_ms|loss_hits|fault_count","op":">=|<=","threshold":300,"action":"next|stop"}}`；引用不存在的场景会 400。省略 `trigger`（或传 `null`）保留该组合已有规则；显式传入 `{}` 或非法值则清空规则（不报错），与双端编辑器「取消勾选即清空」一致 |
 | POST | `/api/combo/delete` | `{"id":"..."}`；删当前组合会一起停播并回直连 |
 | POST | `/api/upreset` | `{"name","profile","id?"}`；带 id 为更新，否则新建 |
 | POST | `/api/upreset/del` | `{"id":"..."}` |

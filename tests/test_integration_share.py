@@ -64,6 +64,20 @@ def test_push_combo_roundtrip(tmp_store):
     assert len(rec["combo"]["steps"]) == 2
 
 
+def test_push_carries_closed_loop_trigger(tmp_store):
+    W.G.user_name = "本机"
+    W.G.share_pin = "1234"
+    trigger = {"metric": "rtt_ms", "op": ">=", "threshold": 300,
+               "action": "next", "min_samples": 2}
+    combo, _ = W.upsert_combo("闭环共享", [{"key": "wifi", "minutes": 1}], trigger=trigger)
+    res = run_async(push_to_local({"pin": "1234"}, [], [combo["id"]]))
+    assert res["ok"] is True and res["pending"]
+    # 同一进程里同名组合会进收件箱：正好验证触发规则真的到了共享载荷里
+    rec = next(i for i in W.G.inbox.values() if i.get("kind") == "combo")
+    assert rec["combo"]["trigger"]["metric"] == "rtt_ms"
+    assert rec["combo"]["trigger"]["threshold"] == 300
+
+
 def test_push_rejected_when_pin_mismatch(tmp_store):
     W.G.user_name = "本机"
     W.G.share_pin = "1234"

@@ -12,7 +12,8 @@ def python_sources(root):
 
 
 def packaged_sources(root):
-    return python_sources(root) + ["spec/spec.json", "assets/weaknet.ico", "packaging/WeakNet.spec",
+    return python_sources(root) + ["spec/spec.json", "i18n/glossary.json",
+                                   "assets/weaknet.ico", "packaging/WeakNet.spec",
                                    "product_manifest.py", "tools/build_manifest.py", "tools/gen_exe_version.py"]
 
 

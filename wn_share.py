@@ -199,6 +199,21 @@ def _reap_peers():
 COMBO_SHARE_MARK = "🔀 "          # 推文 / 日志里标出「这是个组合」的前缀
 
 
+def _shared_combo_trigger(raw, name):
+    """共享载荷里的闭环规则：只让 spec 合法的规则跟着组合走。
+
+    空字典是显式的「没有规则」，用来覆盖本地旧规则；None 只表示老入口没提这件事，
+    由 upsert_combo 自行保留。字段不合法时记事件，不静默把死规则送给对端。
+    """
+    if raw is None:
+        return {}
+    t = P.norm_combo_trigger(raw)
+    if t is None:
+        log_event("share", "组合「%s」的闭环规则不合法，共享时已忽略" % name)
+        return {}
+    return t
+
+
 def _inbox_put(rec):
     """收件箱入队并返回 id；满了返回 None（调用方必须给推送方回执）。"""
     if len(G.inbox) >= CF.MAX_INBOX:
@@ -256,6 +271,7 @@ def receive_share(payload, only_inbox=False):
         raw_steps = c.get("steps") if isinstance(c.get("steps"), list) else []
         raw_steps = raw_steps[:MAX_SHARED_STEPS]
         loop = bool(c.get("loop"))
+        trigger = _shared_combo_trigger(c.get("trigger"), name)
         if not only_inbox and P._find_combo_by_name(name) is None:
             steps, dropped_steps = P._resolve_shared_steps(raw_steps)
             if not steps:
@@ -266,7 +282,7 @@ def receive_share(payload, only_inbox=False):
                 log_event("share", "%s 推送的组合「%s」没有一段能落在本机，已丢弃：%s"
                           % (from_name, name, why))
                 continue
-            newc, _all = P.upsert_combo(name, steps, loop)
+            newc, _all = P.upsert_combo(name, steps, loop, trigger=trigger)
             if newc is None:
                 # 引擎再兜一道：归一化后没段可用就不落库（不能收下一支空壳组合）
                 dropped.append({"name": name, "reason": "没有可用的段"})
@@ -278,9 +294,12 @@ def receive_share(payload, only_inbox=False):
             if dropped_steps:
                 log_event("share", "组合「%s」丢掉 %s" % (newc["name"], "、".join(dropped_steps)))
         else:
+            inbox_combo = {"loop": loop, "steps": raw_steps}
+            if trigger:
+                inbox_combo["trigger"] = trigger
             iid = _inbox_put({"from": from_name, "from_id": from_id,
                               "kind": "combo", "name": name,
-                              "combo": {"loop": loop, "steps": raw_steps},
+                              "combo": inbox_combo,
                               "at": time.time()})
             if iid is None:
                 dropped.append({"name": name, "reason": "收件箱已满"})
@@ -322,10 +341,13 @@ def resolve_inbox(iid, action, new_name=None):
             return {"ok": False, "error": "这个组合里没有任何一段在本机可用"}
         G.inbox.pop(iid, None)
         loop = bool(raw.get("loop"))
+        # 收件箱里的组合是对方那一份的完整快照：没带 trigger 就要清掉本地旧规则，
+        # 否则「覆盖」之后旧闭环还在跑，但界面上已经看不到了。
+        trigger = _shared_combo_trigger(raw.get("trigger"), name)
         if action == "rename":
             nm = limit_item_name(new_name) or limit_item_name(
                 "%s（来自 %s）" % (name, item["from"]), "收到的组合")
-            combo, _all = P.upsert_combo(nm, steps, loop)   # 另存 = 新开一条，不动本地那条
+            combo, _all = P.upsert_combo(nm, steps, loop, trigger=trigger)  # 另存 = 新开一条，不动本地那条
             if combo is None:
                 return {"ok": False, "error": "这个组合里没有任何一段在本机可用"}
             log_event("share", "已把 %s 推送的组合另存为「%s」" % (item["from"], combo["name"]))
@@ -333,7 +355,7 @@ def resolve_inbox(iid, action, new_name=None):
                 log_event("share", "组合「%s」丢掉 %s" % (combo["name"], "、".join(dropped)))
             return {"ok": True, "action": "rename", "name": combo["name"], "kind": kind}
         cur = P._find_combo_by_name(name)
-        combo, _all = P.upsert_combo(name, steps, loop, cid=(cur or {}).get("id"))
+        combo, _all = P.upsert_combo(name, steps, loop, cid=(cur or {}).get("id"), trigger=trigger)
         if combo is None:
             # 引擎兜底：不能拿一段都用不上的组合去覆盖本地那支排好的
             return {"ok": False, "error": "这个组合里没有任何一段在本机可用"}
@@ -396,8 +418,12 @@ async def push_to_peer(peer, item_ids, combo_ids=None):
     for cid in (combo_ids or []):
         c = by_cid.get(cid)
         if c:
-            combos.append({"id": c["id"], "name": c["name"], "loop": bool(c.get("loop")),
-                           "steps": P.share_steps(c)})
+            row = {"id": c["id"], "name": c["name"], "loop": bool(c.get("loop")),
+                   "steps": P.share_steps(c)}
+            trigger = _shared_combo_trigger(c.get("trigger"), c["name"])
+            if trigger:
+                row["trigger"] = trigger
+            combos.append(row)
     if not items and not combos:
         return {"ok": False, "error": "没找到要推送的内容"}
     ip = str(peer.get("ip") or "")

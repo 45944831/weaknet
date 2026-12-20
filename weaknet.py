@@ -177,7 +177,7 @@ from wn_preset import (  # noqa: F401
     _norm_user_profile, _preset_files, _resolve_shared_step,  # noqa: F401
     _resolve_shared_steps, _safe_int, _seeded, _share_clean,  # noqa: F401
     _split_sentences, _store_seeded, _unique_name, build_preset_profile,  # noqa: F401
-    build_user_profile, combo_doc_parts, combo_missing_refs,  # noqa: F401
+    build_user_profile, closed_loop_parts, combo_doc_parts, combo_missing_refs,  # noqa: F401
     combo_playable_steps, combo_summary, combos_using_scene, delete_combo,  # noqa: F401
     delete_user_preset, find_combo, find_user_preset, get_combos,  # noqa: F401
     get_user_presets, load_combos, load_user_presets, norm_combo_steps,  # noqa: F401

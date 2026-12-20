@@ -8,8 +8,10 @@
 WeakNet 参数，让 CI 能复现同一类网络体验。
 
 必须说清的两条边界（不粉饰）：
-* 只能拟合 WeakNet 已有的 17 项参数能表达的维度：时延 / 抖动 / 带宽 / 丢包 /
-  断连率。测不出的（TCP 拥塞算法、DNS 解析链路、真实乱序分布）不在范围。
+* 只能拟合 WeakNet 20 项参数里能从测量直接推出的维度：时延 / 抖动 / 带宽 / 丢包。
+  损伤分布参数（`jitter_tail_pct` / `reorder_depth` / `loss_gap_len`）与断连/超时/
+  拒连/DNS 故障比例**不自动拟合**，沿用所选预设原值，需要时手动调整；测不出的
+  （TCP 拥塞算法、DNS 解析链路）不在范围。
 * HAR 的 first-byte / total 时延里含**服务端处理时间**，不完全是网络时延。
   本工具把首包时延当作「RTT 上界」的近似，误差如实输出，让使用者判断可信度。
 
@@ -33,6 +35,7 @@ measure JSON 支持的键（缺哪个就只用剩下的拟合，并标注未拟�
 """
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -69,10 +72,14 @@ def normalize_measure(raw):
     def num(v, key):
         if v is None:
             return None
+        if isinstance(v, bool):
+            raise ValueError("指标 %s 不是数值：%r" % (key, v))
         try:
             x = float(v)
         except (TypeError, ValueError):
             raise ValueError("指标 %s 不是数值：%r" % (key, v))
+        if not math.isfinite(x):
+            raise ValueError("指标 %s 必须是有限数值：%r" % (key, v))
         if x < 0:
             raise ValueError("指标 %s 不能为负：%s" % (key, v))
         return x
@@ -97,7 +104,11 @@ def measure_from_har(path):
     """直接读 HAR：用 wn_har 的指标真源产出 measure（不自己解析 HAR）。"""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import wn_har as HAR
-    entries = HAR.parse_har(path, redact=True)
+    try:
+        entries = HAR.parse_har(path, redact=True)
+    except HAR.HarError as e:
+        # main 只捕获 ValueError/OSError；不转换会让坏 HAR 变成 traceback 而不是退出码 2
+        raise ValueError(str(e)) from None
     m = HAR.metrics(entries)
     return {
         # 首包时延当作 RTT 上界近似（含服务端时间，误差由调用方标注）
@@ -206,7 +217,8 @@ def infer(measure, preset_only=False):
     if m.get("down_kbps") is None:
         warnings.append("未提供吞吐：带宽按所选预设")
     warnings.append("HAR 首包时延含服务端处理时间，作为 RTT 近似；建议用端到端 RTT 测量校准")
-    warnings.append("只拟合 WeakNet 可表达的维度；拥塞/DNS/真实乱序分布不在范围")
+    warnings.append("只拟合时延/抖动/带宽/丢包；拥塞/DNS 与损伤分布参数"
+                    "（jitter_tail_pct/reorder_depth/loss_gap_len）不自动拟合，沿用所选预设")
     return result, warnings
 
 

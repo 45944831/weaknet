@@ -149,13 +149,20 @@ def detail(prof):
                                               prof.get("latency_up_ms", 0)))
     if prof.get("jitter_ms"):
         bits.append("抖动 ±%g ms" % prof["jitter_ms"])
+    if prof.get("jitter_tail_pct"):
+        bits.append("长尾抖动 %g%%" % prof["jitter_tail_pct"])
     if prof.get("reorder_pct"):
-        bits.append("乱序 %g%%" % prof["reorder_pct"])
+        # 乱序深度只在真有乱序时才有意义，和 Android Profile.detail 同口径
+        extra = ("（深度 %g）" % prof["reorder_depth"]
+                 if (prof.get("reorder_depth") or 1) > 1 else "")
+        bits.append("乱序 %g%%%s" % (prof["reorder_pct"], extra))
     up, down = loss_pair(prof)
     if up > 0 or down > 0:
         bits.append(loss_text(prof))
         if (prof.get("loss_burst_len") or 1) > 1:
             bits.append("每次连续 %g 块" % prof["loss_burst_len"])
+        if (prof.get("loss_gap_len") or 0) > 0:
+            bits.append("突发间隔 ≥%g 块" % prof["loss_gap_len"])
         # 卡顿时长只在丢包后生效（模拟 TCP 重传等待），单独列出来没意义
         if prof.get("stall_ms"):
             bits.append("丢包后停顿 %g ms" % prof["stall_ms"])

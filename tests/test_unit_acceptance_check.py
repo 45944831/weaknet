@@ -219,3 +219,15 @@ def test_main_junit_exit_code_matches_verdict(capsys, tmp_path):
 def test_junit_and_json_are_mutually_exclusive():
     with pytest.raises(SystemExit):
         AC.main(["--snapshot", "x.json", "--junit", "--json", "--assert", "a>=1"])
+
+
+def test_parse_rule_supports_scientific_and_rejects_non_finite_measure():
+    assert AC.parse_rule("x>=1e3")["value"] == 1000.0
+    with pytest.raises(AC.CheckError, match="有限"):
+        AC.parse_rule("x>=1e999")
+    with pytest.raises(AC.CheckError, match="有限"):
+        AC.resolve_metric("x", {}, {"x": float("nan")})
+    snap = _snapshot()
+    snap["session"]["faults"] = "bad"
+    assert AC.resolve_metric("data_valid", snap, {}) == 1
+    assert AC.resolve_metric("fault_rate", snap, {}) == 0.0

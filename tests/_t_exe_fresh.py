@@ -165,6 +165,18 @@ def main():
     except (KeyError, ValueError) as exc:
         print("FAIL  EXE 缺少有效构建清单: %s" % exc)
         bad += 1
+    # 术语表是数据文件，不进 PYZ：必须确认它真的在 CArchive 里且内容与仓库一致，
+    # 否则 WEAKNET_LANG=en 在 EXE 中会静默读不到表、全部回退中文。
+    gloss_entry = next((e for name, e in entries.items()
+                        if name.replace("\\", "/") == "i18n/glossary.json"), None)
+    if gloss_entry is None:
+        print("FAIL  EXE 内没有 i18n/glossary.json（WEAKNET_LANG=en 会静默失效）")
+        bad += 1
+    elif read_entry(data, gloss_entry) != (Path(ROOT) / "i18n" / "glossary.json").read_bytes():
+        print("FAIL  EXE 内 i18n/glossary.json 与仓库内容不一致")
+        bad += 1
+    else:
+        print("PASS  EXE 内含 i18n/glossary.json（多语言术语表已打包且内容一致）")
     if bad:
         return 1
     print("PASS  EXE 内嵌产品代码（%d 个模块）与当前源码语义完全一致"

@@ -69,6 +69,18 @@ def test_combo_doc_is_composed_from_spec():
     assert tips == combo["tips"]
 
 
+def test_closed_loop_note_text_comes_from_spec():
+    """闭环说明必须从 spec 派生，桌面说明窗与控件旁提示共用它。
+
+    新增能力若没有界面文案，用户只看见 rtt_ms / next 这类陌生控件。
+    """
+    cl = load_spec()["closed_loop"]
+    intro, tips = W.closed_loop_parts()
+    assert intro == cl["intro"]
+    assert tips == cl["tips"]
+    assert intro and tips  # spec 必须真的写了文案，不能是空串蒙混过关
+
+
 def test_limits_and_share_constants_match_spec():
     spec = load_spec()
     assert (W.SHARE_VER, W.PIN_LEN, W.MAX_INBOX, W.MAX_SHARED_STEPS) == \
@@ -92,3 +104,12 @@ def test_profile_java_has_no_second_copy_of_data():
     assert "电梯" not in src
     assert "Wi-Fi 良好" not in src
     assert "PARAM_NOTES.put" not in src
+
+
+def test_android_ui_parameter_count_follows_specgen():
+    """界面提示的参数数量必须来自 SpecGen，不能写死旧值（20 项后仍写 17 会误导用户）。"""
+    mp = (ROOT / "android/src/com/weaknet/app/MainPanels.java").read_text(encoding="utf-8")
+    assert "SpecGen.PARAM_KEYS.length" in mp
+    assert "17 项参数" not in mp and "17 个参数" not in mp
+    ps = (ROOT / "android/src/com/weaknet/app/ParamSheet.java").read_text(encoding="utf-8")
+    assert "17 个参数" not in ps

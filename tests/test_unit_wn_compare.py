@@ -55,3 +55,10 @@ def test_main_writes_outputs_and_bad_input(tmp_path, capsys):
     assert json.loads(Path(meas).read_text(encoding="utf-8"))["delta_session.down"] == 200
     assert CP.main(["--a", pa, "--b", str(tmp_path / "missing.json")]) == 2
     assert "对比错误" in capsys.readouterr().err
+
+
+def test_normalize_rejects_non_object_measures_and_non_finite():
+    with pytest.raises(CP.CompareError, match="外部测量"):
+        CP.normalize(_snap(10, 1000), ["not", "a", "dict"])
+    a = CP.normalize(_snap(10, 1000), {"bad": "nan", "ok": 2, "flag": True})
+    assert a["ok"] == 2.0 and "bad" not in a and "flag" not in a

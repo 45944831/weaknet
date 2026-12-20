@@ -69,13 +69,29 @@ def file_transaction(path, timeout=15):
     nested = key in held
     try:
         if not nested:
-            Path(key).parent.mkdir(parents=True, exist_ok=True)
-            stream = open(key, "a+b")
-            stream.seek(0, os.SEEK_END)
-            if stream.tell() == 0:
-                stream.write(b"0")
-                stream.flush()
             deadline = time.monotonic() + timeout
+            # Windows 上多进程同时创建/打开同一个锁文件时，open 会偶发
+            # PermissionError（共享冲突/安全软件扫描），不能只在加锁循环里重试：
+            # 打开失败同样要按 timeout 重试，否则并发事务会随机抛错。
+            while True:
+                try:
+                    Path(key).parent.mkdir(parents=True, exist_ok=True)
+                    stream = open(key, "a+b")
+                    stream.seek(0, os.SEEK_END)
+                    if stream.tell() == 0:
+                        stream.write(b"0")
+                        stream.flush()
+                    break
+                except OSError:
+                    if stream is not None:
+                        try:
+                            stream.close()
+                        except OSError:
+                            pass
+                        stream = None
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("其他实例正在操作接管记录") from None
+                    time.sleep(0.05)
             while True:
                 try:
                     stream.seek(0)

@@ -22,7 +22,7 @@ py -3 tools/check_all.py --layer all --skip-mutation  # 全部可自动层
 | `mutation` | `_t_mutation --min-score 85`（112 变异体，约 6~7 分钟） | 慢，可 `--skip-mutation`，但夜间与发版 job 必跑 |
 | `perf` | `pytest -m perf`（相对 runner 基线的带宽/时延判定） | 需基线文件 + 同机指纹；受噪声影响，CI 都不做 PR 阻断，不进 all |
 | `release` | `_t_release` 离线 R+L；`--online` 联网 A；`--strict` 发布强校验 | GITHUB_TOKEN + 网络 + 已发版；联网/strict 默认 SKIP |
-| `device` | APK TUN / 手机代理 / 控制接口 / USB / 七相位 / 浸泡 24h / 真休眠 | ANDROID_SERIAL + adb + 人工；只列命令，不假装跑过 |
+| `device` | APK TUN / 手机代理 / 控制接口 / USB / 七相位 / 闭环真流量跳段 / 浸泡 24h / 真休眠 | ANDROID_SERIAL + adb + 人工；只列命令，不假装跑过 |
 
 > `--layer all` = local + java + artifact + mutation + release，不含 perf 与 device
 > （前者需基线、后者需真机人工，都显式单独跑）。
@@ -91,9 +91,9 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 `report_gen.py` 等），排除 `tests/` 与 `tools/`。不排除的话测试代码自己
 覆盖自己，总数会从 60% 虚高到 72%，看不出真正的盲区。
 
-**当前实测（2026-12-18 产品缺口第一批 + 复查补漏后）：生产模块 94%（94.25%）**（含分支，
-9949 语句 / 500 缺失 + 3050 分支 / 216 半分支，1763 passed / 2 skipped / 24 deselected；
-全量运行另有 1 个已知时序 flake `test_repair_store` 并发事务，单独复跑 4 passed）。
+**当前实测（2026-12-20 第五轮从零复查修复后）：生产模块 94%（94.26%）**（含分支，
+10247 语句 / 519 缺失 + 3168 分支 / 225 半分支，1837 passed / 2 skipped / 24 deselected；
+期望来源 136 模块 / 4141 断言 / 22 镜像；`local` 层 17/17）。
 历史基线：2026-12-09 为 92.11%（1366 passed），拆分后 92.32%（1398 passed），
 2026-12-11 补测后为 92.70%（8206 语句 / 1411 passed），2026-12-12 为 93%（1426 passed），
 2026-12-14 v1.1.29 为 92.56%（1460 passed），2026-12-16 v1.1.30 为 92.52%（1477 passed），
@@ -109,13 +109,19 @@ usb 89→91%）后为 94.70%（1709 passed；期望来源 127 模块 / 3822 断�
 直驱 Tk 视图路径）；再落地产品缺口第一批（CI 自动化 / 报告 HTML+CSV / 画像反推）
 新增 4 个测试文件后为 94.24%（1762 passed；期望来源 136 模块 / 3993 断言 / 22 镜像）；
 2026-12-18 复查补漏（GUI 导出 HTML/CSV 入口 + 画像输出可下发结构，+2 条断言）后为
-94.25%（1763 passed + 1 已知 flake；136 模块 / 4006 断言 / 22 镜像）。
-CI 的 `unit-tests` job 用 `--cov-fail-under=94` 防倒退；当前 94.25% 余量约 0.25 个点。
+94.25%（1763 passed + 1 已知 flake；136 模块 / 4006 断言 / 22 镜像）；
+2026-12-18 晚损伤分布 + 闭环触发后为 94.02%（136 模块 / 4070 断言）；
+2026-12-19 界面说明 + 两轮从零复查修复后为 94.09%（1816 passed；136 模块 / 4095 断言 / 22 镜像）；
+第三轮全版本复查（修 SVG 转义、打包术语表、Android 动态参数数、两条概率性丢包断言）后
+为 94.09%（1818 passed；136 模块 / 4105 断言 / 22 镜像）；
+2026-12-20 第五轮从零复查（并发锁重试、双端闭环阈值 NaN、CSV 原值、规则校验、CLI 坏输入防御、
+长尾抖动文案对齐）后为 94.26%（1837 passed；136 模块 / 4141 断言 / 22 镜像）。
+CI 的 `unit-tests` job 用 `--cov-fail-under=94` 防倒退；当前 94.26% 余量约 0.26 个点。
 
 > **拆分后模块基准变了，别再按旧文件名读这张表。** `weaknet.py` 已从整块引擎降为
 > **440 行门面**，业务分散到 28 个 `wn_*.py`。当前覆盖率较低的模块是
-> `gui/notes.py` 87%、`gui/share.py` 92%、`gui/usb.py` 91%、`weaknet.py` 89%、
-> `weaknet_gui.py` 90%、`gui/leftcol.py` 91%，其余未满 100% 的模块都在 92% 以上
+> `wn_client.py` 86%、`gui/actionbar.py` 87%、`gui/rules.py` 87%、`gui/notes.py` 88%、
+> `weaknet.py` 89%、`weaknet_gui.py` 89%、`wn_tun.py` 90%，其余未满 100% 的模块都在 91% 以上
 > （`usb_phone.py` / `usb_transport.py` / `gui/theme.py` / `wn_session.py` /
 > `wn_identity.py` / `update_check.py` 等 20 个文件已 100%）。剩余缺口多是
 > **真机 adb / 真窗口几何 / 防御性 except 兜底**，硬补会引入脆弱测试（断言打在
@@ -431,7 +437,8 @@ android/sdk/cmdline-tools/latest/bin/lint.bat \
 | 场景 | 入口 |
 |---|---|
 | 参数采集七相位（限速/时延/MTU/前提/完整性/资源） | `tests/_t_20261116_param.py all --rounds 3` |
-| 时延专项复核（curl 精确计时 + 线性拟合） | `tests/_t_delay_curl_verify.py` |
+| 闭环真实流量跳段（EXE + APK，丢包命中触发提前切段） | `tests/_t_closed_loop_live.py` |
+| 时延专项复核（curl 精确计时 + 带截距线性拟合） | `tests/_t_delay_curl_verify.py` |
 | APK TUN 数据面（透明转发、限速、丢包） | `tests/_t_apk_tun_real.py` |
 | APK 边界（拒连、黑洞、超 int 参数） | `tests/_t_apk_edge.py` |
 | Windows 全功能 | `tests/_t_win_full.py` |
@@ -508,8 +515,8 @@ py -3 -m pytest -m device tests/test_device_usb.py -q   # 电脑侧把手机接�
 约定：
 - 真机脚本必须在**VPN 已授权、`tun0` 已建立**后跑，否则流量绕过 TUN，
   限速/时延全部失真（表现是「稳态采样 0 个点、速率等于直连」）。
-- 脚本会自己重建 `adb forward tcp:18899 tcp:8899`；设备后台冻结时先
-  `adb shell am start -n com.weaknet.app/.MainActivity` 再跑。
+- 脚本多数会自己重建 `adb forward tcp:18899 tcp:8899`（`_t_apk_tun_real.py` 不会，需先手工建）；
+  设备后台冻结时先 `adb shell am start -n com.weaknet.app/.MainActivity` 再跑。
 - `tests/_t_apk_stab.py`（并发 / 长稳）依赖 `tests/_svc_all.py` 常驻提供
   9126 下载源；服务没起会**立即以退出码 2 报错**，不再让每个探针挂到
   100s 超时后伪装成数据面故障。启动方式：`python tests/_svc_all.py`。

@@ -59,6 +59,8 @@ def test_render_gantt_has_lanes_markers_and_escaping():
     svg = TL.render_gantt(ev)
     assert svg.startswith("<svg") and svg.endswith("</svg>")
     assert "config" in svg and "connect" in svg and "reject" in svg
+    # 背景矩形必须输出合法的 100%（回归：字面量未走 % 格式化时曾输出 100%%）
+    assert 'width="100%"' in svg and "%%" not in svg
     assert svg.count("<circle") == 4, "每条事件都应是时间轴上的一个标记"
     assert "10:00:00" in svg and "10:01:05" in svg
     # 消息里的尖括号必须转义，否则会破坏 SVG 结构

@@ -9,6 +9,7 @@ JSON，让「回归幅度」也能进 CI 判定。
 """
 import argparse
 import json
+import math
 import sys
 
 KEYS = ("session.total", "session.up", "session.down", "session.elapsed",
@@ -41,13 +42,18 @@ def _dig(obj, path):
 
 
 def _num(v):
-    try:
-        return float(v)
-    except (TypeError, ValueError):
+    if isinstance(v, bool):
         return None
+    try:
+        n = float(v)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return n if math.isfinite(n) else None
 
 
 def normalize(snapshot, measures=None):
+    if measures is not None and not isinstance(measures, dict):
+        raise CompareError("外部测量必须是 JSON 对象")
     out = {}
     for key in KEYS:
         val = _num(_dig(snapshot, key))

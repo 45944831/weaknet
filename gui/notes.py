@@ -18,14 +18,14 @@ class NotesMixin:
         """参数名后面的「！」小入口。
 
         刻意做得不显眼：无边框、无底色（和卡片同色）、灰色字，只有鼠标移上去
-        才变蓝。参数区本来就密，17 个带边框的按钮会把参数名淹掉；但也不能
+        才变蓝。参数区本来就密，每个参数配一个带边框的按钮会把参数名淹掉；但也不能
         做成「只有悬停才出现」—— 那样用键盘或第一次用的人根本不知道有这东西。
 
         gap：按钮右侧补的空白，由调用方按名字实际宽度算，用来把各行的数字框
         顶到同一列（见 _build_custom）。
 
         用 Button 而不是可点的 Label：Button 自带按下反馈。takefocus=0 是为了
-        不让 Tab 顺序被 17 个「！」打断（调参数时按 Tab 应该直接跳下一个数字框）。
+        不让 Tab 顺序被一排「！」打断（调参数时按 Tab 应该直接跳下一个数字框）。
         """
         b = tk.Button(parent, text="！", font=FONT,
                       bg=CARD, fg=MUTED, relief="flat", bd=0,
@@ -406,7 +406,18 @@ class NotesMixin:
             txt.insert("end", "怎么排：" + ex["steps"] + "\n", "param")
             txt.insert("end", ex["effect"] + "\n", "note")
 
-        # ---- 4. 提醒 ----
+        # ---- 4. 闭环触发 ----
+        # 文案来自 spec.closed_loop（与 Android CL_INTRO/CL_TIPS 同一真值源）。
+        # 这是新增能力，不写在说明窗里用户就只看见组合编辑器那排陌生控件。
+        cl_intro, cl_tips = W.closed_loop_parts()
+        if cl_intro:
+            txt.insert("end", "闭环触发（按实测结果自动换段）\n", "cat")
+            for line in cl_intro.split("\n"):
+                txt.insert("end", line + "\n", "note")
+            for tip in cl_tips:
+                txt.insert("end", "· " + tip + "\n", "tip")
+
+        # ---- 5. 提醒 ----
         txt.insert("end", "注意\n", "cat")
         for tip in tips:
             txt.insert("end", "· " + tip + "\n", "tip")

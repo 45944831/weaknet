@@ -8,6 +8,7 @@ wn_proc(进程反查)/wn_data(数据面)/wn_http(目标校验与中继)/wn_spec(
 """
 import asyncio
 import random
+import time
 import urllib.parse
 
 import wn_state as S
@@ -150,9 +151,16 @@ async def _proxy_connect_tunnel(ctx, reader, writer, target, prof):
         except Exception:
             pass
         return False
+    # HTTPS（CONNECT）没有明文响应头可读，闭环 RTT 只能取「CONNECT 请求到达
+    # → 上游建连完成」这段实测耗时。与 HTTP 段的「请求→响应头」一样是请求侧
+    # 实际等待时间，避免开了闭环后绝大多数 HTTPS 流量一条样本都采不到。
+    rtt_start = time.monotonic()
     conn = await _open_upstream(writer, host, port, label)
     if conn is None:
         return False
+    if not ctx.fixed:
+        _rtt_now = time.monotonic()
+        G.rtt_samples.append((_rtt_now, (_rtt_now - rtt_start) * 1000.0))
     s_reader, s_writer = conn
     ctx.register(writer)
     ctx.register(s_writer)

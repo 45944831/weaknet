@@ -6,6 +6,7 @@ root = Path(SPEC).resolve().parent.parent
 a = Analysis(
     [str(root / 'weaknet_gui.py')], pathex=[str(root)], binaries=[],
     datas=[(str(root / 'spec/spec.json'), 'spec'),
+           (str(root / 'i18n/glossary.json'), 'i18n'),
            (str(root / '_build_gui/source_manifest.json'), '.')],
     # wn_client 是给 CI/脚本用的 SDK，GUI 不 import 它，但根目录 *.py 按约定
     # 都是产品运行时代码（product_manifest.python_sources 会登记），

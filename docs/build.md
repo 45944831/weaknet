@@ -57,18 +57,22 @@ bash build.sh
 ```bash
 # --add-data 不可省：缺 spec/spec.json 时 EXE 启动即抛「规格文件读取失败」。
 # 分隔符按平台写：Windows 分号，Linux/macOS 冒号（spec/spec.json:spec）。
+# 正式包请用下方 packaging/WeakNet.spec；手工命令至少补上 glossary 与 wn_client，
+# 否则英文界面静默回退中文、_t_exe_fresh 会报 EXE 内没有 wn_client 模块。
 python -m PyInstaller --onefile --windowed --clean --noconfirm --name WeakNet \
-  --icon assets/weaknet.ico --add-data "spec/spec.json;spec" \
+  --icon assets/weaknet.ico \
+  --add-data "spec/spec.json;spec" --add-data "i18n/glossary.json;i18n" \
+  --hidden-import wn_client \
   --distpath . --workpath _build_gui --specpath . weaknet_gui.py
 ```
 
 > 坑：PyInstaller 的 `--icon` 相对路径是相对 spec 所在目录（`--specpath`）解析的。
 > 这里让 spec 生成在仓库根目录（`--specpath .`），图标就能写 `assets/weaknet.ico`；
 > 不要写死绝对路径，否则换盘符 / 换机器就打包失败。
-> 网页控制台已下线，`--add-data` 现在只用于把 `spec/spec.json` 打进包。
+> 网页控制台已下线，`--add-data` 现在用于把 `spec/spec.json` 与 `i18n/glossary.json` 打进包。
 
 本地验收包统一使用仓库内的 `packaging/WeakNet.spec`。这份 spec 从自身位置定位项目，
-包含 spec、版本资源和源码构建清单，不依赖被忽略目录内手工维护的旧 spec：
+包含 spec、术语表、版本资源和源码构建清单，不依赖被忽略目录内手工维护的旧 spec：
 
 ```bash
 python tools/gen_exe_version.py          # 升版本后先刷新版本资源
@@ -81,7 +85,7 @@ python tests/_t_exe_behavior.py
 
 > 传 `.spec` 时不能再加 `--specpath`（PyInstaller 会报 `makespec options not valid`）。
 
-`product_manifest.py` 是产品输入清单：覆盖根目录产品 Python、递归 GUI、spec、图标及构建输入；
+`product_manifest.py` 是产品输入清单：覆盖根目录产品 Python、递归 GUI、spec、术语表、图标及构建输入；
 排除本地设置、用户预设、测试输出和签名秘密。EXE 内嵌 `source_manifest.json`，APK 内嵌
 `assets/source_manifest.json`，两者均保存逐文件 SHA-256、聚合指纹和构建环境。
 Android 脚本自动生成清单；其签名仍使用原有本地 keystore。

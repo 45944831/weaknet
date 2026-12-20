@@ -129,8 +129,15 @@ def start_exe(tmp):
 def stop_exe(proc):
     if proc is None:
         return
+    # onefile 引导进程退出后实体进程可能成孤儿：单杀 proc.pid 会留残骸，
+    # 后面的 artifact 门禁和重复对拍都会撞端口。Windows 上按进程树杀。
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                           capture_output=True, timeout=20)
+        except Exception:
+            pass
     try:
-        proc.terminate()
         proc.wait(timeout=10)
     except Exception:
         try:
@@ -331,6 +338,14 @@ def case_closed_loop_combo(win, apk):
         isinstance(wt, dict) and isinstance(at, dict)
         and all(wt.get(k) == at.get(k) == trig[k] for k in keys),
         "win=%r apk=%r" % (wt, at))
+    wsum = next((c.get("summary") for c in (wl.get("combos") or wl.get("items") or [])
+                 if c.get("name") == name), "")
+    asum = next((c.get("summary") for c in (al.get("combos") or al.get("items") or [])
+                 if c.get("name") == name), "")
+    rec("C3 摘要两端都带同格式闭环规则",
+        str(wsum).endswith("｜闭环：丢包次数 >= 3.0 → 停止")
+        and str(asum).endswith("｜闭环：丢包次数 >= 3.0 → 停止"),
+        "win=%r apk=%r" % (wsum, asum))
     if isinstance(w, dict) and w.get("id"):
         win.request("POST", "/api/combo/delete", {"id": w["id"]})
     if isinstance(a, dict) and a.get("id"):

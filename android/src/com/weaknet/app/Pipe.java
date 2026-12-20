@@ -47,7 +47,6 @@ public class Pipe {
                 // 方向项为 0 时沿用总丢包率（与桌面端 loss_rate 同一口径）。
                 if (loss.hit(up ? cur.lossRateUp() : cur.lossRateDown(), cur.lossBurstLen, WeakNet.I.profileGen, cur.lossGapLen)) {
                     WeakNet.I.recordLossHit();
-                    WeakNet.I.recordLossHit();
                     Thread.sleep((long) (cur.stallMs * (0.5 + Math.random())));
                 }
                 final boolean reorder = cur.reorderPct > 0

@@ -133,6 +133,8 @@ CONDITIONAL = {
 DEVICE_MANUAL = [
     # 真实 EXE ↔ 真实 APK 的跨端行为语义对拍（复审 06/07/08 那类契约/规格层测不出的漂移）
     ("跨端行为语义对拍", "py -3 tests/_t_behavior_parity.py", "ANDROID_SERIAL + adb + 重打的 EXE"),
+    # 闭环触发的真实流量全链路：控制口落库/回读之外的「真的跳段」验证
+    ("闭环真流量跳段", "py -3 tests/_t_closed_loop_live.py", "ANDROID_SERIAL + adb + 重打的 EXE"),
     # 上一版 ↔ 当前版 EXE 的既有能力不退化对照（锁「被改掉的旧能力」）
     ("双版本行为对照", "py -3 tests/_t_dual_version.py --old <旧版EXE> --new WeakNet.exe",
      "需保留上一版 EXE 包体"),

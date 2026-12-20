@@ -7,6 +7,7 @@
 
 日志同理：按行解析是排查的前提，一条事件被拆成两行就等于丢了类型字段。
 """
+import re
 import time
 from datetime import datetime
 
@@ -73,15 +74,22 @@ def test_pipe_in_cell_does_not_break_table():
     """单元格里的 `|` 若没转义，会把一行拆成多列。"""
     p = _payload(events=[{"seq": 1, "t": "10:00:00", "type": "note",
                           "msg": "a|b|c"}])
+    p["profile"]["name"] = "场景|甲|乙"
     md = R.build(p, param_specs=W.PARAM_SPECS, param_notes=W.PARAM_NOTES,
                  generated_at="2026-12-04 10:00:00")
-    # 找到事件表那一行，列数必须与表头一致
-    lines = [ln for ln in md.splitlines() if ln.startswith("|") and "a" in ln]
-    assert lines, md[-2000:]
+    # 场景名会进「测试概况」表格单元格：`|` 必须转义成 `\|`，
+    # 否则一行会被拆成多列。注意不要用「任意含 a 的表格行」来定位——
+    # 之前规格哈希恰好含 a，测试靠这个假命中通过，实际没验证任何单元格。
+    lines = [ln for ln in md.splitlines()
+             if ln.startswith("|") and "场景\\|甲\\|乙" in ln]
+    assert lines, md[:2000]
     for ln in lines:
-        if "a|b|c" in ln or "a\\|b" in ln:
-            # 转义后 `|` 前面必须有反斜杠，否则会被当分隔符
-            assert "a\\|b" in ln or ln.count("|") <= 8, ln
+        cells = re.split(r"(?<!\\)\|", ln.strip())[1:-1]
+        assert len(cells) == 2, ln
+    # 事件列表里的 `|` 也要转义，不能原样留成 Markdown 表格分隔符
+    assert "a\\|b\\|c" in md
+    html = _render(md)
+    assert "场景|甲|乙" in html
 
 
 def test_empty_run_report_renders_without_broken_layout():

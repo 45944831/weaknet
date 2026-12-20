@@ -50,8 +50,13 @@ def check(glossary, spec):
 
 
 def csv_text(glossary):
+    if not isinstance(glossary, dict):
+        raise ValueError("术语表必须是 JSON 对象")
+    terms = glossary.get("terms")
+    if not isinstance(terms, dict):
+        raise ValueError("术语表缺少 terms 对象")
     out = ["zh-CN,en"]
-    for zh, en in sorted(glossary.get("terms", {}).items()):
+    for zh, en in sorted(terms.items()):
         out.append('"%s","%s"' % (str(zh).replace('"', '""'), str(en).replace('"', '""')))
     return "\n".join(out)
 

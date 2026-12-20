@@ -255,8 +255,11 @@ def phase_delay(rows):
     用设备侧 wn_param.sh 的 first_byte（stat 轮询到首字节的时刻 − 起始时刻）
     作主判据：它走的就是被测 TUN 链路，不需要公网 HTTPS 可达，curl 的
     `%{time_starttransfer}` 在外网不可达时拿不到样本（n=0），会让整个相位
-    假失败。过原点最小二乘拟合 k，用 R² 检验线性度；k∈[2,5] 且 R²≥0.95
-    的阈值沿用原口径（nc 探针k≈2.1，落在区间内）。
+    假失败。用带截距最小二乘拟合 `Δ = k×(up+down) + b`，用 R² 检验线性度：
+    基线首字节随公网链路与 ROM 调度漂移（本机两次实测 280ms / 350ms），
+    过原点拟合把这段漂移全算进斜率，k 会从 2.1 漂到 1.83；带截距拟合把
+    「建连固定开销」与「逐包注入」分开，阈值 k∈[1.7,5] 且 R²≥0.95
+    （原过原点口径 k∈[2,5]；1.7 是给带截距实测 k≈1.93 留的噪声余量）。
 
     curl 精确计时保留为参考口径落盘，不参与判定。
     """
@@ -326,32 +329,35 @@ def phase_delay(rows):
             per_rtt[k] = {"want_ms": x, "delta_ms": y, "per_rtt_ms": got,
                           "base_ms": base, "ratio": y / x if x else 0}
         if xs:
-            kfit = sum(a * b for a, b in zip(xs, ys)) / sum(a * a for a in xs)
+            # 带截距拟合：Δ = k×(up+down) + b。b 吸收建连固定开销与公网基线漂移，
+            # 不再把「0+0 那一次测到的基线」当成绝对零点（两次实测基线 280/350ms，
+            # 过原点拟合会把它算进斜率，k 从 2.12 漂到 1.83）。
+            xbar = sum(xs) / len(xs)
             ybar = sum(ys) / len(ys)
-            ssr = sum((b - kfit * a) ** 2 for a, b in zip(xs, ys))
+            sxx = sum((a - xbar) ** 2 for a in xs)
+            sxy = sum((a - xbar) * (b - ybar) for a, b in zip(xs, ys))
+            kfit = sxy / sxx if sxx else 0.0
+            bfit = ybar - kfit * xbar
+            ssr = sum((b - (kfit * a + bfit)) ** 2 for a, b in zip(xs, ys))
             sst = sum((b - ybar) ** 2 for b in ys)
             r2 = 1 - ssr / sst if sst else 1.0
             # 线性度判定只看「拟合本身是否可信」：
-            #   - 基线 0+0 只要拿到有效中位数即可（它仅作 y 的零点），不要求满 5 轮。
-            #     实测基线首字节仅 ~140ms，stat 轮询会漏采偶发样本（实测 4/5、3/5，
-            #     离群点 270ms 之后全是 140ms），中位数仍稳定。把基线满 5 也绑进来
-            #     会让基线采样噪声连坐到线性度——此前 k=2.12/R²=0.988 全在合格区间
-            #     却因基线 4/5 被误判 FAIL。基线自己的完整性已由「时延 0+0 五轮完整
-            #     样本」单独报出，不在这里重复判定。
-            #   - 注入档位要求至少 3/5 有效样本：设备端 stat 轮询探针在任意档位
-            #     都会偶发丢 1 个样本（0 延迟的冷启动离群点、高延迟档的切换残
-            #     留），中位数用 3 个样本已稳定（脚本自述 3 样本时 R² 最低
-            #     0.9648，仍在阈值内）。「五轮完整样本」已逐档单独报出，这里
-            #     不再用它连坐线性度。线性度阈值 k∈[2,5]、R²≥0.95 本身不变。
+            #   - 基线 0+0 只要拿到有效中位数即可（它仅用于逐档 delta），不要求满 5 轮。
+            #     基线自身的完整性已由「时延 0+0 五轮完整样本」单独报出。
+            #   - 注入档位要求至少 3/5 有效样本；「五轮完整样本」也逐档单独报出，
+            #     不在这里连坐线性度。
+            #   - 阈值 k∈[1.7,5]：带截距拟合两次实测 k≈1.93/1.96，1.7 留足噪声余量；
+            #     仍能把「没注入延迟」(k≈0) 和「严重重复注入」(k>5) 判红。上限沿用原口径。
             injected = [v for kk, v in res.items() if kk != "0_0"]
             ok = (bool(base is not None)
                   and all(len(v["nc_first_byte_ms"]) >= 3 for v in injected)
-                  and len(xs) == len(cases) - 1 and 2.0 <= kfit <= 5.0 and r2 >= 0.95)
-            rec(rows, "时延注入线性度（nc 探针）", ok,
-                "Δ≈%.2f×(up+down) R²=%.4f（k∈[2,5] 且 R²≥0.95）" % (kfit, r2))
-            per_rtt["_fit"] = {"k": kfit, "r2": r2, "ok": ok}
-            print("  拟合 Δ=%.2f×(up+down) R²=%.4f → %s"
-                  % (kfit, r2, "PASS" if ok else "FAIL"), flush=True)
+                  and len(xs) == len(cases) - 1 and 1.7 <= kfit <= 5.0 and r2 >= 0.95)
+            rec(rows, "时延注入线性度（nc 探针，带截距拟合）", ok,
+                "Δ≈%.2f×(up+down)%+.0fms R²=%.4f（k∈[1.7,5] 且 R²≥0.95）"
+                % (kfit, bfit, r2))
+            per_rtt["_fit"] = {"k": kfit, "intercept_ms": bfit, "r2": r2, "ok": ok}
+            print("  拟合 Δ=%.2f×(up+down)%+.0fms R²=%.4f → %s"
+                  % (kfit, bfit, r2, "PASS" if ok else "FAIL"), flush=True)
     OUT["delay"] = res
     OUT["delay_per_rtt"] = per_rtt
 

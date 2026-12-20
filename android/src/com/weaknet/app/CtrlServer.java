@@ -643,9 +643,14 @@ public class CtrlServer implements Runnable {
                             steps.add(s);
                         }
                     }
-                    MyCombos.Trigger trig = MyCombos.Trigger.from(o.optJSONObject("trigger"));
+                    // 与桌面 /api/combo 同语义：省略或 null 保留已有规则；
+                    // 显式给出 trigger（含 {} 或非法值）则以本次为准，非法/空即清空
+                    boolean hasTrig = o.has("trigger") && !o.isNull("trigger");
+                    MyCombos.Trigger trig = hasTrig
+                            ? MyCombos.Trigger.from(o.optJSONObject("trigger")) : null;
                     MyCombos.Item it = MyCombos.save(
-                            o.optString("id", null), o.optString("name", ""), loop, steps, trig);
+                            o.optString("id", null), o.optString("name", ""), loop, steps,
+                            trig, hasTrig);
                     if (it == null) {
                         // 一段都留不下：不当成保存成功，否则调用方会以为库里多了一支空组合
                         respond(400, JSON_CT,

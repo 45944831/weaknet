@@ -9,6 +9,7 @@ URL 默认脱敏（复用 report_gen 的 IPv4/IPv6 掩码），避免把访问�
 """
 import argparse
 import json
+import math
 import os
 import sys
 from datetime import datetime
@@ -24,10 +25,13 @@ class HarError(Exception):
 
 
 def _num(v, default=0.0):
-    try:
-        return float(v)
-    except (TypeError, ValueError):
+    if isinstance(v, bool):
         return default
+    try:
+        n = float(v)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return n if math.isfinite(n) else default
 
 
 def parse_har(path, redact=True):
@@ -36,16 +40,19 @@ def parse_har(path, redact=True):
             data = json.load(f)
     except (OSError, UnicodeDecodeError, ValueError) as e:
         raise HarError("读取 HAR 失败：%s" % e)
-    entries = (data.get("log") or {}).get("entries") if isinstance(data, dict) else None
+    log_obj = data.get("log") if isinstance(data, dict) else None
+    entries = log_obj.get("entries") if isinstance(log_obj, dict) else None
     if not isinstance(entries, list) or not entries:
         raise HarError("HAR 里没有 entries")
     out = []
     for e in entries:
         if not isinstance(e, dict):
             continue
-        req = e.get("request") or {}
-        resp = e.get("response") or {}
-        timings = e.get("timings") or {}
+        # HAR 是对端/第三方工具产出的外部文件：request/response/timings 都可能是
+        # 字符串或数组。直接 .get 会 AttributeError 崩掉整个导入，按空对象处理。
+        req = e.get("request") if isinstance(e.get("request"), dict) else {}
+        resp = e.get("response") if isinstance(e.get("response"), dict) else {}
+        timings = e.get("timings") if isinstance(e.get("timings"), dict) else {}
         url = str(req.get("url") or "")
         out.append({
             "started": str(e.get("startedDateTime") or ""),

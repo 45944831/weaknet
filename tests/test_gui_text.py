@@ -171,3 +171,24 @@ def test_detail_lists_jitter_and_burst_only_with_loss():
     no_loss = detail({"jitter_ms": 5})
     assert "抖动 ±5 ms" in no_loss
     assert "每次连续" not in no_loss
+
+
+def test_detail_shows_distribution_params_like_android():
+    """新增的三项只改分布不改总量，但用户在详情里必须看得见。
+
+    Android Profile.detail 已逐项列出；桌面端漏掉会让同一份参数在两端
+    的「场景说明」长得不一样，配了却看不见。文案与 Android 对齐。
+    """
+    d = detail({
+        "jitter_tail_pct": 8, "reorder_pct": 2, "reorder_depth": 3,
+        "loss_pct": 4, "loss_burst_len": 2, "loss_gap_len": 6,
+    })
+    assert "长尾抖动 8%" in d
+    assert "乱序 2%（深度 3）" in d
+    assert "突发间隔 ≥6 块" in d
+
+    # 深度/间隔是修饰项：没有乱序/丢包时不能凭空出现
+    plain = detail({"jitter_ms": 5})
+    assert "深度" not in plain
+    assert "突发间隔" not in plain
+

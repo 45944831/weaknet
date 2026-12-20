@@ -63,10 +63,11 @@ jitter_ms	tip3	4	到大于 0。
 jitter_ms	tip4	0	要乱序请用
 jitter_ms	tip4	1	「乱序率」。
 jitter_tail_pct	body	0	按概率把这一块的抖动
-jitter_tail_pct	body	1	换成重尾分布：在基础
-jitter_tail_pct	body	2	延迟与抖动之上再追加
-jitter_tail_pct	body	3	一段指数随机量，形成
-jitter_tail_pct	body	4	偶发的超大延迟尖峰。
+jitter_tail_pct	body	1	换成重尾分布：命中时
+jitter_tail_pct	body	2	在基础延迟上追加一段
+jitter_tail_pct	body	3	指数随机量（不再叠
+jitter_tail_pct	body	4	加 ±抖动），形成偶发
+jitter_tail_pct	body	5	的超大延迟尖峰。
 jitter_tail_pct	tip1	0	0 = 关闭（完全保持旧
 jitter_tail_pct	tip1	1	的均匀抖动，默认）；
 jitter_tail_pct	tip1	2	100 = 每块都走长尾。

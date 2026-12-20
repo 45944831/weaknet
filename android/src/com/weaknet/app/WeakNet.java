@@ -764,6 +764,10 @@ public class WeakNet {
                         limitOn = true;
                         played++;
                     }
+                    // 闭环只看当前段：上一段的 RTT / 丢包样本留在窗口里会让新段
+                    // 第 1 秒就误判越阈（与桌面 _combo_runner 同口径）
+                    rttSamples.clear();
+                    lossHits.clear();
                     Map<String, Integer> faultBase = faultSnapshot();
                     comboTriggerArmed = true;
                     int stepResult = sleepOwning(waitMs, key, c.trigger, faultBase);
@@ -846,11 +850,8 @@ public class WeakNet {
      */
     int evalTrigger(MyCombos.Trigger t, Map<String, Integer> faultBase) {
         if (t == null) return 0;
-        boolean known = false;
-        for (String m : SpecGen.CL_METRICS) if (m.equals(t.metric)) known = true;
-        for (String v : SpecGen.CL_OPS) if (v.equals(t.op)) known = true;
-        for (String v : SpecGen.CL_ACTIONS) if (v.equals(t.action)) known = true;
-        if (!known) return 0;
+        if (!MyCombos.Trigger.valid(t.metric, t.op, t.action)) return 0;
+        if (!MyCombos.Trigger.validThreshold(t.threshold)) return 0;
         long now = MonoClock.millis();
         long since = now - (long) t.windowSec * 1000L;
         double value;
@@ -900,6 +901,7 @@ public class WeakNet {
             sb.append(nameOfStepKey(s.key)).append(" ").append(ComboPlan.stepText(s));
         }
         if (c.loop) sb.append("（循环）");
+        if (c.trigger != null) sb.append("｜闭环：").append(c.trigger.text());
         return sb.toString();
     }
 

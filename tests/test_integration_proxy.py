@@ -10,6 +10,8 @@ import time
 
 import pytest
 
+import wn_state as S
+
 from support import HttpReader, connect_via_proxy
 
 pytestmark = pytest.mark.integration
@@ -42,6 +44,15 @@ def test_direct_pass_through(engine, http_origin):
     assert status == 200
     assert body == b"weaknet-origin-small"
     assert elapsed < 1.5, "直连档也要 %.2fs，管道里有人在睡" % elapsed
+
+
+def test_connect_tunnel_records_rtt_sample(engine, http_origin):
+    """HTTPS（CONNECT）也必须给闭环触发留下 RTT 样本，否则该指标在主流流量上永远不触发。"""
+    S.G.rtt_samples.clear()
+    status, _h, body, _elapsed = fetch(engine, http_origin, "/small")
+    assert status == 200 and body == b"weaknet-origin-small"
+    assert len(S.G.rtt_samples) >= 1, "CONNECT 隧道没有采集到 RTT"
+    assert all(v >= 0 for _ts, v in S.G.rtt_samples)
 
 
 def test_direct_download_integrity(engine, http_origin):

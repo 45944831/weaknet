@@ -18,6 +18,7 @@ v1.1.26 / v1.1.25 / v1.1.24；更早的版本段与 2026-12-10 / 12-11 的阶段
 
 ### 本页保留（v1.1.24 – v1.1.30）
 
+- 损伤分布 + 闭环触发 + 界面说明 · 2026-12-18/19（未发版：20 项参数 / 组合闭环 / 说明窗章节）
 - 产品缺口第一批 · 2026-12-17（未发版：CI 自动化 / 报告 HTML+CSV / 网络画像反推）
 - 收尾能力落地 · 2026-12-17（未发版：规则 GUI / 实时曲线 / 时间线甘特图 / i18n 运行时 / 工程化遗留）
 - 能力扩展 · 2026-12-17 P0-1 Windows 整机接管（TUN，未发版；真驱动未验证）
@@ -46,6 +47,81 @@ v1.1.26 / v1.1.25 / v1.1.24；更早的版本段与 2026-12-10 / 12-11 的阶段
 | [本地修复 · 2026-12-10](history/repair-20261210.md) | 审核修复与继续拆分的本地验收 |
 
 ---
+
+## 损伤分布 + 闭环触发 + 界面说明 · 2026-12-18/19（本地未发版）
+
+提交 `6854c86 feat: 损伤分布模型 + 组合闭环触发（双端）` 及提交后复查修复、界面说明补齐。
+版本号仍 **v1.1.30 / build 140**；未推送、未打 tag、未发版。
+
+**能力**
+- **损伤分布模型**：spec 参数 17 → **20**（`spec_hash=f74f484e`；第五轮修正长尾抖动文案后由 `c8ff83aa` 变更），新增 `jitter_tail_pct`（长尾抖动，按概率在基础延迟上追加指数尖峰、命中时替代当次 ±jitter，可远超 ±jitter）、`reorder_depth`（乱序深度 1~8，默认 1 相邻交换）、`loss_gap_len`（丢包间隔 0~20，突发后至少空 N 块）。三项默认值全等于旧行为、**只改分布不改总量**、`has_limits()` / `Profile.hasLimits()` 显式跳过；Python（`wn_data` / `wn_http` / `wn_tun`）与 Android（`DelayLine` / `LossState` / `Pipe` / `TcpSession` / `UdpSession`）注入点同步。
+- **组合闭环触发**：spec 新增 `closed_loop` 段，组合顶层可选 `trigger`（指标 `rtt_ms` / `loss_hits` / `fault_count`，比较符 `>=` / `<=`，动作 `next` / `stop`，`window_sec=10` / `min_samples=3` / `cooldown_sec=2`）。判定只看实测增量，带冷却与回落重新武装；老组合存档保持四字段兼容，老入口不传 `trigger` 保留已有规则。
+- **界面说明**：`spec.closed_loop.intro/tips` 作为单一真值源——桌面组合说明窗新增「闭环触发（按实测结果自动换段）」章节、闭环控件行下方直接写一句说明 + 「？」；Android `ComboNotesSheet` 同章节、`ComboSheet` 可点击提示 + `showClosedLoopHelp()` 说明对话框；桌面场景摘要/详情补齐三项分布参数；`docs/guide.md` / `api.md` / `precision.md` / `CHANGELOG.md` 同步。
+
+**提交后复查发现并修复的真实遗漏**
+- Android `MyCombos.Trigger.from()` / `WeakNet.evalTrigger()` 白名单 bug：三个字段共用一个 `ok` 累加，任一命中即放行 → 改 `Trigger.valid()` 三字段分别校验，`_ClosedLoopTest` 11/11。
+- HTTPS（CONNECT）路径没有 RTT 样本 → `wn_proxy._proxy_connect_tunnel()` 建连后记录 RTT，新增集成测试。
+- 配置模板导出/校验/导入丢 `trigger` → `tools/wn_config.py` 三处保留并经 `norm_combo_trigger` 校验。
+- 共享组合路径丢 `trigger` → Python `wn_share.py` 推送 / 接收 / 收件箱 / 覆盖 / 另存全链路传播（无规则时显式清空）；Android `ShareNet.java` 新增 `comboShareJson/sharedTrigger`，`MyCombos.save(..., replaceTrigger=true)` 以对方快照为准。
+- **编辑器取消勾选无法关闭闭环**：`trigger=None` 在 `upsert_combo` / `MyCombos.save` 里是「保留已有规则」，两端编辑器取消勾选都传了 `None/null`，旧规则会继续触发。修：桌面 `save_combo` 未勾选传 `{}`、Android `ComboSheet.doSave` 传 `replaceTrigger=true`；`CtrlServer` 的 `/api/combo` 与 Python 对齐（省略/null 保留，显式给出含 `{}`/非法值则替换/清空）。补假控件单测与源码接线门禁。
+- 文档修正：`/api/combo` 不再宣称「非法 trigger 400」——实际语义是显式给出非法/空值按清空处理。
+- **第二轮从零复查修复（2026-12-19 下午）**：
+  - Android 丢包命中重复计数：`Pipe` / `TcpSession`（上/下） / `UdpSession` 每个命中点连续调了两次 `recordLossHit()`，`loss_hits` 翻倍、阈值提前一半触发；改为每命中点一次，与 Windows 一致。
+  - Android 组合摘要漏闭环规则：`WeakNet.summaryOf()` 未追加 `｜闭环：…`；新增 `MyCombos.Trigger.text()`（与桌面 `combo_trigger_text` 同格式），两端摘要逐字一致（跨端对拍新增断言）。
+  - 新段误用上一段样本：组合每段开始只重置 `fault_base`，RTT/丢包样本仍留在 10s 窗口里，上一段的高延迟会让新段第 1 秒就触发停止；双端改为每段开始清空两类样本（`wn_ctrl._combo_runner` / `WeakNet.runCombo`），补播放器行为测试与 JDK 断言。
+  - Android 编辑器比较符写死 `>=`：补 `spTriggerOp` 选择器（选项来自 `SpecGen.CL_OPS`），双端均可选 `>=` / `<=`；`/api/combos` 文档补充 `summary` 带闭环规则。
+
+- **第三轮全版本复查（2026-12-19 晚，范围 `origin/master..HEAD` 7 提交 + 工作区全部改动，156 文件）**：
+  - `wn_timeline --gantt` 与 `wn_plot` 的背景矩形未经 `%` 格式化就写了 `100%%`，输出非法 SVG 属性；两处改为 `100%` 并补 SVG 结构断言。`perf_iperf --help` 的 `~20%%` 同样漏格式化，改为 `~20%`。
+  - `i18n/glossary.json` 只入库未入包：EXE 里 `WEAKNET_LANG=en` 读不到表、静默全回退中文，与 README 承诺不符。现已加入 `packaging/WeakNet.spec` 的 `datas` 与 `product_manifest.packaged_sources()`；`test_unit_product_manifest` 钉住运行时相对路径，`_t_exe_fresh` 解包比对 CArchive 内的术语表字节。
+  - Android 场景提示仍写死「17 项参数」（实际 20）→ 改为 `SpecGen.PARAM_KEYS.length` 动态生成；注释同步，`test_unit_spec` 加门禁禁止再写死。`wn_profile` 文档与 `docs/guide.md` 纠正「17 项 / 断连率也拟合」的过时说法：只自动拟合时延/抖动/带宽/丢包，三项分布参数与其它故障比例沿用预设。
+  - 修掉两条本版本引入的**概率性假失败**：`test_unit_loss_model.py` 与 `_LossStateTest` 都把「首次命中前的起始静默」当成突发间隔，`20% / burst 8 / gap 6` 下约 18% 运行会红；加 `seen/seenHit` 守卫后 Python 500 次抽样 0 失败、Java 32 套全过。
+  - 文档同步：`docs/architecture.md`（56 个产品模块、11 个 GUI mixin、新增 `gui/rules.py`/`gui/chart.py`/`i18n_runtime.py`/`wn_client.py`、最大块 768 行）、`docs/testing.md`（当前实测与 adb forward 例外）、`docs/build.md`（手工打包也要带 glossary / `wn_client`）。
+
+**实测（2026-12-19 晚第三轮复查重打双端产物后）**
+- `local` 层 **17/17** 一次跑过（含全量 pytest **1818 passed / 2 skipped / 24 deselected**，覆盖 **94.09%**，10187 语句 / 530 缺失 + 3132 分支 / 225 半分支；期望来源 **136 模块 / 4105 断言 / 22 镜像**）。
+- Java 纯 JDK **32 套**全过（`_LossStateTest` 22/0、`_ClosedLoopTest` 16/16）；`artifact` **5/5**（版本门禁 18/18）；`mutation` **104/112 = 92.9%**；`release` 离线 R+L **14/0**（联网 A 与 strict 需 GITHUB_TOKEN，本轮未跑）。
+- 真机（新 APK，build 140）：行为对拍 **24/24**、闭环真流量 **9/9**、设备 API **13/13**、APK TUN **12/12**、APK 运行时 spec parity **27/27**；设备已复位（`vpn_active=false`、`limit_on=false`、18899 转发已撤、无 EXE 残留）。
+- 产物：EXE `source_sha256=bbb539c2…`（CArchive 内含 `i18n/glossary.json` 且字节一致）、APK content `52904142…`。
+- 未跑边界：`perf`（需相对基线）、release 联网/strict、20 分钟与 24 小时浸泡、真休眠、iOS 多机型、CI 实跑、多设备独立链路、真 WinDivert 驱动 I/O。
+
+### 第四轮深度复查（2026-12-19 晚，更多测试手段）
+
+在第三轮修复基础上又用**负对照、属性测试、模糊输入、跨版本对照、真实客户端与更深的设备层**复验，并修掉 1 处新发现的健壮性缺口：
+
+- **新修**：`wn_plot` 读到畸形轨迹（`faults` 为布尔 / 字符串、次数非数字）时原会抛 `AttributeError`  traceback；现在统一经 `_num()` 转成 `PlotError`，`main` 返回 rc=2 并给「绘图错误」。新增 `test_unit_wn_plot.py::test_malformed_trace_reports_plot_error_not_traceback`。一次性模糊探针 2300 次随机坏输入（8 个入口）从 1 例未预期异常变为 **0 失败**。
+- **负对照仍有效**：`_t_cb_negctl.py` 149/149、`_t_layout_negctl.py` 8/8 变异全被抓到（断言没有退化成「不崩就算过」）。
+- **属性测试加密**：`HYPOTHESIS_MAX_EXAMPLES=500` 跑 `test_prop_invariants.py`，8 项全过。Java 32 套连跑 3 次全过（确认丢包间隔那条概率性断言已稳定）。
+- **跨版本对照**：`_t_dual_version.py --old _tmp/WeakNet.before_review.exe --new WeakNet.exe` **23/23**（旧包是 12-18 本地构建，**不是 v1.1.30 发布资产**；本机没有留发布版 EXE，不能称与发布版对照）。
+- **新增/补跑层**：`perf` 层 PASS（6 项）、真实 curl + Edge 穿代理 **6/6**、Android-only API parity **16/16**、手机代理 E2E **19/19**（从干净 App 会话跑）、七相位参数采集 **50/50**、USB 接管 **5/5**、模拟休眠恢复 **7/7**、release 离线 14/0。
+- **新发现的既有风险（本轮未修，非本版本引入）**：同一 App 会话内连续做 512kbps 拥塞档下载，第 3~4 次会出现下载只收一部分、随后**控制口所有端点超时**（`adb shell` 仍正常，线程数 ~29 / RSS ~100MB 稳定，不是线程或内存耗尽）。用 12-18 的旧 APK 复现更早（第 2 次即挂），故属**既有缺陷**，不在本版本改动范围；`_t_phone_proxy_e2e.py` 从新启动的 App 跑 19/19，但连续跑需要在脚本之间重启 App。根因未定位，需单独排查代理/控制服务的阻塞点，不能称已修复。
+- **环境边界**：`_t_delay_curl_verify.py` 两次均因设备侧 curl 访问清华镜像拿不到样本（`n=0`）退出，脚本已按分支复位 VPN/场景；这属于外网可达性，不算产品回归。真休眠、24h 浸泡等仍未跑。
+
+最终数字（仅改测试与文档，未改产品/打包输入，EXE/APK 不重打）：全量 pytest **1819 passed / 2 skipped / 24 deselected**，覆盖 **94.08%**（10187 语句/530 缺失 + 3132 分支/226 半分支）；期望来源 **136 模块 / 4109 断言 / 22 镜像**；ruff / EOL / bandit / 3.8 兼容 / `_t_expect` 均绿。所有测试 forward 已撤、EXE 进程已清、设备已复位（`vpn_active=false`、`limit_on=false`）。
+- 界面截图（第二轮界面说明时拍摄，临时证据，`_tmp/` 不入库）：`shot_desktop_params.png`（三参数输入框）、`shot_desktop_closed_loop.png`（控件 + 说明 + ？）、`shot_desktop_combo_notes.png`（说明窗闭环章节）、`shot_android_combo_editor_new.png`、`shot_android_closed_loop_help.png`、`shot_android_combo_notes2.png`。
+
+### 第五轮从零复查（2026-12-20，全新视角 + 更多测试手段）
+
+范围仍是相对 `origin/master` 的全部未发布改动（7 个本地提交 + 工作区），用全量门禁、并发压测、坏输入模糊探针与逐模块审阅重查，修掉 10 类真实遗漏并全部补回归用例：
+
+- **并发事务锁偶发失败（真实竞态）**：`wn_store.file_transaction` 只在 `msvcrt.locking` 重试，`open(lock, "a+b")` 在 Windows 多进程同时打开同一锁文件时偶发 `PermissionError`，导致 `test_concurrent_process_transactions_do_not_lose_updates` 随机红灯、更新丢失。已把打开/初始化锁文件纳入同一超时重试循环；复现脚本压测修复前第 13 轮命中、修复后 200 轮全过；新增瞬时打开失败回归用例。
+- **双端闭环阈值 NaN/±Inf 死规则**：`float("nan")` 使 `< 0` 与 `> 1000000` 都为 False，可存进永不触发的规则。Python `wn_preset.norm_combo_trigger` / `wn_ctrl._trigger_action` / `gui/comboeditor.save_combo` 与 Android `MyCombos.Trigger.from` / 新增 `Trigger.validThreshold` / `ComboSheet` / `WeakNet.evalTrigger` 全部拦截，阈值限定 `[0, 1000000]` 有限数；`_ClosedLoopTest` 19/0。
+- **CSV 导出破坏原值**：`report_gen.build_csv` 之前复用 Markdown 的 `_cell()`（把 `|` 改成 `\|`、换行压成空格），值与原文不能往返；改为直接交给 `csv.writer` 按 RFC 4180 转义，`result` 行先判 `conclusion` 是 dict 再取 `pass`；回归断言含 `|`、逗号、引号、换行的原值往返。
+- **长尾抖动文案与实现不一致**：spec 写「在基础延迟与抖动之上再追加」，实现命中时只返回 `base + extra`（不叠加 ±jitter）。以修正文案为准：`spec/spec.json`（`SPEC_HASH` `c8ff83aa` → `f74f484e`）、`docs/precision.md`、`docs/guide.md`、`CHANGELOG.md` 统一为「命中时在基础延迟上追加指数随机量（不再叠加 ±抖动）」；重新生成 `SpecGen.java` 与 `android/_jw/note_wrap_golden.txt`。
+- **规则层校验缺口**：`wn_rules.normalize_rule` 原不校验端口范围与 `profile` 值类型/范围。现要求 `port` 为 1..65535 的整数、`match` 里的 `host:port` 端口合法且不与 `port` 冲突、`profile` 每项是有限数字且在 `PARAM_MINS..PROF_LIMITS` 内；`_parse_pct`/`_parse_ms` 拒绝 bool 与非整数浮点。
+- **规则 GUI 待提交列表被覆盖**：`gui/rules.py` 第二次添加规则会丢第一次待提交项、待提交删空后回退读已生效规则、编辑回填读错来源；三处统一优先读 `_rules_pending`，保存成功补 `log_event("config", ...)`，新增 4 条 GUI 规则回归。
+- **CLI 工具坏输入防御**：`wn_har`（`request`/`response`/`timings`/`log` 非 dict 崩）、`wn_compare`（`measures` 非对象崩）、`wn_profile`（坏 HAR 抛 traceback、非有限/bool 输入）、`wn_config.validate`（profile 值类型/范围与 step 时长校验）、`wn_trace`（坏 seg、`interval<=0`、`duration<0`）、`weaknet_check`（科学计数法支持、非有限值报错、`faults` 非 dict）、`wn_i18n`（`terms` 非 dict 报输入错误）、`wn_plot`（标题 XML 转义）逐项补齐并加回归。
+- **测试自身缺陷（靠假命中通过）**：`test_report_render_log::test_pipe_in_cell_does_not_break_table` 用「任意含字母 a 的表格行」定位事件表，实际报告把最近事件渲染成列表而非表格；此前只因旧 `spec_hash=c8ff83aa` 含 `a` 而假通过，换 hash 后立刻暴露。已改为把 `|` 注入真正的表格单元格（场景名），断言转义后列数仍为 2 且渲染 HTML 可见原值，同时保留事件列表 `|` 转义断言。
+- **文档清理**：`docs/verification.md` 删除一段被第四轮插入打乱的过时实测重复块（1816 passed / 4095 断言 / 旧产物指纹），避免与当前数字冲突；`docs/testing.md` 同步当前覆盖率与低覆盖模块清单；`CHANGELOG.md` 补第五轮修正条目。
+
+**实测（2026-12-20 第五轮重打双端产物后）**
+- `local` 层 **17/17** 一次跑过（含全量 pytest **1837 passed / 2 skipped / 24 deselected**，覆盖 **94.26%**，10247 语句 / 519 缺失 + 3168 分支 / 225 半分支；期望来源 **136 模块 / 4141 断言 / 22 镜像**）。
+- Java 纯 JDK **32 套**全过（`_ClosedLoopTest` 19/0、`_NoteWrapTest` 13/0）；`artifact` **5/5**（版本门禁 18/18、退出残留 34/34）；`mutation` **104/112 = 92.9%**（8 个已知等价/缺断言幸存者，与上轮一致）；`release` 离线 **14/0**；`perf` 层 **6 项通过**（需用唯一 `--basetemp`，否则本机沙箱拦截 pytest 清理默认临时目录会把退出码改成 1）。
+- 深度手段复跑：属性测试 `HYPOTHESIS_MAX_EXAMPLES=500` **8 项全过**；负对照 `_t_cb_negctl.py` **149/149**、`_t_layout_negctl.py` **8/8**；新旧 EXE 对照 `_t_dual_version.py --old _tmp/WeakNet.before_round5.exe --new WeakNet.exe` **23/23**（旧包是 12-19 本地构建，不是发布资产）。
+- 真机（新 APK，build 140，设备已装新包）：跨端行为对拍 **24/24**（分布参数 + 闭环规则/摘要同格式）、闭环真流量跳段 **9/9**（EXE + APK 各触发提前切段）、设备 API **13/13**、APK TUN 数据面 **12/12**、APK 运行时 spec parity **27/0**（`spec_hash=f74f484e`、20 项参数）、手机代理 E2E **19/19**（从新启动的 App 会话跑）。
+- 产物：EXE `source_sha256=57ec5954…`、APK content `27d6b1b8…`。
+
+**未验证 / 不算通过**：release 联网/strict、20 分钟与 24 小时浸泡、真休眠、iOS 多机型、CI 实跑、多设备独立链路（本机 MuMu 未运行，且模拟器共享宿主网络栈不能验证独立链路）、真 WinDivert 驱动 I/O。
 
 ## 能力扩展 · 2026-12-17 P0-1 Windows 整机接管（TUN，本地未发版）
 
@@ -287,6 +363,11 @@ README 下载表与首页同步为 v1.1.30。`version.py` 1.1.30 / build 140；A
   判定把「每档 5/5」绑进线性度，导致 k=2.12/R²=0.988 全在合格区间却误判。
   改为线性度只要求拟合可信（基线有有效中位数、注入档 ≥3/5），k∈[2,5] 与
   R²≥0.95 阈值不变，各档实际样本数仍如实打印。修正后七相位 **50/50**。
+- **时延拟合口径再修正**：同一台真机两次全量实测基线首字节从 280ms 漂到 350ms，
+  过原点拟合把这段公网/调度漂移算进斜率，k 从 2.12 掉到 1.83/1.90，R² 仍 ≥0.976
+  （线性关系成立，只是零点假设不成立）。改为带截距拟合 `Δ=k×(up+down)+b`，
+  把建连固定开销单独拟合；两次实测 k≈1.93/1.96，阈值改为 k∈[1.7,5]、R²≥0.95，
+  仍能把「未注入」(k≈0) 与「严重重复注入」(k>5) 判红。
 
 ### 包体产物指纹（本地，与磁盘逐字节一致）
 | 文件 | 大小 | SHA-256 | 内容指纹 |

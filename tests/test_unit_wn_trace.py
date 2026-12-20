@@ -79,3 +79,22 @@ def test_main_plan_and_bad_trace(tmp_path, capsys):
     Path(bad).write_text('{"segments": []}', encoding="utf-8")
     assert TR.main(["replay", "--trace", bad, "--url", "u"]) == 2
     assert "轨迹错误" in capsys.readouterr().err
+
+
+def test_build_schedule_rejects_malformed_segments():
+    for trace in (
+        {"segments": ["not-a-dict"]},
+        {"segments": [{"start_ms": "x", "profile": {}}]},
+        {"segments": [{"start_ms": 0, "profile": "bad"}]},
+        {"segments": [{"start_ms": 0, "end_ms": None, "profile": {}}]},
+    ):
+        with pytest.raises(TR.TraceError):
+            TR.build_schedule(trace)
+
+
+def test_record_rejects_non_positive_interval_and_negative_duration(tmp_path):
+    p = str(tmp_path / "t.json")
+    with pytest.raises(TR.TraceError):
+        TR.record("u", 1, 0, p, fetcher=lambda _u: _snap(), sleeper=lambda _s: None)
+    with pytest.raises(TR.TraceError):
+        TR.record("u", -1, 1, p, fetcher=lambda _u: _snap(), sleeper=lambda _s: None)

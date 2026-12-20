@@ -37,7 +37,14 @@
 | `wn_ctrl_api.py` | 592 | 控制路由服务（_route 与 _h_*） |
 | `wn_serve.py` | 179 | 入口 serve/main（CLI） |
 
-最大职责块 703 行（上限 800 行）。`python tests/_t_split_ready.py --map` 输出当前锚点和范围；模块行数随版本变动，以当前源码为准。
+最大职责块 768 行（上限 800 行）。`python tests/_t_split_ready.py --map` 输出当前锚点和范围；模块行数随版本变动，以当前源码为准。
+
+上表只列引擎模块（`tests/_engine_modules.py` 的 29 个）。根目录还有非引擎产品模块：
+`weaknet_gui.py`（GUI 入口）、`report_gen.py`（报告生成）、`text_layout.py`（排版纯函数）、
+`update_check.py`（更新检查）、`usb_transport.py` / `usb_journal.py` / `usb_phone.py`（USB）、
+`i18n_runtime.py`（多语言运行时，读 `i18n/glossary.json`）、`wn_client.py`（脚本/CI 用 SDK，
+GUI 不 import，打包时靠 `hiddenimports` 收进 EXE）与 `version.py`（版本真值）。
+`product_manifest.python_sources()` 当前共 **56 个产品模块**（根目录 39 + `gui/` 17）。
 
 ### 1.1 源码里的模块别名速查
 
@@ -84,7 +91,7 @@
 - USB 另外拆出 `usb_transport`（adb 定位/调用）与 `usb_journal`（owner 记录）；`usb_phone` 负责接管和释放流程。
 - Android 的 `SessionTracker`、`TransferMetrics`、`ProfileSnapshot`、`StatusSnapshot` 分别负责会话、字节阶段、参数映射和快照；控制 API 与报告共享快照。
 - Android `MonoClock` 统一持续时长；`DelayLine` 的排空屏障包含 queued/held/inFlight，关闭只对未执行项记丢弃，回调不持队列锁。
-- 构建输入由 `product_manifest.py` 管理；EXE 校验入口、50 个产品模块（含 `gui/` 包）与资源清单，APK 校验内嵌源码/资源清单。
+- 构建输入由 `product_manifest.py` 管理；EXE 校验入口、56 个产品模块（含 `gui/` 包）与资源清单（`spec/spec.json`、`i18n/glossary.json`、图标等），APK 校验内嵌源码/资源清单。
 
 2026-12-11 已把门面剩余 10 块全部下沉：控制路由、共享编排、运行时控制、入口均已独立成模块。
 门面 `weaknet.py` 只剩 re-export 胶水与 `__main__`，`import weaknet as W` 的旧调用路径全部保持。
@@ -252,15 +259,17 @@ Python 模块属性无法代理：符号搬进兄弟模块后，`setattr(W, "_pr
 
 ## 5. GUI 分层（与引擎拆分解耦）
 
-`weaknet_gui.py` 的 `App` 类按功能拆成 9 个 mixin，主文件只留枢纽方法与 `__init__`。
+`weaknet_gui.py` 的 `App` 类按功能拆成 11 个 mixin，主文件只留枢纽方法与 `__init__`。
 除入口 `weaknet_gui.py` 外，视图层模块都在 `gui/` 包里（`gui_*.py` 的旧名已不再使用）：
 
 | 模块 | 职责 |
 |---|---|
 | `gui/leftcol.py` | 左栏卡片 / 滚动 / 折叠 |
-| `gui/header.py` | 顶部通栏 / 版本更新显示 |
+| `gui/header.py` | 顶部通栏 / 版本更新显示（核心标签经 `i18n_runtime` 查表） |
 | `gui/presets.py` | 预设 / 自定义参数 / 我的场景 |
-| `gui/comboeditor.py` | 组合规则编辑器 |
+| `gui/comboeditor.py` | 组合规则编辑器（含闭环触发规则） |
+| `gui/rules.py` | 按域名/端口规则编辑面板（opt-in，读写 `/api/rules`） |
+| `gui/chart.py` | 实时指标曲线窗（定容环形缓冲，窗口关着零开销） |
 | `gui/actionbar.py` | 日志 / 运行开关 / 关闭清理 |
 | `gui/notes.py` / `gui/scope.py` / `gui/share.py` / `gui/usb.py` | 说明窗 / 接管范围 / 环境共享 / USB（既有） |
 | `gui/theme.py` / `gui/text.py` / `gui/state.py` / `gui/keys.py` / `gui/perf.py` | 配色底座 / 纯文本 / 视图模型 / 快捷键规格 / 帧统计 |

@@ -141,16 +141,17 @@ def test_loss_gap_keeps_long_run_rate():
 
 
 def test_loss_gap_forces_min_silence():
-    """每次突发结束后，至少连续 gap 块不丢"""
+    """每次突发结束后，至少连续 gap 块不丢（首次命中前的起始静默不算间隔）"""
     st = W.LossState()
     seq = [st.hit(20, 8, gen=7, gap_len=6) for _ in range(20000)]
-    gaps, run = [], 0
+    gaps, run, seen = [], 0, False
     for hit in seq:
         if hit:
-            if run:
+            if seen and run:
                 gaps.append(run)
+            seen = True
             run = 0
-        else:
+        elif seen:
             run += 1
     assert gaps and min(gaps) >= 6, "最短间隔 %s" % (min(gaps) if gaps else None)
 

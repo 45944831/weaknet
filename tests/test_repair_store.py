@@ -1,5 +1,6 @@
 """Atomic replacement and process-wide read/modify/write exclusion."""
 import json
+from pathlib import Path
 import subprocess
 import sys
 
@@ -70,3 +71,22 @@ for _ in range(15):
                 child.kill()
                 child.wait()
     assert json.loads(target.read_text())["n"] == 60
+
+
+def test_file_transaction_retries_transient_open_error(tmp_path, monkeypatch):
+    """Windows 并发打开锁文件会瞬时 PermissionError，必须重试而不是直接抛"""
+    path = tmp_path / "retry.lock"
+    real_open = open
+    calls = {"n": 0}
+
+    def flaky(file, *args, **kwargs):
+        if Path(str(file)).resolve() == path.resolve() and calls["n"] == 0:
+            calls["n"] += 1
+            raise PermissionError("transient share violation")
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", flaky)
+    with store.file_transaction(path, timeout=2.0):
+        pass
+    assert calls["n"] == 1
+    assert path.exists()

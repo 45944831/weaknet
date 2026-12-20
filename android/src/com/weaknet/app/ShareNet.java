@@ -593,6 +593,31 @@ public class ShareNet {
         return ss;
     }
 
+    /**
+     * 推送出去的一支组合：段照旧带场景快照，闭环规则也一起带过去。
+     * 单独抽成纯函数是为了让 JDK 单测能直接断言「规则没在打包时被漏掉」。
+     */
+    public static JSONObject comboShareJson(MyCombos.Item it) {
+        JSONObject o = new JSONObject();
+        if (it == null) return o;
+        try {
+            o.put("id", it.id);
+            o.put("name", it.name);
+            o.put("loop", it.loop);
+            o.put("steps", comboStepsJson(it));
+            if (it.trigger != null) o.put("trigger", it.trigger.toJson());
+        } catch (Exception e) {
+            // ignore
+        }
+        return o;
+    }
+
+    /** 共享载荷里的闭环规则：交给 MyCombos 按 spec 白名单收敛，非法返回 null。 */
+    public static MyCombos.Trigger sharedTrigger(JSONObject c) {
+        if (c == null) return null;
+        return MyCombos.Trigger.from(c.optJSONObject("trigger"));
+    }
+
     /** 某个场景 key 现在的名字（用它来告诉对方「这一段是啥」） */
     private static String sceneLabel(String key) {
         if (key == null || key.length() == 0) return "";
@@ -752,6 +777,12 @@ public class ShareNet {
                     if (name.length() == 0) continue;
                     JSONObject keep = new JSONObject();
                     keep.put("loop", c.optBoolean("loop", false));
+                    MyCombos.Trigger trig = sharedTrigger(c);
+                    if (c.has("trigger") && trig == null) {
+                        WeakNet.I.log("share", from + " 推送的组合「" + name
+                                + "」闭环规则不合法，已忽略");
+                    }
+                    if (trig != null) keep.put("trigger", trig.toJson());
                     JSONArray raw = c.optJSONArray("steps");
                     // 段数按组合规则截断：收件箱里存的原始载荷也不该比本机能播的更长
                     JSONArray capped = new JSONArray();
@@ -777,7 +808,7 @@ public class ShareNet {
                             continue;
                         }
                         MyCombos.Item saved = MyCombos.save(null, name,
-                                keep.optBoolean("loop", false), steps);
+                                keep.optBoolean("loop", false), steps, trig, true);
                         if (saved == null) {
                             // 引擎再兜一道：归一化后没段可用就不落库（不能收下一支空壳组合）
                             JSONObject d2 = new JSONObject();
@@ -913,6 +944,8 @@ public class ShareNet {
                     return res;
                 }
                 boolean loop = item.combo.optBoolean("loop", false);
+                // 对方那份组合是完整快照：没有规则就清掉本地旧规则，别留下看不见的闭环
+                MyCombos.Trigger trig = sharedTrigger(item.combo);
                 MyCombos.Item saved;
                 if ("rename".equals(action)) {
                     String nm = NameLimit.clean(newName, "");
@@ -920,7 +953,7 @@ public class ShareNet {
                         nm = NameLimit.clean(item.name + "（来自 " + item.from + "）", "收到的组合");
                     }
                     if (nm.length() == 0) nm = "收到的组合";
-                    saved = MyCombos.save(null, nm, loop, steps);
+                    saved = MyCombos.save(null, nm, loop, steps, trig, true);
                     if (saved == null) {
                         // 引擎兜底：不能拿一段都用不上的组合去覆盖本地那支排好的
                         res.put("ok", false);
@@ -930,7 +963,7 @@ public class ShareNet {
                     WeakNet.I.log("share", "已把 " + item.from + " 推送的组合另存为「" + saved.name + "」");
                 } else {
                     MyCombos.Item exists = MyCombos.findByName(item.name);
-                    saved = MyCombos.save(exists == null ? null : exists.id, item.name, loop, steps);
+                    saved = MyCombos.save(exists == null ? null : exists.id, item.name, loop, steps, trig, true);
                     if (saved == null) {
                         res.put("ok", false);
                         res.put("error", "这个组合里没有任何一段在本机可用");
@@ -1017,16 +1050,7 @@ public class ShareNet {
             for (String id : comboIds) {
                 for (MyCombos.Item it : combos) {
                     if (it.id.equals(id)) {
-                        try {
-                            JSONObject o = new JSONObject();
-                            o.put("id", it.id);
-                            o.put("name", it.name);
-                            o.put("loop", it.loop);
-                            o.put("steps", comboStepsJson(it));
-                            cs.put(o);
-                        } catch (Exception e) {
-                            // ignore
-                        }
+                        cs.put(comboShareJson(it));
                         break;
                     }
                 }

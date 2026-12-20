@@ -460,7 +460,8 @@ public class MainPanels {
         tailRow.setVisibility(View.GONE);
         page.addView(tailRow, full(0, 0, 0, 4));
 
-        page.addView(hint("自定义场景可保存 17 项参数；「➕ 新建场景」随时可以再加一条，"
+        page.addView(hint("自定义场景可保存 " + SpecGen.PARAM_KEYS.length + " 项参数；"
+                + "「➕ 新建场景」随时可以再加一条，"
                 + "选中某条后下面会出现「✏️ 编辑 / 🗑 删除」。也能通过「🔗 环境共享」"
                 + "与同一局域网里的电脑/其他手机互推。"));
     }
@@ -900,7 +901,7 @@ public class MainPanels {
 
     // ---------------------------------------------------------------- 自定义场景编辑器
 
-    /** 17 项参数：key / 中文标签 / 默认值（与桌面版自定义面板一致） */
+    /** 全部参数（随 spec 动态生成）：key / 中文标签 / 默认值（与桌面版自定义面板一致） */
     /**
      * 参数编辑界面的行定义：{key, 显示名（含单位）, 默认值}。
      *
@@ -915,7 +916,7 @@ public class MainPanels {
     }
 
     /**
-     * 打开 17 项参数表单。
+     * 打开参数表单（字段由 {@link SpecGen#fields()} 动态生成）。
      *
      * @param id       要编辑的自定义场景 id；null = 新建
      * @param seed     非空 = 以这个内置档位的参数为初值打开（内置档位改不动，
@@ -1027,7 +1028,7 @@ public class MainPanels {
 
             // 名字后面紧跟一个「！」：点开是这个参数的作用与坑（见 ParamSheet）。
             // 用 TextView 而不是 Button —— Button 自带 48dp 最小尺寸，会把
-            // 右边的输入框挤掉；也不加背景框、只用灰字，17 个蓝框按钮会把参数名淹掉。
+            // 右边的输入框挤掉；也不加背景框、只用灰字，每个参数一个蓝框按钮会把参数名淹掉。
             final String fk = f[0];
             final String fl = f[1];
             TextView help = new TextView(a);
