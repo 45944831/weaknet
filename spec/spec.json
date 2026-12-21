@@ -518,7 +518,7 @@
     ]
   },
   "defaults": {
-    "seed": "v1",
+    "seed": "v2",
     "scenes": [
       {
         "name": "地铁刷视频卡顿",
@@ -645,6 +645,37 @@
           {"key": "blackhole", "minutes": 0, "seconds": 20},
           {"key": "5g", "minutes": 0, "seconds": 30}
         ]
+      },
+      {
+        "name": "示例·延迟自动换段",
+        "desc": "闭环示例：高延迟档 RTT 一旦到 300ms 就自动切到流畅档，不用手动等。",
+        "loop": false,
+        "steps": [
+          {"key": "high_latency", "minutes": 1, "seconds": 0},
+          {"key": "5g", "minutes": 1, "seconds": 0}
+        ],
+        "trigger": {"metric": "rtt_ms", "op": ">=", "threshold": 300, "action": "next"}
+      },
+      {
+        "name": "示例·丢包自动换段",
+        "desc": "闭环示例：高丢包档命中 3 次丢包就自动切走，测弱网下的重试与降级。",
+        "loop": false,
+        "steps": [
+          {"key": "high_loss", "minutes": 1, "seconds": 0},
+          {"key": "wifi", "minutes": 1, "seconds": 0}
+        ],
+        "trigger": {"metric": "loss_hits", "op": ">=", "threshold": 3, "action": "next"}
+      },
+      {
+        "name": "示例·故障即停",
+        "desc": "闭环示例：累计 2 次故障立即停止组合，压测失败兜底而不继续跑后面几段。",
+        "loop": false,
+        "steps": [
+          {"key": "flapping", "minutes": 1, "seconds": 0},
+          {"key": "blackhole", "minutes": 0, "seconds": 30},
+          {"key": "4g", "minutes": 1, "seconds": 0}
+        ],
+        "trigger": {"metric": "fault_count", "op": ">=", "threshold": 2, "action": "stop"}
       }
     ]
   },

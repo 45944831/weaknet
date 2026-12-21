@@ -290,8 +290,14 @@ def _ensure_seeded():
             continue
         cid = _new_pid(used)
         used.add(cid)
-        combos.append({"id": cid, "name": name,
-                       "loop": bool(d.get("loop")), "steps": steps})
+        # 示例组合可带闭环规则：走与共享/API 同一条 norm_combo_trigger 白名单，
+        # 非法规则直接丢掉（当普通组合用），不让出厂默认塞进永不触发的死规则。
+        trigger = norm_combo_trigger(d.get("trigger"))
+        combo = {"id": cid, "name": name,
+                 "loop": bool(d.get("loop")), "steps": steps}
+        if trigger:
+            combo["trigger"] = trigger
+        combos.append(combo)
         cnames.add(name)
         added[1] += 1
 

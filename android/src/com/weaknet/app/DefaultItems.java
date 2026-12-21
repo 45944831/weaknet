@@ -90,8 +90,11 @@ public final class DefaultItems {
                             so.optInt("minutes", 0), so.optInt("seconds", 0)));
                 }
             }
+            // 示例组合可带闭环规则：走与共享/存档同一条 Trigger.from 白名单，
+            // 非法规则返回 null（当普通组合用），不让出厂默认塞进永不触发的死规则。
+            MyCombos.Trigger trig = MyCombos.Trigger.from(o.optJSONObject("trigger"));
             // 段合法性交给 ComboPlan.norm（MyCombos.save 内部会调），空壳不落库
-            if (MyCombos.save(null, name, o.optBoolean("loop", false), steps) != null) n++;
+            if (MyCombos.save(null, name, o.optBoolean("loop", false), steps, trig) != null) n++;
         }
         return n;
     }

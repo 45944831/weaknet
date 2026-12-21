@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""出厂默认（5 支自定义场景 + 5 支弱网组合）的纯数据用例。
+"""出厂默认（5 支自定义场景 + 8 支弱网组合，其中 3 支演示闭环）的纯数据用例。
 
 默认项来自 spec/spec.json 的 defaults 段：Windows 直读、Android 由
 tools/gen_spec.py 生成 SpecGen.java 常量。这里把「数据本身合法」和
@@ -33,12 +33,28 @@ def _restart(store, monkeypatch):
 
 def test_defaults_count_and_names():
     assert len(W.DEFAULT_SCENES) == 5
-    assert len(W.DEFAULT_COMBOS) == 5
+    assert len(W.DEFAULT_COMBOS) == 8
     assert W.DEFAULT_SEED
     sn = [s["name"] for s in W.DEFAULT_SCENES]
     cn = [c["name"] for c in W.DEFAULT_COMBOS]
-    assert len(set(sn)) == 5 and len(set(cn)) == 5
+    assert len(set(sn)) == 5 and len(set(cn)) == 8
     assert all(0 < len(n) <= W.NAME_MAX and n.strip() == n for n in sn + cn)
+
+
+def test_three_default_combos_demo_closed_loop():
+    """3 支「示例·」组合各演示一种闭环触发，规则必须合法且互不重复。"""
+    demos = [c for c in W.DEFAULT_COMBOS if c["name"].startswith("示例·")]
+    assert len(demos) == 3
+    metrics = set()
+    for c in demos:
+        t = P.norm_combo_trigger(c.get("trigger"))
+        assert t, "%s 的闭环规则非法" % c["name"]
+        assert t["metric"] in W.CL_METRICS and t["op"] in W.CL_OPS
+        assert t["action"] in W.CL_ACTIONS
+        assert 0 <= t["threshold"] <= 1000000
+        metrics.add(t["metric"])
+    # RTT / 丢包 / 故障三种指标各演示一次，别重复堆同一个指标
+    assert metrics == set(W.CL_METRICS), metrics
 
 
 def test_default_scene_params_within_spec_limits():
@@ -124,7 +140,7 @@ def test_fresh_store_gets_all_defaults(tmp_store, monkeypatch):
 
     data = json.loads(store.read_text(encoding="utf-8"))
     assert data["seed"] == W.DEFAULT_SEED
-    assert len(data["items"]) == 5 and len(data["combos"]) == 5
+    assert len(data["items"]) == 5 and len(data["combos"]) == 8
 
     # 参数真的能用：按 key 反查得到的是 spec 里那组值，不是默认直连
     prof = W.build_user_profile("u:" + items[0]["id"])
@@ -133,6 +149,11 @@ def test_fresh_store_gets_all_defaults(tmp_store, monkeypatch):
     # 组合摘要里的场景名能解析（段 key 全是内置预设）
     first = W.DEFAULT_COMBOS[0]["steps"][0]["key"]
     assert W.PRESETS[first][0] in W.combo_summary(combos[0])
+    # 示例组合的闭环规则真的落库，且摘要带「｜闭环：…」
+    demo = [c for c in combos if c["name"].startswith("示例·")]
+    assert len(demo) == 3
+    assert all(c.get("trigger") for c in demo)
+    assert "闭环" in W.combo_summary(demo[0])
 
 
 def test_deleted_defaults_do_not_come_back(tmp_store, monkeypatch):
@@ -144,7 +165,7 @@ def test_deleted_defaults_do_not_come_back(tmp_store, monkeypatch):
 
     store = _restart(tmp_store / "weaknet_presets.json", monkeypatch)
     assert len(W.get_user_presets()) == 4
-    assert len(W.get_combos()) == 4
+    assert len(W.get_combos()) == 7
     assert json.loads(store.read_text(encoding="utf-8"))["seed"] == W.DEFAULT_SEED
 
 
@@ -163,7 +184,7 @@ def test_seed_preserves_existing_data_and_skips_duplicate_names(tmp_store, monke
     assert items[0]["name"] == "我的老场景"
     assert sum(x["name"] == W.DEFAULT_SCENES[0]["name"] for x in items) == 1
     assert len(items) == 6, "老场景 + 4 支新默认（同名的那支跳过）"
-    assert len(combos) == 5
+    assert len(combos) == 8
 
 
 def test_broken_store_still_seeds(tmp_store, monkeypatch):
@@ -172,5 +193,5 @@ def test_broken_store_still_seeds(tmp_store, monkeypatch):
     store.write_text("{broken", encoding="utf-8")
     _restart(store, monkeypatch)
     assert len(W.get_user_presets()) == 5
-    assert len(W.get_combos()) == 5
+    assert len(W.get_combos()) == 8
     assert json.loads(store.read_text(encoding="utf-8"))["seed"] == W.DEFAULT_SEED

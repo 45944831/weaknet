@@ -26,14 +26,15 @@ def test_new_editor_starts_empty_with_one_row(cb):
 def test_saving_without_name_is_rejected(cb):
     st = _step(cb, "save_no_name")
     assert "起个名字" in _texts(st), _texts(st)
-    assert st["combos"] == 7, "被拒绝的保存不该落盘，实际组合数 %d" % st["combos"]
+    # 8 支出厂默认组合 + 探针预置的 2 支；被拒绝的保存不该再落一支。
+    assert st["combos"] == 10, "被拒绝的保存不该落盘，实际组合数 %d" % st["combos"]
 
 
 def test_saving_without_time_is_rejected_and_names_the_row(cb):
     """只说「时间不能为空」没用 —— 用户得知道是第几段。"""
     st = _step(cb, "save_no_time")
     assert "第 1 段没有填时间" in _texts(st), _texts(st)
-    assert st["combos"] == 7, "被拒绝的保存不该落盘，实际组合数 %d" % st["combos"]
+    assert st["combos"] == 10, "被拒绝的保存不该落盘，实际组合数 %d" % st["combos"]
 
 
 def test_saving_valid_combo_persists_and_resets_editor(cb):

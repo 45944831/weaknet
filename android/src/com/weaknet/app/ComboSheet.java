@@ -7,7 +7,11 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.UnderlineSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -281,6 +285,26 @@ public class ComboSheet {
         return t;
     }
 
+    /** 闭环说明里的可点击后缀：整段说明是静态的，只有这几个字标红加下划线。 */
+    static final String CL_DETAIL = "　点这里看详情";
+    /** 详情链接红色：与删除按钮同色系（0xFFC0392B），浅色卡片上清楚又不刺眼。 */
+    static final int CL_DETAIL_COLOR = 0xFFC0392B;
+
+    /**
+     * 闭环说明第一句 + 详情后缀的拼接文本（纯逻辑，供 UI setSpan 与 JDK 单测共用）。
+     * intro 来自 spec 单一真值源，这里只取第一句，避免把整段 tips 塞进提示行。
+     */
+    static String clHintText(String intro) {
+        String head = (intro == null || intro.length() == 0)
+                ? "按实测阈值自动切下一段或停止。" : intro.split("\n")[0];
+        return head + CL_DETAIL;
+    }
+
+    /** 详情后缀在拼接文本里的起始下标（= 去掉后缀后的长度），供 ForegroundColorSpan 用。 */
+    static int clHintDetailStart(String intro) {
+        return clHintText(intro).length() - CL_DETAIL.length();
+    }
+
     private void pick(MyCombos.Item c) {
         boolean started = WeakNet.I.selectCombo(c);
         WeakNet.I.log("config", (started ? "播放组合：" : "选择组合：") + c.name);
@@ -531,11 +555,19 @@ public class ComboSheet {
 
         // 控件下面直接写一句人话 + 点开细说：rtt_ms / next 这类值不解释没人看得懂。
         // 文案与组合说明窗共用 SpecGen 真值源，改 spec 即两端同步。
+        // 只有「点这里看详情」标红加下划线，前半句说明保持灰色，让可点击部分一眼可辨。
         String clIntro = SpecGen.CL_INTRO;
+        String clFull = clHintText(clIntro);
+        int clStart = clHintDetailStart(clIntro);
+        SpannableString clSp = new SpannableString(clFull);
+        clSp.setSpan(new ForegroundColorSpan(CL_DETAIL_COLOR), clStart, clFull.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        clSp.setSpan(new UnderlineSpan(), clStart, clFull.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         TextView clHint = new TextView(a);
-        clHint.setText(clIntro.split("\n")[0] + "　点这里看详情");
+        clHint.setText(clSp);
         clHint.setTextSize(12);
-        clHint.setTextColor(0xFF6B7280);
+        clHint.setTextColor(0xFF6B7280);   // 说明主体灰色；后缀由 span 覆盖成红色
         clHint.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { showClosedLoopHelp(); }
         });
