@@ -62,7 +62,9 @@ build 141，`spec_hash=845ce9cf`。承接本地 master 上 9 个提交与工作�
 
 **本版用户可见变化**：20 项损伤分布参数、组合闭环触发、出厂默认组合 5→8（3 支「示例·」覆盖 RTT/丢包/故障闭环）、Android 详情后缀红色下划线。详见 `CHANGELOG.md` 与下文未发版阶段记录。
 
-**本轮实测**：重打后 artifact 层 **5/5**（版本门禁 18/18）；产物级 device 脚本跨端行为 **24/24**、闭环真流量 **9/9**、APK TUN **12/12**、手机代理 **19/19**、设备 API **13/13**、USB **5/5**、七相位 **50/50**、真实客户端 **6/6**、双版本 EXE 对照 **23/23**。代码逻辑层（local/java/mutation/pytest）未在本轮重跑，历史结果见下文；24 小时浸泡、真休眠、CI 实跑、iOS、多设备独立链路、真 WinDivert 驱动 I/O 仍未验证。
+**本轮实测**：重打后 artifact 层 **5/5**（版本门禁 18/18）；产物级 device 脚本跨端行为 **24/24**、闭环真流量 **9/9**、APK TUN **12/12**、手机代理 **19/19**、设备 API **13/13**、USB **5/5**、七相位 **50/50**、真实客户端 **6/6**、双版本 EXE 对照 **23/23**。代码逻辑层（local/java/mutation/pytest）未在本轮重跑，历史结果见下文。
+
+**CI**：push 触发 `release-truth` 两次（master 与 tag）均 success；Release 事件首次运行在资产上传完成前抓取 Release，A3 缺资产而失败，资产上传完成后重跑 attempt 2 success。发布真值本地联网 strict **26/0**（`--no-proxy`，不关证书校验）。`perf.yml` 仅 `workflow_dispatch` / 定时 / PR / release 触发，本轮按用户选择未触发。24 小时浸泡、真休眠、iOS、多设备独立链路、真 WinDivert 驱动 I/O 仍未验证。
 
 ---
 
