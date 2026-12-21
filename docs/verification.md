@@ -64,7 +64,7 @@ build 141，`spec_hash=845ce9cf`。承接本地 master 上 9 个提交与工作�
 
 **本轮实测**：重打后 artifact 层 **5/5**（版本门禁 18/18）；产物级 device 脚本跨端行为 **24/24**、闭环真流量 **9/9**、APK TUN **12/12**、手机代理 **19/19**、设备 API **13/13**、USB **5/5**、七相位 **50/50**、真实客户端 **6/6**、双版本 EXE 对照 **23/23**。代码逻辑层（local/java/mutation/pytest）未在本轮重跑，历史结果见下文。
 
-**CI**：push 触发 `release-truth` 两次（master 与 tag）均 success；Release 事件首次运行在资产上传完成前抓取 Release，A3 缺资产而失败，资产上传完成后重跑 attempt 2 success。发布真值本地联网 strict **26/0**（`--no-proxy`，不关证书校验）。`perf.yml` 仅 `workflow_dispatch` / 定时 / PR / release 触发，本轮按用户选择未触发。24 小时浸泡、真休眠、iOS、多设备独立链路、真 WinDivert 驱动 I/O 仍未验证。
+**CI**：push 触发 `release-truth` 三次（master、tag、文档回填）均 success；Release 事件首次运行在资产上传完成前抓取 Release，A3 缺资产而失败，资产上传完成后重跑 attempt 2 success。Release 事件同时触发的 `perf.yml` 运行 `50744672030` 失败两项：`py38-syntax` 因 `ubuntu-latest` 滚到 26.04 后 setup-python 找不到 Python 3.8，`py312-compat` 因 `test_real_saved_ci_baseline_judges_regression` 写死 `3.10.13` 在 Python 3.12 上被判跨机。修复提交 `95a7922` 将 `py38-syntax` 固定 `ubuntu-22.04`、测试按当前解释器主版本动态构造补丁版本；推送后 `release-truth` 运行 `50746810012` success，`workflow_dispatch` 触发的 `perf` 运行 `50746820406` **全绿**（`lint-and-java`、`py38-syntax`、`py312-compat`、`unit-tests`、`mutation`、`perf-gate`、20 分钟 `soak` 均 success；`perf-quick`、`perf-release-baseline` 按触发条件 skipped）。发布真值本地联网 strict **26/0**（`--no-proxy`，不关证书校验）。24 小时浸泡、真休眠、iOS、多设备独立链路、真 WinDivert 驱动 I/O 仍未验证。
 
 ---
 
@@ -147,10 +147,10 @@ build 141，`spec_hash=845ce9cf`。承接本地 master 上 9 个提交与工作�
 - **20 分钟浸泡已通过**：`soak.py --minutes 20 --interval 15` **78 个采样点 / 20.1 分钟，判定 OK**（RSS 斜率 -0.955 MB/min、总变化 -15.13 MB；句柄 -0.05/min；线程 -0.07/min）；`--preset short` 1 分钟自检 `SMOKE_OK`。
 - **24 小时浸泡未跑**：`--preset 24h` 为 1440 分钟 / 60s 采样，需连续挂机 24 小时且机器不休眠，当前会话无法完成。
 - **真休眠未跑**：当前机器为桌面形态（`PCSystemType=1`、机箱类型 3、无电池/无合盖），`_t_suspend_resume.py --real` 需人工合盖/睡眠后回车（交互式）；自动模拟档此前已 7/7 通过，不能替代真休眠。
-- **CI 实跑未跑**：远端 Actions 正常（最近定时 `perf` 在 `5d31f1da` 上 success），但本地 8 个提交未推送且无 `GITHUB_TOKEN`/`gh`；`perf.yml` 无 push 触发（需 `workflow_dispatch`/PR），`release-truth.yml` 可在 push 含 `docs/**` 时触发。要实跑当前提交需推送授权或 token。
+- **CI 实跑该轮当时未跑（后已闭合）**：当时远端 Actions 正常（最近定时 `perf` 在 `5d31f1da` 上 success），但本地 8 个提交未推送且无 `GITHUB_TOKEN`/`gh`；`perf.yml` 无 push 触发（需 `workflow_dispatch`/PR），`release-truth.yml` 可在 push 含 `docs/**` 时触发。后续 `95a7922` 推送后 `release-truth` 与 `perf` `workflow_dispatch` 均 success，见本页 v1.1.31 段。
 - **真 WinDivert 驱动 I/O 未跑**：当前进程非管理员（`is_admin()=False`），且 `drivers/windivert/` 缺 `WinDivert.dll` + `WinDivert64.sys`（`wn_tun.probe()` 返回缺文件+需管理员）；驱动加载需要管理员权限，当前条件不可运行。
 
-**未验证 / 不算通过**：24 小时浸泡、真休眠、CI 实跑（当前提交）、iOS 多机型、多设备独立链路（本机 MuMu 未运行，且模拟器共享宿主网络栈不能验证独立链路）、真 WinDivert 驱动 I/O。
+**未验证 / 不算通过（截至该轮）**：24 小时浸泡、真休眠、CI 实跑（该轮提交当时未跑）、iOS 多机型、多设备独立链路（本机 MuMu 未运行，且模拟器共享宿主网络栈不能验证独立链路）、真 WinDivert 驱动 I/O。
 
 ### 默认组合演示闭环 · 2026-12-21（后并入 v1.1.31，承接第五轮）
 
