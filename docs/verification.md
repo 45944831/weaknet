@@ -94,7 +94,8 @@ v1.1.26 / v1.1.25 / v1.1.24；更早的版本段与 2026-12-10 / 12-11 的阶段
 - **属性测试加密**：`HYPOTHESIS_MAX_EXAMPLES=500` 跑 `test_prop_invariants.py`，8 项全过。Java 32 套连跑 3 次全过（确认丢包间隔那条概率性断言已稳定）。
 - **跨版本对照**：`_t_dual_version.py --old _tmp/WeakNet.before_review.exe --new WeakNet.exe` **23/23**（旧包是 12-18 本地构建，**不是 v1.1.30 发布资产**；本机没有留发布版 EXE，不能称与发布版对照）。
 - **新增/补跑层**：`perf` 层 PASS（6 项）、真实 curl + Edge 穿代理 **6/6**、Android-only API parity **16/16**、手机代理 E2E **19/19**（从干净 App 会话跑）、七相位参数采集 **50/50**、USB 接管 **5/5**、模拟休眠恢复 **7/7**、release 离线 14/0。
-- **新发现的既有风险（本轮未修，非本版本引入）**：同一 App 会话内连续做 512kbps 拥塞档下载，第 3~4 次会出现下载只收一部分、随后**控制口所有端点超时**（`adb shell` 仍正常，线程数 ~29 / RSS ~100MB 稳定，不是线程或内存耗尽）。用 12-18 的旧 APK 复现更早（第 2 次即挂），故属**既有缺陷**，不在本版本改动范围；`_t_phone_proxy_e2e.py` 从新启动的 App 跑 19/19，但连续跑需要在脚本之间重启 App。根因未定位，需单独排查代理/控制服务的阻塞点，不能称已修复。
+- **「连续拥塞档下载后控制口挂死」已查明为测试脚本假象（2026-12-21 定案，非产品缺陷）**：此前记录为「既有风险、根因未定位」。本轮真机排查确认根因是**测试探针缺 `adb reverse tcp:9126 tcp:9126`**：设备内探针 `wn_tun.sh` 请求的是设备本地 `http://127.0.0.1:9126/big`，经设备代理 8888 转发；未做 reverse 时设备代理连不上 9126，返回 **502（仅 66 字节响应头）**，探针死等永远不会来的字节，`nc` 挂到超时，反复几轮把整台设备拖到 adb offline（连 `adb shell echo` 都超时）。对照实验：direct 档（不限速）同样复现，证明与弱网参数无关；补上 reverse 后单次拥塞下载 65578 B / 1.5s、控制口 30ms 正常，**连续 8 轮拥塞档下载全部正常（0 异常，每轮 65578 B 完整、控制口 OK、设备 ALIVE）**。修复落在测试基础设施：`tests/_t_apk_stab.py::require_services()` 现在主动建立 reverse 并做一次真实 200 校验（拿到 502 会明确报错而非挂到 100s 超时）。产品代码未改，EXE/APK 不重打。
+  - 同时确认本机设备**没有 `curl`**（`which curl` 为空），故 `_t_delay_curl_verify.py` 拿不到样本属设备能力边界，非产品回归。
 - **环境边界**：`_t_delay_curl_verify.py` 两次均因设备侧 curl 访问清华镜像拿不到样本（`n=0`）退出，脚本已按分支复位 VPN/场景；这属于外网可达性，不算产品回归。真休眠、24h 浸泡等仍未跑。
 
 最终数字（仅改测试与文档，未改产品/打包输入，EXE/APK 不重打）：全量 pytest **1819 passed / 2 skipped / 24 deselected**，覆盖 **94.08%**（10187 语句/530 缺失 + 3132 分支/226 半分支）；期望来源 **136 模块 / 4109 断言 / 22 镜像**；ruff / EOL / bandit / 3.8 兼容 / `_t_expect` 均绿。所有测试 forward 已撤、EXE 进程已清、设备已复位（`vpn_active=false`、`limit_on=false`）。
@@ -121,7 +122,15 @@ v1.1.26 / v1.1.25 / v1.1.24；更早的版本段与 2026-12-10 / 12-11 的阶段
 - 真机（新 APK，build 140，设备已装新包）：跨端行为对拍 **24/24**（分布参数 + 闭环规则/摘要同格式）、闭环真流量跳段 **9/9**（EXE + APK 各触发提前切段）、设备 API **13/13**、APK TUN 数据面 **12/12**、APK 运行时 spec parity **27/0**（`spec_hash=f74f484e`、20 项参数）、手机代理 E2E **19/19**（从新启动的 App 会话跑）。
 - 产物：EXE `source_sha256=57ec5954…`、APK content `27d6b1b8…`。
 
-**未验证 / 不算通过**：release 联网/strict、20 分钟与 24 小时浸泡、真休眠、iOS 多机型、CI 实跑、多设备独立链路（本机 MuMu 未运行，且模拟器共享宿主网络栈不能验证独立链路）、真 WinDivert 驱动 I/O。
+**边界条件复验（2026-12-20 下午）**
+- **release 联网 / strict 已通过**：当前环境无 `GITHUB_TOKEN`/`GH_TOKEN`、无 `gh`，但公网匿名 API 可用（限额 60 次/小时）；因环境变量 `https_proxy=http://127.0.0.1:13841` 会改写证书，必须加 `--no-proxy`（不关闭证书校验）。实测 `_t_release.py --online --no-proxy` **25/0**、`--strict --no-proxy` **26/0**（v1.1.30 为最新正式版，README 字节数/SHA-256/链接全部一致）。
+- **20 分钟浸泡已通过**：`soak.py --minutes 20 --interval 15` **78 个采样点 / 20.1 分钟，判定 OK**（RSS 斜率 -0.955 MB/min、总变化 -15.13 MB；句柄 -0.05/min；线程 -0.07/min）；`--preset short` 1 分钟自检 `SMOKE_OK`。
+- **24 小时浸泡未跑**：`--preset 24h` 为 1440 分钟 / 60s 采样，需连续挂机 24 小时且机器不休眠，当前会话无法完成。
+- **真休眠未跑**：当前机器为桌面形态（`PCSystemType=1`、机箱类型 3、无电池/无合盖），`_t_suspend_resume.py --real` 需人工合盖/睡眠后回车（交互式）；自动模拟档此前已 7/7 通过，不能替代真休眠。
+- **CI 实跑未跑**：远端 Actions 正常（最近定时 `perf` 在 `5d31f1da` 上 success），但本地 8 个提交未推送且无 `GITHUB_TOKEN`/`gh`；`perf.yml` 无 push 触发（需 `workflow_dispatch`/PR），`release-truth.yml` 可在 push 含 `docs/**` 时触发。要实跑当前提交需推送授权或 token。
+- **真 WinDivert 驱动 I/O 未跑**：当前进程非管理员（`is_admin()=False`），且 `drivers/windivert/` 缺 `WinDivert.dll` + `WinDivert64.sys`（`wn_tun.probe()` 返回缺文件+需管理员）；驱动加载需要管理员权限，当前条件不可运行。
+
+**未验证 / 不算通过**：24 小时浸泡、真休眠、CI 实跑（当前提交）、iOS 多机型、多设备独立链路（本机 MuMu 未运行，且模拟器共享宿主网络栈不能验证独立链路）、真 WinDivert 驱动 I/O。
 
 ## 能力扩展 · 2026-12-17 P0-1 Windows 整机接管（TUN，本地未发版）
 

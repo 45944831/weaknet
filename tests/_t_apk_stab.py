@@ -71,6 +71,14 @@ def require_services(ports=(9126,)):
 
     2026-11-29 排查过一次：_svc_all.py 没常驻时 13 项里 7 项假失败，
     现象全是「0 B / 100s」，很容易误判成弱网引擎的数据面坏了。
+
+    2026-12-21 又排查一次：探针 wn_tun.sh 请求的是设备本地
+    ``http://127.0.0.1:9126/big``，经设备代理 8888 转发。若只在本机起了
+    _svc_all.py 却没做 ``adb reverse tcp:9126 tcp:9126``，设备代理连不上
+    9126，会回 502；探针死等永远不会来的字节，nc 挂到超时，反复几次把
+    整台设备拖到 adb offline。现象被误判成「连续拥塞下载后控制口挂死」，
+    实际是测试环境缺 reverse。这里主动建 reverse 并做一次 200 校验，
+    既修掉假象，也把「缺 reverse」明确报错，而不是挂到 100s 超时。
     """
     missing = []
     for port in ports:
@@ -87,6 +95,31 @@ def require_services(ports=(9126,)):
               " 并保持常驻，再跑本脚本。" % ", ".join(str(p) for p in missing),
               flush=True)
         raise SystemExit(2)
+    # 把 PC 的 9126 映射进设备本地：代理转发 http://127.0.0.1:9126 时要用。
+    for port in ports:
+        r = subprocess.run([ADB, "reverse", "tcp:%d" % port, "tcp:%d" % port],
+                           capture_output=True, text=True, timeout=20)
+        if r.returncode != 0:
+            print("adb reverse tcp:%d 失败：%s" % (port, (r.stderr or "").strip()),
+                  flush=True)
+            raise SystemExit(2)
+    # 反向校验：经设备代理真拉一次，确认拿到数据而不是 502（缺 reverse 的指纹，
+    # 502 只有 66 字节的响应头）。wn_tun.sh 输出 "BYTES <实际> <ms> <期望>"，
+    # 期望=请求字节+响应头；实际>=期望说明真拿到数据。
+    for port in ports:
+        want = 1024
+        txt = sh("sh /data/local/tmp/wn_tun.sh 127.0.0.1 %d %d" % (port, want), t=30)
+        got = None
+        for line in txt.splitlines():
+            p = line.split()
+            if len(p) >= 3 and p[0] == "BYTES":
+                got = int(p[1])
+                break
+        if got is None or got < want:
+            print("设备侧 9126 不可达（代理返回 502 或探针超时）：%r。"
+                  "确认已执行 adb reverse tcp:%d tcp:%d 且设备亮屏。" %
+                  (txt[:120], port, port), flush=True)
+            raise SystemExit(2)
 
 
 def probe(nbytes=0, host=None, port=None, t=200):
