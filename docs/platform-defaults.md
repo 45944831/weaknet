@@ -153,4 +153,4 @@ TCP 窗口回传。新增 `_RunSharePoolTest`（6 条断言）钉住「有界 + 
   系统行为，单元测试只能钉住「代码确实这么调了」。
 - RFC 侧的修复全部有集成测试（真实 socket，不是 mock），用例见
   `tests/test_integration_http_framing.py` 与 `tests/test_unit_http_framing_rules.py`。
-- 未打包、未发布。
+- 该轮未打包、未发布（改动已随后续版本发布）。

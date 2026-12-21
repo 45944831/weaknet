@@ -189,10 +189,18 @@ def test_real_saved_ci_baseline_judges_regression(monkeypatch, tmp_path):
     assert d["ci"] is True
     assert "ci" not in d["fingerprint"]
 
-    # 模拟 GitHub runner：镜像、核数、主机名、Python 补丁版本全都与本机不同
+    # 模拟 GitHub runner：镜像、核数、主机名、Python 补丁版本都与本机不同。
+    # CI 的 same_machine() 只比 major.minor，所以补丁版本必须按当前解释器
+    # 动态构造：写死 3.10.13 会在 Python 3.12 兼容性 job 上被判成跨机
+    # （2026-12-21 perf.yml py312-compat 实测失败），门禁测试本身不能绑版本。
+    cur_py = B.fingerprint()["python"]
+    mm = ".".join(cur_py.split(".")[:2])
+    other_py = mm + (".98" if cur_py.endswith(".99") else ".99")
+    assert B._py_mm(other_py) == B._py_mm(cur_py)
+    assert other_py != cur_py
     d["fingerprint"].update({"platform": "Windows-10-10.0.20348-SP0",
                              "cpu_count": 2, "host": "fv-az-runner",
-                             "python": "3.10.13"})
+                             "python": other_py})
     p.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
 
     v = B.compare("bw_8000_kbps", 5000)       # 注入 -37.5%

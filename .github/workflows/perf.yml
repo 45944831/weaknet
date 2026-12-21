@@ -143,7 +143,9 @@ jobs:
   # 让「README 声明 3.8+」有真实解释器背书。pytest 套件仍只跑 3.10/3.12
   # ——pytest 9 要求 3.9+，3.8 上跑全套会陷入依赖兼容泥潭，无必要。
   py38-syntax:
-    runs-on: ubuntu-latest
+    # ubuntu-latest 已滚到 26.04，setup-python 在该镜像上找不到 Python 3.8
+    # （2026-12-21 release CI 实测 5 秒失败）。3.8 仍需固定 22.04 镜像。
+    runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
