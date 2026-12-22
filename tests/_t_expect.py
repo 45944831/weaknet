@@ -196,7 +196,9 @@ SOURCES = {
     "test_unit_op_sequences.py": ["产品决策"],
     "test_unit_profile.py": ["spec/spec.json"],
     # 构建输入清单的真值就是文件系统本身；「缺一项就打不出包」是产品决策。
-    "test_unit_product_manifest.py": ["平台真值", "docs/build.md"],
+    "test_unit_product_manifest.py": ["平台真值", "docs/build.md",
+                                      "android/src/com/weaknet/app/MainActivity.java",
+                                      "android/src/com/weaknet/app/MainPanels.java"],
     "test_unit_release_truth.py": ["tests/_t_release.py", "产品决策"],
     "test_unit_session.py": ["产品决策", "docs/verification.md"],
     "test_unit_share.py": ["spec/spec.json", "产品决策",

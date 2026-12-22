@@ -163,3 +163,30 @@ def test_stop_all_is_the_same_as_turning_the_switch_off(cb):
     assert st["after"]["limit"] is False, st["after"]
     assert st["after"]["btn"] == "▶ 开启限速", st["after"]["btn"]
     assert any("停止限速，恢复直连" in m for m in st["events"]), st["events"]
+
+
+def test_run_toggle_prompts_takeover_when_not_owned(cb):
+    """未接管时点限速要问一句，且用户点头才走接管 —— 不擅自改系统代理。"""
+    st = _step(cb, "run_takeover_prompt_accept")
+    assert st["takeover"] == 1, "答「是」后没有走一键接管：%r" % (st["takeover"],)
+
+
+def test_run_toggle_takeover_prompt_asks_only_once_per_round(cb):
+    """同一轮重复点开只问一次，别把用户烦走。"""
+    st = _step(cb, "run_takeover_prompt_once")
+    assert st["confirm"].count("askyesno") == 1, st["confirm"]
+    assert st["takeover"] == 1, st["takeover"]
+
+
+def test_run_toggle_takeover_decline_keeps_limit_on(cb):
+    """选「否」不接管，但限速照常开 —— 只测手机/局域网的人不该被打断。"""
+    st = _step(cb, "run_takeover_prompt_decline")
+    assert st["takeover"] == 0, "用户点了「否」却还是接管了：%r" % (st["takeover"],)
+    assert st["limit_on"] is True, "选「否」后限速被关掉了"
+
+
+def test_run_toggle_no_prompt_when_already_owned(cb):
+    """系统代理已是本实例在接管 → 不再多问一句。"""
+    st = _step(cb, "run_takeover_prompt_already_owned")
+    assert st["confirm"] == [], "已接管还弹了确认框：%r" % (st["confirm"],)
+    assert st["takeover"] == 0, st["takeover"]

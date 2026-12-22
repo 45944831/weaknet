@@ -342,7 +342,7 @@ MUTATIONS += [
      lambda d: _step(d, "scope_initial").__setitem__("mode", "only"),
      "test_scope_defaults_to_all_and_highlights_the_active_entry"),
     ("生效中的入口没有实心标记",
-     lambda d: _step(d, "scope_initial").__setitem__("all_btn", "接管一切"),
+     lambda d: _step(d, "scope_initial").__setitem__("all_btn", "接管全部程序"),
      "test_scope_defaults_to_all_and_highlights_the_active_entry"),
     ("重复点「接管一切」也写日志",
      lambda d: _step(d, "scope_all_noop").__setitem__(

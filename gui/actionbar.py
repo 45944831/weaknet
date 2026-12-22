@@ -125,14 +125,58 @@ class ActionBarMixin:
                 return
             W.log_event("config", "代理监听切换为 127.0.0.1（仅本机）")
 
+    # 开启限速时对「本机没被接管」的提示只弹一次：用户明确选了「先不接管」
+    # 之后，同一轮里反复开关限速不该再追问。关掉限速或真正接管后重置。
+    def _maybe_prompt_takeover(self):
+        """开启限速后，若本机流量还没进隧道，问一句要不要一键接管。
+
+        背景（2026-12-21 实测）：「▶开启限速」只把弱网参数灌进引擎，对经过
+        8888 端口的流量生效；「一键接管本机流量」才把系统代理指向 8888。
+        这是两个独立按钮，而接管按钮被收在默认折叠的「连接与本机设置」里。
+        用户点了显眼的限速开关却看不到任何「你还没接管」的提示，以为工具坏了
+        —— 日志里 19:21 那次会话就是只有限速、没有接管。
+
+        两条防线避免误伤：
+        1. 判据用 sysproxy_owned（本实例有没有接管），不是 sysproxy_enabled
+           （别人开的公司代理也算开），否则会提示用户去关掉自己的代理。
+        2. 只问不擅自写：确认后走现成的 toggle_sysproxy()，它失败时本就有
+           可操作提示；取消则限速照常开，不打扰只测手机/局域网的用户。
+        TUN 已接管或已提示过（本轮用户选了不接管）时都不再问。
+        """
+        if getattr(self, "_takeover_prompted", False):
+            return
+        try:
+            already = W.sysproxy_owned() or W.sysproxy_owned_by_this_process() \
+                or W.tun_is_active()
+        except Exception:
+            # 查询失败不该挡住限速本身：宁可不提示，也不能开不了限速
+            return
+        if already:
+            return
+        # 只问这一次；用户选「否」后本轮不再追问
+        self._takeover_prompted = True
+        proxy = "%s:%d" % (W.G.proxy_host, W.G.proxy_port)
+        msg = ("弱网参数已开启，但本机流量还没进来 —— 现在测网页/下载不会变慢。\n\n"
+               "要让本机流量经过弱网，需要把系统代理指向 %s。\n\n"
+               "是否现在一键接管本机流量？\n"
+               "（选「否」则限速仍开着，可用于只测 USB 手机或局域网设备；"
+               "接管后会在顶部显示，退出时自动还原）" % proxy)
+        if messagebox.askyesno("本机流量尚未接管", msg):
+            self.toggle_sysproxy()
+
     def toggle_run(self):
         """开启 / 关闭限速。关闭不是丢场景：preset_key 保留，再开就复原。"""
         want = not W.G.limit_on
         self._run(W.set_limit(want))
         W.log_event("config", "开启限速" if want else "停止限速，恢复直连")
-        # 关掉限速后手机上的代理就没意义了，留着只会让人以为手机坏了 —— 顺手还原
-        if not want:
+        if want:
+            # 限速开了却没接管 = 本机一点变化都没有，这里补一句引导（见方法注释）
+            self._maybe_prompt_takeover()
+        else:
+            # 关掉限速后手机上的代理就没意义了，留着只会让人以为手机坏了 —— 顺手还原
             self.usb_disconnect("停止限速")
+            # 下一轮重新开启时允许再问一次
+            self._takeover_prompted = False
         self.load_current()
         self.refresh()
 

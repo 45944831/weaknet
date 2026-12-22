@@ -88,6 +88,13 @@ public class ShareSheet {
         if (a == null || a.isFinishing()) return;
         if (dlg == null) build();
         reload();
+        if (dlg != null) {
+            dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
+                public void onDismiss(DialogInterface d) {
+                    a.restoreFloat();          // 飘窗是系统悬浮窗，弹窗期间收起过
+                }
+            });
+        }
         if (dlg != null && !dlg.isShowing()) dlg.show();
         h.removeCallbacks(tick);
         h.postDelayed(tick, 3000);

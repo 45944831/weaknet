@@ -16,6 +16,7 @@ import types
 import pytest
 
 import gui.theme as T
+from gui.usb import wifi_manual_help
 import update_check as UC
 import usb_transport as UT
 import wn_identity as ID
@@ -407,3 +408,20 @@ def test_load_settings_ignores_non_dict_json(monkeypatch, tmp_path):
     f.write_text("[1, 2, 3]", encoding="utf-8")
     monkeypatch.setattr(ID, "_settings_file", lambda: f)
     assert ID.load_settings() == {}
+
+
+def test_wifi_manual_help_points_to_visible_usb_button_when_lan_off():
+    """局域网没开时，提示必须指向卡片上看得见的按钮，不能只说「开启局域网访问」。"""
+    s = wifi_manual_help("192.168.1.7", 8888, False)
+    assert "电脑局域网访问：未开启" in s, s
+    assert "192.168.1.7:8888" in s, s
+    assert "点本卡片右上角「Wi-Fi 手动代理」按钮" in s, s
+    assert "代理改回「无」" in s, s
+
+
+def test_wifi_manual_help_drops_lan_step_when_already_on():
+    """已开启局域网访问时别再让用户去点开关，直接给填代理的步骤。"""
+    s = wifi_manual_help("192.168.1.7", 8888, True)
+    assert "电脑局域网访问：已开启" in s, s
+    assert "点本卡片右上角「Wi-Fi 手动代理」按钮" not in s, s
+    assert "主机名填上面的 IP，端口填 8888" in s, s

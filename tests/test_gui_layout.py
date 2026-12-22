@@ -280,7 +280,7 @@ def test_expanding_diag_keeps_layout_sane(layout):
     expanded = {x["role"]: x for x in layout["states"]["expanded"]["widgets"] if x["role"]}
 
     for role in ("lab_proxy", "lab_ctrl", "btn_sys", "btn_lan"):
-        assert role not in collapsed, "%s 默认应当是收起的" % role
+        assert role not in collapsed, "%s 收起态不该出现" % role
         assert role in expanded, "展开后 %s 没出现" % role
         r = expanded[role]["rect"]
         assert _inside(r, w, h), "展开后 %s 越界：%s" % (role, r)
@@ -333,3 +333,10 @@ def test_layout_survives_font_scaling(layout_factory, scaling):
     test_buttons_have_text_and_usable_size(data)
     test_preset_buttons_fit_in_left_column(data)
     test_expanding_diag_keeps_layout_sane(data)
+
+
+def test_usb_card_has_wifi_manual_proxy_entry(layout):
+    """错误弹窗里提到的 Wi-Fi 退路，必须在 USB 卡片里有看得见的入口。"""
+    texts = [x["text"] for x in layout["states"]["collapsed"]["widgets"]]
+    assert any("Wi-Fi 手动代理" in t for t in texts), \
+        "右栏看不到「Wi-Fi 手动代理」按钮：%r" % (texts,)

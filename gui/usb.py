@@ -16,7 +16,30 @@ from tkinter import messagebox
 import weaknet as W
 import usb_phone as UP
 
-from gui.theme import (ACCENT, BTN2, CARD, FONT, FONT_B, MUTED, OK, TEXT, WARN)
+from gui.theme import (ACCENT, BTN2, CARD, FONT, FONT_B, MUTED, OK, TEXT, WARN, center_popup)
+
+
+def wifi_manual_help(lan, port, lan_on):
+    """Wi-Fi 手动代理说明：错误弹窗与卡片按钮共用同一份文案，避免两处漂移。"""
+    ip = lan or "电脑的局域网 IP"
+    head = ("手机连上与电脑同一个 Wi-Fi，在 WLAN 的代理里填：\n\n"
+            "    %s:%d\n\n"
+            "电脑局域网访问：%s\n" % (ip, port, "已开启" if lan_on else "未开启"))
+    if lan_on:
+        return head + ("\n步骤：\n"
+                       "1. 手机「设置 → WLAN」长按当前网络 → 修改网络 → 代理「手动」\n"
+                       "2. 主机名填上面的 IP，端口填 %d，保存\n"
+                       "3. 测完把代理改回「无」\n\n"
+                       "这条路径不做认证（Android 原生代理没有凭据输入口），"
+                       "端口对整个网段开放，请只在可信任网络使用。" % port)
+    return head + ("\n步骤：\n"
+                   "1. 点本卡片右上角「Wi-Fi 手动代理」按钮（或顶栏「开启局域网访问」）\n"
+                   "2. 手机「设置 → WLAN」长按当前网络 → 修改网络 → 代理「手动」\n"
+                   "3. 主机名填上面的 IP，端口填 %d，保存\n"
+                   "4. 测完把代理改回「无」，并关闭局域网访问\n\n"
+                   "这条路径不做认证（Android 原生代理没有凭据输入口），"
+                   "端口对整个网段开放，请只在可信任网络使用。" % port)
+
 
 class UsbMixin:
     """Usb。仅供 App 多继承使用，不单独实例化。"""
@@ -24,8 +47,11 @@ class UsbMixin:
     def _build_usb(self):
         # 内容可滚：小屏 + 系统字体放大时，这张卡会比右栏分配的还高
         # （字体行高变大、adb 长路径还会多换几行），不滚就只能把日志挤掉。
-        box = self._card(self.col_right, "📱 USB 手机弱网（免装 APK）",
-                         scroll=True, grid_row=0)
+        # 右上角放「Wi-Fi 手动代理」入口：错误弹窗里提到这条退路，界面就得有
+        # 看得见的按钮。放标题行不占卡片高度，滚动区被裁时依然在视野里。
+        box, _ = self._card_x(self.col_right, "📱 USB 手机弱网",
+                              scroll=True, grid_row=0,
+                              action=("Wi-Fi 手动代理", self._usb_wifi_help))
         # 右栏按「日志优先」分高度时，要知道这张卡的内容到底需要多高。
         self._usb_body = box
         box.bind("<Configure>", self._right_reflow, add="+")
@@ -331,10 +357,36 @@ class UsbMixin:
                 "1. 手机「开发者选项」里打开「USB 调试（安全设置）」或"
                 "「禁止权限监控」，拔插 USB 后重试\n"
                 "2. 手机已 root：先执行 adb root 再连\n"
-                "3. 改用 Wi-Fi 手动代理：手机连上与电脑同一个 Wi-Fi，在 WLAN 的"
-                "代理里填 %s:%d（电脑这边要先开「开启局域网访问」）\n"
+                "3. 改用 Wi-Fi 手动代理：点本卡片右上角「Wi-Fi 手动代理」按钮，"
+                "按说明在 WLAN 的代理里填 %s:%d（电脑这边要先开「开启局域网访问」）\n"
                 "4. 或在手机上安装 WeakNet.apk —— VpnService 直接接管整机流量，"
                 "不需要这些权限" % (lan, port))
+
+    def _usb_wifi_help(self):
+        """打开 Wi-Fi 手动代理说明窗，并可直接开启/关闭局域网访问。"""
+        lan = W.G.lan_ip or "电脑的局域网 IP"
+        port = W.G.proxy_port
+        lan_on = W.G.proxy_host != "127.0.0.1"
+        win = tk.Toplevel(self.root)
+        win.title("Wi-Fi 手动代理")
+        win.transient(self.root)
+        win.resizable(False, False)
+        tk.Label(win, text=wifi_manual_help(lan, port, lan_on), justify="left",
+                 anchor="w", wraplength=420).pack(padx=16, pady=(14, 8))
+        bar = tk.Frame(win)
+        bar.pack(fill="x", padx=16, pady=(0, 14))
+
+        def toggle_and_close():
+            win.destroy()
+            self.toggle_lan()
+
+        tk.Button(bar, text="关闭局域网访问" if lan_on else "开启局域网访问",
+                  font=FONT, bg=BTN2, fg=TEXT, relief="flat", padx=10, pady=4,
+                  cursor="hand2", command=toggle_and_close).pack(side="left")
+        tk.Button(bar, text="关闭", font=FONT, bg=BTN2, fg=TEXT, relief="flat",
+                  padx=10, pady=4, cursor="hand2",
+                  command=win.destroy).pack(side="right")
+        center_popup(win, self.root)
 
     def usb_disconnect(self, reason="", wait=False):
         """还原手机直连。wait=True 时同步跑（退出程序时用，没机会等回调）。"""

@@ -47,7 +47,7 @@ class PresetsMixin:
                 continue
             group = tk.Frame(box, bg=CARD)
             group.pack(fill="x", pady=(0, 4))
-            tk.Label(group, text=cat, font=FONT, bg=CARD, fg=MUTED).pack(side="left", padx=(0, 10))
+            tk.Label(group, text=cat, font=FONT_B, bg=CARD, fg=MUTED).pack(side="left", padx=(0, 10))
             grid = tk.Frame(group, bg=CARD)
             grid.pack(side="left", fill="x")
             for i, (key, name) in enumerate(items):

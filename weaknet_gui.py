@@ -136,7 +136,7 @@ def _apply_window_icon(root):
 # 不能被主模块反向 import（会循环）。这里显式导入，名字保持不变。
 from gui.theme import (BG, CARD, TEXT, MUTED, ACCENT, ERR,  # noqa: F401  # ERR 供测试引入
                        OK, WARN, BTN2, FIELD, FONT, FONT_B, _darken_titlebar,
-                       _scrollbar, _apply_theme)
+                       _scrollbar, _apply_theme, center_popup)
 from gui.notes import NotesMixin
 from gui.scope import ScopeMixin
 from gui.share import ShareMixin
@@ -343,12 +343,14 @@ class App(LeftColMixin, HeaderMixin, PresetsMixin, ComboEditorMixin, ActionBarMi
         if self._diag_body.winfo_manager():
             self._diag_body.pack_forget()
             self._diag_arrow.config(text="▸")
+            self._diag_hint.config(text="（点击展开）")
         else:
             # 必须插到统计行之前：diag 在统计行之前创建但从没 pack 过，
             # 直接 pack 会追加到 top 末尾，展开后跑到统计下面、和折叠条分离。
             self._diag_body.pack(fill="x", padx=14, pady=(4, 0),
                                  before=self._stat_row)
             self._diag_arrow.config(text="▾")
+            self._diag_hint.config(text="（点击收起）")
 
     def show_shortcuts(self):
         """快捷键说明窗：让键盘路径可被发现，而不是藏在代码里。"""
@@ -383,14 +385,7 @@ class App(LeftColMixin, HeaderMixin, PresetsMixin, ComboEditorMixin, ActionBarMi
         win.bind("<Escape>", lambda _e: self.close_shortcuts())
         win.protocol("WM_DELETE_WINDOW", self.close_shortcuts)
         self.keys_win = win
-        try:                                    # 居中到主窗口上
-            self.root.update_idletasks()
-            rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
-            rw, rh = self.root.winfo_width(), self.root.winfo_height()
-            win.geometry("+%d+%d" % (max(0, rx + (rw - 420) // 2),
-                                     max(0, ry + (rh - 330) // 2)))
-        except Exception:
-            pass
+        center_popup(win, self.root)            # 居中到主窗口上
         win.deiconify()
 
     def close_shortcuts(self):

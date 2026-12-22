@@ -190,3 +190,101 @@ def test_set_reports_whether_it_changed(app):
     assert a._set(lab, text="y") is True
     assert a._set(lab, text="y", fg=G.TEXT) is True   # 新增选项也算变化
     assert a._set(lab, text="y", fg=G.TEXT) is False
+
+
+def test_diag_title_bold_and_expand_hint_follows_state(app):
+    """可展开区标题要加粗，并像左栏折叠卡一样写出「点击展开 / 收起」。"""
+    a, _root = app
+    assert "bold" in str(a._diag_title.cget("font")), a._diag_title.cget("font")
+    assert a._diag_hint.cget("text") == "（点击收起）"   # 默认展开
+    a.toggle_diag()
+    assert a._diag_arrow.cget("text") == "▸"
+    assert a._diag_hint.cget("text") == "（点击展开）"
+    a.toggle_diag()
+    assert a._diag_arrow.cget("text") == "▾"
+    assert a._diag_hint.cget("text") == "（点击收起）"
+
+    # 预设里的分组标题也算标题，不能只有卡片标题加粗
+    def _all_labels(widget):
+        for child in widget.winfo_children():
+            if isinstance(child, tk.Label):
+                yield child
+            yield from _all_labels(child)
+
+    groups = [w for w in _all_labels(a.root)
+              if w.cget("text") in ("常规网络", "弱网环境", "极端环境")]
+    assert groups
+    for w in groups:
+        assert "bold" in str(w.cget("font")), (w.cget("text"), w.cget("font"))
+
+
+def _assert_centered(a, win, anchor=None):
+    """弹窗必须既 transient 到 anchor，又居中压在其上（不能丢到屏幕角落）。"""
+    anchor = anchor or a.root
+    win.update_idletasks()
+    anchor.update_idletasks()
+    pos = win.geometry().split("+")[1:]
+    x, y = int(pos[0]), int(pos[1])
+    w = win.winfo_reqwidth() if win.winfo_width() <= 1 else win.winfo_width()
+    h = win.winfo_reqheight() if win.winfo_height() <= 1 else win.winfo_height()
+    ax, ay = anchor.winfo_rootx(), anchor.winfo_rooty()
+    aw, ah = anchor.winfo_width(), anchor.winfo_height()
+    sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+    cx = max(0, min(ax + (aw - w) // 2, sw - w))
+    cy = max(0, min(ay + (ah - h) // 2, sh - h))
+    assert str(win.wm_transient()) == str(anchor), (win.title(), "transient 不对")
+    assert abs(x - cx) <= 4, (win.title(), x, cx, ax, aw, w)
+    assert abs(y - cy) <= 4, (win.title(), y, cy, ay, ah, h)
+
+
+def test_secondary_windows_center_on_main(app):
+    """所有二级弹窗都必须居中压在主窗口之上，不许被系统丢到屏幕左上角。
+
+    回归「Wi-Fi 手动代理」说明窗：只设 transient 不设坐标，Windows 会把新
+    Toplevel 放到 (0,0) 附近，用户从右栏点开却要跑到左上角去找。
+    """
+    a, root = app
+    a._usb_wifi_help()
+    tops = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
+    assert tops
+    _assert_centered(a, tops[-1])
+    tops[-1].destroy()
+
+    a.open_chart()
+    _assert_centered(a, a._chart_win)
+    a.close_chart()
+    a.open_rules()
+    _assert_centered(a, a.rules_win)
+    a.close_rules()
+    a.open_scope()
+    _assert_centered(a, a.scope_win)
+    a.close_scope(force=True)
+    a.open_share()
+    _assert_centered(a, a.share_win)
+    a.close_share()
+    a.open_preset_notes()
+    _assert_centered(a, a.notes_win)
+    a.close_preset_notes()
+    a.show_shortcuts()
+    _assert_centered(a, a.keys_win)
+    a.close_shortcuts()
+    a.open_combo_editor()
+    _assert_centered(a, a.combo_win)
+    a.close_combo_editor()
+
+
+def test_combo_notes_centers_on_editor(app):
+    """从组合编辑器点开的说明窗，应居中压在编辑器上而非主窗口或屏幕角落。"""
+    a, root = app
+    root.geometry("+-3000+-3000")
+    root.deiconify()                 # 临时映射，让编辑器有真实尺寸可作 anchor
+    try:
+        a.open_combo_editor()
+        a.combo_win.geometry("700x520")
+        a.combo_win.update_idletasks()
+        a.open_combo_notes(a.combo_win)
+        _assert_centered(a, a.combo_notes_win, a.combo_win)
+        a.close_combo_notes()
+        a.close_combo_editor()
+    finally:
+        root.withdraw()

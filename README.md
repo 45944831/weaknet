@@ -14,9 +14,9 @@
 > 不用改代码、不用装抓包工具，整台手机立刻进入该网络环境。限速、延迟、丢包参数实时可调，停止后网络瞬间恢复。
 > Windows EXE 与 Android App 操作一致；也能给**没装 App 的手机**做弱网（见[USB 手机弱网](#usb-手机弱网手机免装-app)）。
 
-**v1.1.31** · Windows（EXE） · Android 7.0+ · [下载最新版](https://github.com/45944831/weaknet/releases/latest)
+**v1.1.32** · Windows（EXE） · Android 7.0+ · [下载最新版](https://github.com/45944831/weaknet/releases/latest)
 
-> **v1.1.31**：出厂默认组合演示闭环 + 产物级复测版（build 141，`spec_hash=845ce9cf`）。默认组合由 5 支增到 **8 支**，新增 3 支「示例·」组合直接演示 RTT 跳段、丢包跳段、故障即停；seed 升到 v2，老用户重开即注入，同名不覆盖已有数据。Android 组合说明里的「点这里看详情」改为红色下划线，可点击部分一眼可辨。保留 v1.1.30 的复审缺陷修复、20 项参数与闭环触发能力；本版以重打后的 EXE/APK 完成 artifact 与 device 产物级验收（跨端行为 24/24、闭环真流量 9/9、APK TUN 12/12、七相位 50/50）。弱网开启/控制**未增加任何访问码或鉴权**，局域网共享的既有便利机制保持不变。
+> **v1.1.32**：界面修复版（build 142，`spec_hash=845ce9cf` 与上一版相同，不改规格）。USB 卡片标题行常驻「Wi-Fi 手动代理」按钮，提示与入口不再脱节；所有分区标题加粗、可展开区标出「点击展开/收起」；所有二级弹窗统一居中显示在主界面上（修复前会跑到屏幕左上角）；Android「环境共享」弹窗打开时自动收起限速飘窗，不再被盖住吃掉点击。保留 v1.1.31 的 8 支默认组合（含 3 支闭环示例）、20 项参数与闭环触发能力，并以重打后的 EXE/APK 完成 artifact 层 5/5、Java 34 套与全量 pytest 回归。弱网开启/控制**未增加任何访问码或鉴权**，局域网共享的既有便利机制保持不变。
 >
 > 历次版本的变更说明与实测数据见 [Releases](https://github.com/45944831/weaknet/releases) 与[验证记录](docs/verification.md)。
 
@@ -50,10 +50,10 @@
 
 | 文件 | 平台 | 大小 | SHA-256（前 16 位，发布资产） |
 |---|---|---|---|
-| [`WeakNet.exe`](https://github.com/45944831/weaknet/releases/download/v1.1.31/WeakNet.exe) | Windows GUI，免装 Python，无 DOS 黑框 | 10.53 MB | `366dffa848d75a78` |
-| [`WeakNet.apk`](https://github.com/45944831/weaknet/releases/download/v1.1.31/WeakNet.apk) | Android 7.0+ | 253 KB | `e2e6da47a4667c73` |
+| [`WeakNet.exe`](https://github.com/45944831/weaknet/releases/download/v1.1.32/WeakNet.exe) | Windows GUI，免装 Python，无 DOS 黑框 | 10.54 MB | `3eb32b94dce4f055` |
+| [`WeakNet.apk`](https://github.com/45944831/weaknet/releases/download/v1.1.32/WeakNet.apk) | Android 7.0+ | 253 KB | `ae6fb409d07e65d4` |
 
-> 上表是 **Releases v1.1.31 发布资产**的指纹，由 `tests/_t_release.py --strict` 从 Release API
+> 上表是 **Releases v1.1.32 发布资产**的指纹，由 `tests/_t_release.py --strict` 从 Release API
 > 取回字节数与 SHA-256 逐项比对。发布资产即本次本机构建并过了产物层的同一份文件，字节一致
 > （每次重打都会变，见 [验证记录](docs/verification.md)）。校验下载完整性时只与 Release 页
 > 公布的值比对，不要拿后来重打的值套发布资产。
@@ -64,16 +64,16 @@
 <summary>完整 SHA-256</summary>
 
 ```text
-366dffa848d75a78ff3628d6e601a04ce44663ff0747a3287f9d830cbf656e1d  WeakNet.exe
-e2e6da47a4667c733841cf676e76215dde814c6b959df1f7fd2e88d6858cb99e  WeakNet.apk
+3eb32b94dce4f055983af2f8e2bf332a568c9ce5e0fb23af9191b4eafabfca0e  WeakNet.exe
+ae6fb409d07e65d4f4c39c382d018bdccb39a5e8978fec19ad8a923ff5d9fddd  WeakNet.apk
 ```
 
-以上两项是 Releases v1.1.31 **发布资产**的完整指纹，即本轮重打并上传的同一份文件。
+以上两项是 Releases v1.1.32 **发布资产**的完整指纹，即本轮重打并上传的同一份文件。
 
 </details>
 
 > GitHub 下载慢时可在链接前加 `https://ghfast.top/` 走镜像，例如
-> `https://ghfast.top/https://github.com/45944831/weaknet/releases/download/v1.1.31/WeakNet.exe`。
+> `https://ghfast.top/https://github.com/45944831/weaknet/releases/download/v1.1.32/WeakNet.exe`。
 
 ## 快速开始
 

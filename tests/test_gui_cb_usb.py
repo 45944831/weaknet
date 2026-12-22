@@ -128,6 +128,8 @@ def test_usb_settings_rejection_explains_the_rom_limit(cb):
     body = _texts(st)
     assert "WRITE_SECURE_SETTINGS" in body, body
     assert "VpnService" in body, "没给出「装 APK」这条退路：%r" % (body,)
+    assert "Wi-Fi 手动代理" in body and "右上角" in body, \
+        "提到了 Wi-Fi 退路却没指向卡片右上角的入口：%r" % (body,)
 
 
 def test_usb_connect_failure_is_titled_by_stage(cb):

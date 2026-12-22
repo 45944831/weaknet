@@ -8,7 +8,8 @@ import math
 import tkinter as tk
 from tkinter import ttk, messagebox
 import weaknet as W
-from gui.theme import (ACCENT, BG, BTN2, CARD, LINE, TEXT, MUTED, ERR, FIELD, SELECT, FONT, FONT_B)
+from gui.theme import (ACCENT, BG, BTN2, CARD, LINE, TEXT, MUTED, ERR, FIELD, SELECT, FONT, FONT_B,
+                       center_popup)
 from gui.text import SHORT, _cap_name_var
 from gui import state as S
 
@@ -190,14 +191,6 @@ class ComboEditorMixin:
             win.transient(self.root)
         except Exception:
             pass
-        try:                                    # 居中到主窗口上
-            self.root.update_idletasks()
-            rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
-            rw, rh = self.root.winfo_width(), self.root.winfo_height()
-            win.geometry("+%d+%d" % (max(0, rx + (rw - 520) // 2),
-                                     max(0, ry + (rh - 520) // 2)))
-        except Exception:
-            pass
         win.protocol("WM_DELETE_WINDOW", self.close_combo_editor)
         self.combo_win = win
         self._combo_editing = combo["id"] if combo else None
@@ -331,6 +324,7 @@ class ComboEditorMixin:
                              "上限 %d 段。保存后可以接着排下一支，不用关窗。" % W.MAX_COMBO_STEPS,
                  font=FONT, bg=CARD, fg=MUTED, anchor="w", justify="left",
                  wraplength=430).pack(fill="x", pady=(6, 0))
+        center_popup(win, self.root)            # 内容 pack 完再居中到主窗口上
 
     def _combo_open_notes(self):
         """编辑器里的「！」：打开组合说明，挂在编辑器下面。

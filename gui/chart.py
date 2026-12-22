@@ -18,7 +18,7 @@ import math
 import tkinter as tk
 
 from gui.text import fmt_rate
-from gui.theme import (BG, CARD, LINE, MUTED, ACCENT, OK, FONT)
+from gui.theme import (BG, CARD, LINE, MUTED, ACCENT, OK, FONT, center_popup)
 
 CAP = 60                 # 60 点 × 0.5s = 最近 30 秒
 HEADROOM = 1.2           # 上界留 20% 余量，曲线不贴顶
@@ -145,6 +145,7 @@ class ChartMixin:
             win.protocol("WM_DELETE_WINDOW", self.close_chart)
         except Exception:
             pass
+        center_popup(win, self.root)
         self.chart_draw()
 
     def close_chart(self):

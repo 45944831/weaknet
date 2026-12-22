@@ -199,3 +199,47 @@ FONT = ("Microsoft YaHei UI", 9)
 FONT_B = ("Microsoft YaHei UI", 9, "bold")
 FONT_T = ("Microsoft YaHei UI", 13, "bold")
 
+
+def center_popup(win, anchor=None):
+    """把二级弹窗居中压在 anchor（默认主窗口）之上，避免系统乱放。
+
+    transient 只保证层级跟着主窗口，不保证位置：新建 Toplevel 不给坐标时
+    Windows 会把它丢到屏幕左上角（如「Wi-Fi 手动代理」说明窗）。这里统一
+    处理 transient + 居中坐标 + lift，只改位置不动尺寸。调用点应在内容
+    pack 完后，以便读到真实尺寸；anchor 可传父弹窗（说明窗挂在编辑器上）。
+    """
+    anchor = anchor if anchor is not None else win.master
+    try:
+        win.transient(anchor)
+    except Exception:
+        pass
+    try:
+        win.update_idletasks()
+        anchor.update_idletasks()
+        # 优先取显式 geometry("WxH") 的尺寸，否则按请求尺寸
+        size = win.geometry().split("+")[0]
+        w = h = None
+        if "x" in size:
+            a, b = size.split("x", 1)
+            if a.isdigit() and b.isdigit() and int(a) > 1 and int(b) > 1:
+                w, h = int(a), int(b)
+        if w is None or h is None:
+            w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        ax, ay = anchor.winfo_rootx(), anchor.winfo_rooty()
+        aw, ah = anchor.winfo_width(), anchor.winfo_height()
+        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+        # anchor 尚未映射完时尺寸为 0，别把弹窗摆到 (0,0)，延后一帧重算
+        if aw <= 1 or ah <= 1:
+            win.after(60, lambda: center_popup(win, anchor))
+            return win
+        x = max(0, min(ax + (aw - w) // 2, sw - w))
+        y = max(0, min(ay + (ah - h) // 2, sh - h))
+        win.geometry("+%d+%d" % (x, y))
+    except Exception:
+        pass
+    try:
+        win.lift()
+    except Exception:
+        pass
+    return win
+

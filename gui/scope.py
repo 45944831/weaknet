@@ -10,7 +10,8 @@ from tkinter import messagebox
 import weaknet as W
 from gui import state as S
 
-from gui.theme import (ACCENT, BG, BTN2, CARD, FONT, FONT_B, FONT_T, LINE, MUTED, SELECT, TEXT, _scrollbar)
+from gui.theme import (ACCENT, BG, BTN2, CARD, FONT, FONT_B, FONT_T, LINE, MUTED, SELECT, TEXT,
+                       _scrollbar, center_popup)
 
 class ScopeMixin:
     """Scope。仅供 App 多继承使用，不单独实例化。"""
@@ -23,7 +24,7 @@ class ScopeMixin:
         不受任何弱网影响，效果等同没被接管。
 
         候选程序动辄几十上百个，直接摊在主窗口会把下面的面板挤没，
-        所以主界面只放两个并排入口（接管一切 / 接管范围…），勾选放进二级窗口（open_scope）。
+        所以主界面只放两个并排入口（接管全部程序 / 接管范围…），勾选放进二级窗口（open_scope）。
         """
         box = self._card(self.root, "接管范围")
         self.scope_card = box
@@ -39,7 +40,7 @@ class ScopeMixin:
         self.lab_scope = tk.Label(row, text="全部程序", font=FONT_B, bg=CARD,
                                   fg=TEXT, anchor="w")
         self.lab_scope.pack(side="left")
-        # 两个入口并排：[接管一切] [接管范围…]，当前生效的那个高亮成实心主按钮
+        # 两个入口并排：[接管全部程序] [接管范围…]，当前生效的那个高亮成实心主按钮
         self.scope_open_btn = tk.Button(
             row, font=FONT_B, relief="flat", padx=14, pady=5,
             cursor="hand2", command=self.open_scope)
@@ -48,8 +49,9 @@ class ScopeMixin:
             row, font=FONT_B, relief="flat", padx=14, pady=5,
             cursor="hand2", command=self.scope_all)
         self.scope_all_btn.pack(side="right", padx=(8, 0))
-        tk.Label(box, text="范围外的程序仍会经过代理，但会被原样转发、不受弱网影响；"
-                           "程序需先发起过网络连接才会出现在列表里。",
+        tk.Label(box, text="这里只决定哪些程序受弱网影响，不会让本机流量经过 WeakNet。"
+                           "要让电脑上的网页/下载变慢，请展开顶部「连接与本机设置」→「一键接管本机流量」。"
+                           "范围外的程序仍会经过代理但被原样转发；程序需先发起过网络连接才会出现在列表里。",
                  font=FONT, bg=CARD, fg=MUTED, anchor="w", justify="left",
                  wraplength=800).pack(fill="x", pady=(6, 0))
         self._scope_tip()
@@ -65,7 +67,7 @@ class ScopeMixin:
                       fg=self._tone(item["fg"]))
 
     def scope_all(self):
-        """「接管一切」：一键回到全部接管（已是全部就不重复写，免得多一条无用日志）"""
+        """「接管全部程序」：一键回到全部接管（已是全部就不重复写，免得多一条无用日志）"""
         if W.G.scope_mode == "all":
             return
         W.set_scope("all", [])
@@ -162,6 +164,7 @@ class ScopeMixin:
         win.protocol("WM_DELETE_WINDOW", lambda: self.close_scope())
         win.bind("<Escape>", lambda _e: self.close_scope())
 
+        center_popup(win, self.root)
         self.reload_scope()
         try:
             ent.focus_set()

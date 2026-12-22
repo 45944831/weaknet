@@ -18,23 +18,23 @@ pytestmark = pytest.mark.integration
 
 def test_shortcut_runs_the_action(cb):
     st = _step(cb, "shortcut_runs_action")
-    assert st["before"] is False, "诊断区一开始就是展开的，这一步测不到切换"
-    assert st["mid"] is True, "按了 Ctrl+D 但诊断区没展开"
-    assert st["restored"] is False, "再按一次没收回"
+    # 用相对状态：Ctrl+D 每次都翻转，连按两次回到起手状态。
+    # 不写死 True/False，默认展开/收起都成立，测的是「切换」本身。
+    assert st["mid"] != st["before"], "按了 Ctrl+D 但诊断区状态没翻转"
+    assert st["restored"] == st["before"], "再按一次没回到起手状态"
 
 
 def test_shortcut_is_not_hijacked_while_typing(cb):
     """焦点在输入框时 Ctrl+A/C/V 是输入本能，不能被全局快捷键抢走。"""
     st = _step(cb, "shortcut_blocked_in_text")
     assert st["focused_class"] == "Entry", st["focused_class"]
-    assert st["after"] is False, "焦点在输入框里，快捷键还是触发了"
+    assert st["after"] == st["before"], "焦点在输入框里，快捷键还是翻转了状态"
 
 
 def test_shortcut_still_works_when_focus_cannot_be_read(cb):
     """问不到焦点是常态（窗口没激活），不能因此把快捷键整个关掉。"""
     st = _step(cb, "shortcut_focus_error")
-    assert st["before"] is False
-    assert st["after"] is True, "读焦点抛异常后动作没执行"
+    assert st["after"] != st["before"], "读焦点抛异常后动作没执行"
 
 
 def test_shortcut_ignores_unknown_action(cb):
@@ -44,14 +44,14 @@ def test_shortcut_ignores_unknown_action(cb):
 def test_shortcut_ignores_while_closing(cb):
     """正在关窗时按快捷键不能再去碰控件，否则会往已销毁的窗口里写。"""
     st = _step(cb, "shortcut_blocked_when_closing")
-    assert st["after"] is False
+    assert st["after"] == st["before"], "关窗时快捷键还是翻转了诊断区状态"
 
 
 def test_shortcut_gives_way_to_secondary_window(cb):
     st = _step(cb, "dialog_open_blocks_shortcut")
     assert st["base"] is False, "起手就有窗口开着：后面判不出守卫有没有生效"
     assert st["with_keys"] is True, "快捷键说明窗开着却没被认出来"
-    assert st["blocked"] is False, "二级窗口开着，主窗动作还是被触发了"
+    assert st["blocked"] == st["before"], "二级窗口开着，主窗动作还是被触发了"
     assert st["broken"] is False, "窗口状态读不出来时应按「没开」处理"
     assert st["after"] is False, "说明窗关了以后还认为有窗口开着"
 

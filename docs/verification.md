@@ -16,8 +16,9 @@ v1.1.26 / v1.1.25 / v1.1.24；更早的版本段与 2026-12-10 / 12-11 的阶段
 
 ## 索引
 
-### 本页保留（v1.1.24 – v1.1.31）
+### 本页保留（v1.1.24 – v1.1.32）
 
+- v1.1.32（已发版）· 2026-12-22 界面提示与弹窗位置修复 + APK 浮窗遮挡修复
 - v1.1.31（已发版）· 2026-12-21 默认组合演示闭环 + 产物级真实全量复测
 - 损伤分布 + 闭环触发 + 界面说明 · 2026-12-18/19（已并入 v1.1.31：20 项参数 / 组合闭环 / 说明窗章节）
 - 产品缺口第一批 · 2026-12-17（已并入 v1.1.31：CI 自动化 / 报告 HTML+CSV / 网络画像反推）
@@ -49,6 +50,26 @@ v1.1.26 / v1.1.25 / v1.1.24；更早的版本段与 2026-12-10 / 12-11 的阶段
 
 ---
 
+## v1.1.32（2026-12-22 发版）
+
+build 142，`spec_hash=845ce9cf`（与 v1.1.31 相同，本版不改规格）。本版只做用户可见的界面修复，不改损伤模型、组合规格、控制口契约；弱网开启 / 控制仍无访问码、无 token、无鉴权。
+
+**发布资产（本地重打并上传，与 Release 逐字节一致）**
+
+| 文件 | 大小 | SHA-256 |
+|---|---|---|
+| `WeakNet.exe` | 11,045,759 B | `3eb32b94dce4f055983af2f8e2bf332a568c9ce5e0fb23af9191b4eafabfca0e` |
+| `WeakNet.apk` | 259,181 B | `ae6fb409d07e65d4f4c39c382d018bdccb39a5e8978fec19ad8a923ff5d9fddd` |
+
+APK 内容指纹（与构建时刻无关）`d7394ff6f85ead500ba1574e41cc11f4b7ad26c2150891c11ff2d308b1629a15`，旧 v1.1.31 包 `e2e6da47…` 备份在 `_tmp/WeakNet.v131.final.apk`；EXE 旧包备份 `_tmp/WeakNet.v131.final.exe`。
+
+**用户可见变化与实测**
+- USB 卡片「Wi-Fi 手动代理」入口、所有分区标题加粗、可展开区提示、9 个二级弹窗居中、Android 共享弹窗浮窗收/放——逐项背景与实现见下段「本地工作区后续修复（已并入 v1.1.32）」。
+- **实测**：重打产物后 artifact 层 **5/5**（版本门禁 18/18、EXE 行为、新鲜度、冒烟、退出残留）；Java 34 套全过；串行全量 pytest **1849 passed / 2 skipped / exit 0**；真实 Tk 用例锁定 9 弹窗居中、源码契约用例锁定 8 个 Android 弹窗浮窗收/放配对；EOL、ruff、`_t_expect`（136 模块 / 4183 断言 / 22 镜像）、`git diff --check` 全过。
+- **边界**：真机交互未验（本轮设备未连接，APK 修复只做到代码层、Java 套件与产物层）；24 小时浸泡、真休眠、iOS、多设备独立链路、真 WinDivert 驱动 I/O 仍未验证，不算通过。
+
+---
+
 ## v1.1.31（2026-12-21 发版）
 
 build 141，`spec_hash=845ce9cf`。承接本地 master 上 9 个提交与工作区默认组合改动，正式发版；弱网开启 / 控制没有引入 token、鉴权或配对码。
@@ -65,6 +86,61 @@ build 141，`spec_hash=845ce9cf`。承接本地 master 上 9 个提交与工作�
 **本轮实测**：重打后 artifact 层 **5/5**（版本门禁 18/18）；产物级 device 脚本跨端行为 **24/24**、闭环真流量 **9/9**、APK TUN **12/12**、手机代理 **19/19**、设备 API **13/13**、USB **5/5**、七相位 **50/50**、真实客户端 **6/6**、双版本 EXE 对照 **23/23**。代码逻辑层（local/java/mutation/pytest）未在本轮重跑，历史结果见下文。
 
 **CI**：push 触发 `release-truth` 三次（master、tag、文档回填）均 success；Release 事件首次运行在资产上传完成前抓取 Release，A3 缺资产而失败，资产上传完成后重跑 attempt 2 success。Release 事件同时触发的 `perf.yml` 运行 `50744672030` 失败两项：`py38-syntax` 因 `ubuntu-latest` 滚到 26.04 后 setup-python 找不到 Python 3.8，`py312-compat` 因 `test_real_saved_ci_baseline_judges_regression` 写死 `3.10.13` 在 Python 3.12 上被判跨机。修复提交 `95a7922` 将 `py38-syntax` 固定 `ubuntu-22.04`、测试按当前解释器主版本动态构造补丁版本；推送后 `release-truth` 运行 `50746810012` success，`workflow_dispatch` 触发的 `perf` 运行 `50746820406` **全绿**（`lint-and-java`、`py38-syntax`、`py312-compat`、`unit-tests`、`mutation`、`perf-gate`、20 分钟 `soak` 均 success；`perf-quick`、`perf-release-baseline` 按触发条件 skipped）。发布真值本地联网 strict **26/0**（`--no-proxy`，不关证书校验）。24 小时浸泡、真休眠、iOS、多设备独立链路、真 WinDivert 驱动 I/O 仍未验证。
+
+---
+
+## 本地工作区后续修复：USB 卡片 Wi-Fi 手动代理入口（2026-12-22，已并入 v1.1.32）
+
+用户反馈「手机拒绝了代理设置」弹窗里写了「改用 Wi-Fi 手动代理」，但 USB 卡片界面看不到对应入口
+（顶栏虽有「开启局域网访问」，但右栏截图里完全没有线索）。
+
+- **修复**：`gui/usb.py` 把「Wi-Fi 手动代理」放到 USB 卡片**标题行右侧**（`_card_x(action=...)`），
+  不占卡片滚动区高度，卡片被裁时依然可见；点开说明窗给出局域网 IP:端口与手机 WLAN 填写步骤，
+  窗内可直接「开启 / 关闭局域网访问」。错误弹窗与说明窗共用 `wifi_manual_help()` 单一文案源，
+  并明确指向卡片右上角按钮，消除「提示有、界面没有」的漂移。
+- **验证**：`tests/test_unit_coverage_edges.py` + `tests/test_gui_cb_usb.py` + `tests/test_gui_layout.py`
+  共 **69 passed / 1 skipped**；EOL、ruff、`_t_expect`（136 模块 / 4166 断言 / 22 镜像）通过。
+  生成 `_tmp/gui_layout_shot.png` 并放大核对：按钮在标题行可见，与标题不重叠。
+  另用真实 Tk 实例调 `_usb_wifi_help()`，确认说明窗标题、步骤与「开启局域网访问」按钮均存在。
+  全量 pytest 复核 **1846 passed / 2 skipped / exit 0**（含标题加粗与展开提示用例）。
+- **标题加粗 / 展开提示**：同轮按用户要求把界面所有分区标题统一为粗体——卡片标题
+  （`_card_x` / `_card_fold`）原本已是 `FONT_B`，本次补齐顶栏「连接与本机设置」与预设
+  「常规网络 / 弱网环境 / 极端环境」分组标题。可展开区沿用左栏折叠卡的约定：
+  顶栏诊断区新增「（点击展开）/（点击收起）」提示，随 `toggle_diag()` 同步文字，并一起绑定点击。
+  `tests/test_gui_refresh.py` 新增真实 Tk 用例锁定粗体与提示切换；`_tmp/gui_titles_crop.png` 肉眼核对通过。
+- **二级弹窗居中（2026-12-22，同轮）**：用户截图反馈「Wi-Fi 手动代理」弹窗跑到屏幕左上角。
+  根因：所有二级弹窗都设了 `transient`（只管层级、不管位置），但只有 4 处写了居中坐标，
+  其余 6 处没给坐标，Windows 就把新建 Toplevel 丢到左上角。修复：把居中收口成
+  `gui/theme.py::center_popup(win, anchor)`（transient + 居中坐标 + lift，只改位置不动尺寸，
+  anchor 未映射时延后一帧重算），9 个二级弹窗（Wi-Fi 手动代理 / 实时速率曲线 / 按域名规则 /
+  接管范围 / 环境共享 / 编辑弱网组合 / 场景说明 / 弱网组合说明 / 键盘快捷键）全部接入，
+  组合说明仍跟随编辑器居中。参数说明小窗是贴「！」按钮的气泡，保持原定位不变。
+  做成 theme 模块级函数而非 `App` 方法，是为了让只用单个 mixin 的 stub 单测无需依赖 `App`。
+- **居中验证**：`tests/test_gui_refresh.py` 新增 `test_secondary_windows_center_on_main` 与
+  `test_combo_notes_centers_on_editor`，用真实 Tk 断言 9 个弹窗的 transient 与坐标均居中；
+  全量 pytest **1848 passed / 2 skipped / exit 0**（带唯一 `--basetemp`）；
+  `_tmp/popup_center_shot.png` 肉眼核对弹窗居中压在主窗口正中。
+- **产物**：产品源码已改，按构建文档重打本地 `WeakNet.exe`（旧包备份
+  `_tmp/WeakNet.before_wifi_button.exe`、`_tmp/WeakNet.before_bold_titles.exe`、
+  `_tmp/WeakNet.before_center_popup.exe`）；
+  最终包 11,046,452 B、SHA-256 `83eeb34426d67360396a2d01ca1e96f27fb121fa7e126f846b0c56e25480af29`。
+  重打后 `check_all.py --layer artifact` **5/5**（版本门禁 18/18、EXE 行为、
+  新鲜度、冒烟、退出残留均 PASS）。此处是当时的中间包；升 v1.1.32 后按版本真值重打，
+  最终发布资产指纹见本页 v1.1.32 段。工作区另有非本轮产生的改动（限速接管提示等）
+  保持原样，未纳入本次修复也未回退。
+- **APK 对应问题修复（2026-12-22 同轮）**：排查 Android 侧是否与桌面端弹窗问题同源——
+  Android 标题已全粗体、可展开区带「▾/▴」提示、所有 Dialog 默认居中、悬浮窗用 `clampOverlay`
+  钳制，均无「乱跳」问题。但发现「环境共享」弹窗 `ShareSheet` 漏配悬浮窗收/放：限速飘窗是
+  `SYSTEM_ALERT_WINDOW`，会盖在普通 Dialog 上方吃掉点击（MainActivity 注释已写明弹窗期间须收起），
+  其余 7 个二级弹窗都配了 `suspendFloat/restoreFloat`，唯独 `ShareSheet` 没有，弱网测试中打开
+  环境共享上半部分点不动。修复：`MainPanels.openShare()` 打开前 `a.suspendFloat()`，
+  `ShareSheet.show()` 挂 `onDismiss` 调 `a.restoreFloat()`；`tests/test_unit_product_manifest.py`
+  新增按方法体精确截源码的契约用例锁定 8 个弹窗的收/放配对（ParamSheet 例外：叠在编辑浮层上，
+  不能再 restore）。Java 34 套全过；重打 `android/WeakNet.apk` 259,181 B、内容指纹
+  `3e44b835feb28611bc8c5b0afda9ce3b53dd00d2a5a7a9eed2fc44fad1f3bdb1`（旧 `e2e6da47…`，
+  备份 `_tmp/WeakNet.before_apk_fix.apk`），dex 中确认 `ShareSheet$2`（onDismiss）含
+  `restoreFloat`、`MainPanels` 含两处 `suspendFloat`。此处同为中间包；升 v1.1.32 后重打，
+  最终发布资产指纹见本页 v1.1.32 段。
 
 ---
 

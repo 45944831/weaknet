@@ -182,13 +182,18 @@ def main():
         root.geometry("%dx%d%s" % (WIN_W, WIN_H, OFFSCREEN))
     pump(root)
 
+    # 诊断区自 2026-12-21 起默认展开。按**状态**而非切换顺序采集，
+    # 保证 collapsed / expanded 两个键的语义与布局测试的断言一致。
+    if app._diag_body.winfo_manager():     # 当前展开 → 先收起
+        app.toggle_diag()
+    pump(root, 10)
     data = {"window": [root.winfo_width(), root.winfo_height()],
             "states": {"collapsed": {"widgets": snapshot(root, app)}}}
 
-    app.toggle_diag()
+    app.toggle_diag()                      # 展开
     pump(root, 10)
     data["states"]["expanded"] = {"widgets": snapshot(root, app)}
-    app.toggle_diag()
+    app.toggle_diag()                      # 回到默认（展开）
     pump(root, 6)
 
     if os.environ.get("WN_GUI_SHOT") == "1":

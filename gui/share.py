@@ -11,7 +11,8 @@ from tkinter import simpledialog
 
 import weaknet as W
 
-from gui.theme import (ACCENT, BG, BTN2, CARD, FONT, FONT_B, FONT_T, LINE, MUTED, SELECT, TEXT, _scrollbar)
+from gui.theme import (ACCENT, BG, BTN2, CARD, FONT, FONT_B, FONT_T, LINE, MUTED, SELECT, TEXT,
+                       _scrollbar, center_popup)
 from gui.text import summarize
 
 class ShareMixin:
@@ -155,6 +156,7 @@ class ShareMixin:
         win.protocol("WM_DELETE_WINDOW", lambda: self.close_share())
         win.bind("<Escape>", lambda _e: self.close_share())
 
+        center_popup(win, self.root)
         self.reload_share()
         try:
             ent.focus_set()

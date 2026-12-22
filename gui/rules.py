@@ -15,7 +15,7 @@ from tkinter import ttk
 import wn_rules as RULES
 from wn_scope import log_event
 
-from gui.theme import (BG, TEXT, MUTED, ACCENT, BTN2, FONT, FONT_B, WARN, OK)
+from gui.theme import (BG, TEXT, MUTED, ACCENT, BTN2, FONT, FONT_B, WARN, OK, center_popup)
 
 FAULT_LABELS = {
     "": "无",
@@ -200,6 +200,7 @@ class RulesMixin:
             win.protocol("WM_DELETE_WINDOW", self.close_rules)
         except Exception:
             pass
+        center_popup(win, self.root)
         self.reload_rules()
 
     def reload_rules(self):

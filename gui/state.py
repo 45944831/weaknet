@@ -120,7 +120,9 @@ def run_btn_view(limit_on):
 def scope_btn_views(allmode):
     """主界面两个并排入口：生效中的那个实心，另一个浅底。"""
     return {
-        "all": {"text": ("✔ " if allmode else "") + "接管一切",
+        # 「接管一切」曾让人以为接管了本机全部流量，实际只把 scope 设为 all
+        # （哪些程序进弱网），不碰系统代理。改成明确带宾语的说法，避免误解。
+        "all": {"text": ("✔ " if allmode else "") + "接管全部程序",
                 "bg": ACCENT if allmode else BTN2,
                 "fg": "white" if allmode else TEXT},
         "open": {"text": ("✔ " if not allmode else "") + "接管范围…",

@@ -76,6 +76,8 @@ def test_probe_ran_every_step(cb):
         "export_opens_after_save", "sysproxy_unsupported_platform",
         "sysproxy_on_then_off", "sysproxy_failure_explained", "lan_declined",
         "lan_back_to_local", "lan_switch_failed", "run_toggle", "stop_all",
+        "run_takeover_prompt_accept", "run_takeover_prompt_once",
+        "run_takeover_prompt_decline", "run_takeover_prompt_already_owned",
         # 快捷键守卫 / 左栏滚动 / 折叠卡片
         "shortcut_runs_action", "shortcut_blocked_in_text", "shortcut_focus_error",
         "shortcut_unknown_action", "shortcut_blocked_when_closing",

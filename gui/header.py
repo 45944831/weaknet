@@ -52,11 +52,17 @@ class HeaderMixin:
         # 折叠条：点击展开诊断与本机设置
         diag_head = tk.Frame(top, bg=CARD)
         diag_head.pack(fill="x", padx=14, pady=(8, 0))
-        self._diag_arrow = tk.Label(diag_head, text="▸", font=FONT_B, bg=CARD, fg=MUTED)
+        # 默认展开（▾）：本机流量接管是核心操作，收进折叠区用户根本找不到 ——
+        # 2026-12-21 实测有人点「接管一切」以为接管了 PC，实际那只是改接管范围。
+        self._diag_arrow = tk.Label(diag_head, text="▾", font=FONT_B, bg=CARD, fg=MUTED)
         self._diag_arrow.pack(side="left")
         self._diag_title = tk.Label(diag_head, text="连接与本机设置（代理地址 / 控制接口 / 接管范围）",
-                                    font=FONT, bg=CARD, fg=MUTED, cursor="hand2")
+                                    font=FONT_B, bg=CARD, fg=MUTED, cursor="hand2")
         self._diag_title.pack(side="left", padx=(4, 0))
+        # 可展开的标题统一带「点击展开 / 收起」提示，和左栏折叠卡一致
+        self._diag_hint = tk.Label(diag_head, text="（点击收起）", font=FONT,
+                                   bg=CARD, fg=MUTED, cursor="hand2")
+        self._diag_hint.pack(side="left", padx=(6, 0))
 
         diag = tk.Frame(top, bg=CARD)
         self._diag_body = diag
@@ -95,15 +101,19 @@ class HeaderMixin:
         # 环境共享入口不在这里了：它共享的就是「我的自定义」里的场景，
         # 按钮跟着那张卡片的标题走（见 _build_mine），点一下弹出共享窗口。
 
-        for w in (diag_head, self._diag_arrow, self._diag_title):
+        for w in (diag_head, self._diag_arrow, self._diag_title, self._diag_hint):
             w.bind("<Button-1>", self.toggle_diag)
-        # 默认收起：只有状态灯 + 开关 + 统计常显
-        self._diag_body.pack_forget()
+        # 默认展开：诊断区含「一键接管本机流量」，是本机限速能否生效的关键开关，
+        # 收起会让用户误以为点「开启限速」就够了。统计行在其后创建，这里先不 pack。
 
         # 实时状态（并入顶栏，节省纵向空间）
         srow = tk.Frame(top, bg=CARD)
         srow.pack(fill="x", padx=14, pady=(0, 12))
-        self._stat_row = srow  # 折叠诊断区展开时插在它之前
+        self._stat_row = srow  # 诊断区展开时插在它之前
+
+        # 默认展开：统计行就位后把诊断区插到它前面（与 toggle_diag 的展开分支同位置）。
+        # 不能在上面直接 pack —— 那时 srow 还没建，会追加到 top 末尾、跑到统计行下面。
+        self._diag_body.pack(fill="x", padx=14, pady=(4, 0), before=self._stat_row)
         self.stat = {}
         for k, label in [("scene", "当前场景"), ("conns", "连接"), ("active", "活跃"),
                          ("down", "下行"), ("up", "上行"), ("gate", "闸门")]:

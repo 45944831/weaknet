@@ -8,7 +8,8 @@ import tkinter as tk
 
 import weaknet as W
 
-from gui.theme import (ACCENT, BG, BTN2, CARD, CHIP, FONT, FONT_B, FONT_T, LINE, MUTED, TEXT, WARN, _scrollbar)
+from gui.theme import (ACCENT, BG, BTN2, CARD, CHIP, FONT, FONT_B, FONT_T, LINE, MUTED, TEXT, WARN,
+                       _scrollbar, center_popup)
 from gui.text import FIELDS, NOTE_PAD, NOTE_TEXT_W, NOTE_TIP_INDENT, NOTE_WIN_W, _note_measure, detail
 
 class NotesMixin:
@@ -223,15 +224,6 @@ class NotesMixin:
             win.transient(self.root)
         except Exception:
             pass
-        # 居中到主窗口上（不指定位置时系统会随便放，经常跑到屏幕角落）
-        try:
-            self.root.update_idletasks()
-            rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
-            rw, rh = self.root.winfo_width(), self.root.winfo_height()
-            win.geometry("+%d+%d" % (max(0, rx + (rw - 580) // 2),
-                                     max(0, ry + (rh - nh) // 2)))
-        except Exception:
-            pass
         self.notes_win = win
 
         head = tk.Frame(win, bg=CARD, highlightbackground=LINE, highlightthickness=1)
@@ -267,6 +259,7 @@ class NotesMixin:
         self._fill_preset_notes()
         win.bind("<Escape>", lambda _e: self.close_preset_notes())
         win.protocol("WM_DELETE_WINDOW", lambda: self.close_preset_notes())
+        center_popup(win, self.root)            # 内容 pack 完再居中到主窗口上
 
     def _fill_preset_notes(self):
         """按当前选中的场景重画说明正文（切换场景时刷新「当前选中」标记）"""
@@ -335,17 +328,6 @@ class NotesMixin:
         win.configure(bg=BG)
         try:
             win.transient(parent if parent is not None else self.root)
-        except Exception:
-            pass
-        # 居中：跟着 parent 走（从编辑器里打开就该压在编辑器中间），
-        # 没有 parent 就居中到主窗口
-        try:
-            anchor = parent if parent is not None else self.root
-            anchor.update_idletasks()
-            rx, ry = anchor.winfo_rootx(), anchor.winfo_rooty()
-            rw, rh = anchor.winfo_width(), anchor.winfo_height()
-            win.geometry("+%d+%d" % (max(0, rx + (rw - 600) // 2),
-                                     max(0, ry + (rh - nh) // 2)))
         except Exception:
             pass
         self.combo_notes_win = win
@@ -426,6 +408,9 @@ class NotesMixin:
         self.combo_notes_txt = txt
         win.bind("<Escape>", lambda _e: self.close_combo_notes())
         win.protocol("WM_DELETE_WINDOW", self.close_combo_notes)
+        # 居中：跟着 parent 走（从编辑器里打开就该压在编辑器中间），
+        # 没有 parent 就居中到主窗口
+        center_popup(win, parent if parent is not None else self.root)
 
     def close_combo_notes(self):
         if self.combo_notes_win is None:

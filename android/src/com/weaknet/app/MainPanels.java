@@ -895,6 +895,7 @@ public class MainPanels {
 
     /** 打开环境共享浮层（组合卡片上的「🔗 共享」按钮也走这里） */
     void openShare() {
+        a.suspendFloat();          // 飘窗是系统悬浮窗，会盖住弹窗并吃掉点击
         if (share == null) share = new ShareSheet(a);
         share.show();
     }
