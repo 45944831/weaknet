@@ -69,6 +69,8 @@ APK 内容指纹（与构建时刻无关）`d7394ff6f85ead500ba1574e41cc11f4b7ad
 - **CI 回查修复**：`py312-compat` 在 Windows 3.12 上发现「环境共享」窗先居中后刷新列表导致居中偏 10px——`center_popup` 改为按实际/请求宽高统一取值，`open_share` 把居中移到 `reload_share` 之后，重打 EXE（上表为最终包体）并复跑通过。
 - **边界**：真机交互未验（本轮设备未连接，APK 修复只做到代码层、Java 套件与产物层）；24 小时浸泡、真休眠、iOS、多设备独立链路、真 WinDivert 驱动 I/O 仍未验证，不算通过。
 
+**CI**：Release 事件触发 `release-truth` 运行 `51003155395`（tag 最终指向 `0afa918`），首次因资产上传时序缺资产失败，补传后重跑 attempt 2 **success**；同一事件触发的 `perf` 运行 `51003155303` **全绿**（`lint-and-java`、`py38-syntax`、`py312-compat`、`unit-tests`、`mutation`、`perf-release-baseline` 均 success，`perf-quick`/`perf-gate`/`soak` 按条件 skipped；`perf-release-baseline` 已上传 `weaknet-perf-baseline.json`）。`py312-compat` 首轮曾发现「环境共享」窗居中偏移 10px，已在 `0afa918` 修复并复跑通过。发布真值本地联网 strict **26/0**（`--no-proxy`，不关证书校验）；push 触发的 `release-truth`（master / tag / 文档回填）均 success。
+
 ---
 
 ## v1.1.31（2026-12-21 发版）
