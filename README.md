@@ -50,7 +50,7 @@
 
 | 文件 | 平台 | 大小 | SHA-256（前 16 位，发布资产） |
 |---|---|---|---|
-| [`WeakNet.exe`](https://github.com/45944831/weaknet/releases/download/v1.1.32/WeakNet.exe) | Windows GUI，免装 Python，无 DOS 黑框 | 10.53 MB | `3eb32b94dce4f055` |
+| [`WeakNet.exe`](https://github.com/45944831/weaknet/releases/download/v1.1.32/WeakNet.exe) | Windows GUI，免装 Python，无 DOS 黑框 | 10.53 MB | `d9ca41a8adcfa3c7` |
 | [`WeakNet.apk`](https://github.com/45944831/weaknet/releases/download/v1.1.32/WeakNet.apk) | Android 7.0+ | 253 KB | `ae6fb409d07e65d4` |
 
 > 上表是 **Releases v1.1.32 发布资产**的指纹，由 `tests/_t_release.py --strict` 从 Release API
@@ -64,7 +64,7 @@
 <summary>完整 SHA-256</summary>
 
 ```text
-3eb32b94dce4f055983af2f8e2bf332a568c9ce5e0fb23af9191b4eafabfca0e  WeakNet.exe
+d9ca41a8adcfa3c7c60bc10558e5bae09b2250303e64aaba4a262de5bbddecec  WeakNet.exe
 ae6fb409d07e65d4f4c39c382d018bdccb39a5e8978fec19ad8a923ff5d9fddd  WeakNet.apk
 ```
 

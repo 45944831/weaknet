@@ -156,8 +156,9 @@ class ShareMixin:
         win.protocol("WM_DELETE_WINDOW", lambda: self.close_share())
         win.bind("<Escape>", lambda _e: self.close_share())
 
-        center_popup(win, self.root)
         self.reload_share()
+        # 列表内容刷新后请求尺寸才稳定，居中必须放在它之后
+        center_popup(win, self.root)
         try:
             ent.focus_set()
         except Exception:

@@ -58,7 +58,7 @@ build 142，`spec_hash=845ce9cf`（与 v1.1.31 相同，本版不改规格）。
 
 | 文件 | 大小 | SHA-256 |
 |---|---|---|
-| `WeakNet.exe` | 11,045,759 B | `3eb32b94dce4f055983af2f8e2bf332a568c9ce5e0fb23af9191b4eafabfca0e` |
+| `WeakNet.exe` | 11,045,416 B | `d9ca41a8adcfa3c7c60bc10558e5bae09b2250303e64aaba4a262de5bbddecec` |
 | `WeakNet.apk` | 259,181 B | `ae6fb409d07e65d4f4c39c382d018bdccb39a5e8978fec19ad8a923ff5d9fddd` |
 
 APK 内容指纹（与构建时刻无关）`d7394ff6f85ead500ba1574e41cc11f4b7ad26c2150891c11ff2d308b1629a15`，旧 v1.1.31 包 `e2e6da47…` 备份在 `_tmp/WeakNet.v131.final.apk`；EXE 旧包备份 `_tmp/WeakNet.v131.final.exe`。
@@ -66,6 +66,7 @@ APK 内容指纹（与构建时刻无关）`d7394ff6f85ead500ba1574e41cc11f4b7ad
 **用户可见变化与实测**
 - USB 卡片「Wi-Fi 手动代理」入口、所有分区标题加粗、可展开区提示、9 个二级弹窗居中、Android 共享弹窗浮窗收/放、开启限速未接管时弹窗询问、「接管全部程序」改名——逐项背景与实现见下段「本地工作区后续修复（已并入 v1.1.32）」。
 - **实测**：重打产物后 artifact 层 **5/5**（版本门禁 18/18、EXE 行为、新鲜度、冒烟、退出残留）；Java 34 套全过；串行全量 pytest **1849 passed / 2 skipped / exit 0**；真实 Tk 用例锁定 9 弹窗居中、源码契约用例锁定 8 个 Android 弹窗浮窗收/放配对；EOL、ruff、`_t_expect`（136 模块 / 4183 断言 / 22 镜像）、`git diff --check` 全过。
+- **CI 回查修复**：`py312-compat` 在 Windows 3.12 上发现「环境共享」窗先居中后刷新列表导致居中偏 10px——`center_popup` 改为按实际/请求宽高统一取值，`open_share` 把居中移到 `reload_share` 之后，重打 EXE（上表为最终包体）并复跑通过。
 - **边界**：真机交互未验（本轮设备未连接，APK 修复只做到代码层、Java 套件与产物层）；24 小时浸泡、真休眠、iOS、多设备独立链路、真 WinDivert 驱动 I/O 仍未验证，不算通过。
 
 ---

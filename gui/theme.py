@@ -216,14 +216,11 @@ def center_popup(win, anchor=None):
     try:
         win.update_idletasks()
         anchor.update_idletasks()
-        # 优先取显式 geometry("WxH") 的尺寸，否则按请求尺寸
-        size = win.geometry().split("+")[0]
-        w = h = None
-        if "x" in size:
-            a, b = size.split("x", 1)
-            if a.isdigit() and b.isdigit() and int(a) > 1 and int(b) > 1:
-                w, h = int(a), int(b)
-        if w is None or h is None:
+        # 与窗口真实显示尺寸保持一致：已映射取实际宽高，未映射（如主窗口被
+        # 隐藏时的单测）退回请求尺寸；不能拿显式 geometry 与请求尺寸混算，
+        # 否则内容在居中后才补齐时（如环境共享先 reload 列表）会偏十几像素。
+        w, h = win.winfo_width(), win.winfo_height()
+        if w <= 1 or h <= 1:
             w, h = win.winfo_reqwidth(), win.winfo_reqheight()
         ax, ay = anchor.winfo_rootx(), anchor.winfo_rooty()
         aw, ah = anchor.winfo_width(), anchor.winfo_height()
