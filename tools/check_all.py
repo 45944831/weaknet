@@ -104,6 +104,9 @@ LAYERS = {
         # 退出残留 W1~W5：会启动真 EXE 并临时接管系统代理（脚本内自行还原），
         # 因此只在 artifact 层跑，不进 local。审计确认此前从未执行。
         ("退出残留（W1~W5，接管/端口/进程）", ["tests/_t_exit_residue_win.py"]),
+        # GUI 动作入口 → 系统代理接管 → 真实请求耗时 → 代理还原：补「GUI 探针全桩」
+        # 与「数据面闭环从控制口起手」之间的跨层接缝；同样临时接管系统代理，只进 artifact 层。
+        ("GUI 接管到数据面闭环", ["tests/_t_gui_takeover_closed_loop_win.py"]),
     ],
     "mutation": [
         ("变异测试（门槛 85）", ["tests/_t_mutation.py", "--min-score", "85"]),

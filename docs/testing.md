@@ -18,7 +18,7 @@ py -3 tools/check_all.py --layer all --skip-mutation  # 全部可自动层
 |---|---|---|
 | `local` | EOL + Python 3.8 兼容（语法 + 常用 3.9+ API）+ ruff + bandit + 期望来源登记 + 测试 marker 归属 + 测试资产登记 + 5 契约（版本/规格/API/职责块/打桩运行时）+ 崩溃一致性 + keep-alive 定向 + 关窗收尾 + 全量 pytest（覆盖率门槛 94） | 无外部依赖，CI 必过 = 日常所说的「全量」（CI 已逐项覆盖这 17 项） |
 | `java` | Java 纯 JDK 单测 34 套（`tools/check_java.py` 包装 `android/_jw/run.sh`） | JDK + android.jar；缺 jar 则 SKIP（环境限制）；CI lint-and-java 必跑 |
-| `artifact` | `_t_version --require-artifacts` + `_t_exe_behavior` + `_t_exe_fresh` + `_t_exe_smoke` | 需先重打 EXE，缺产物 SKIP 不算失败但要说明 |
+| `artifact` | `_t_version --require-artifacts` + `_t_exe_behavior` + `_t_exe_fresh` + `_t_exe_smoke` + `_t_exit_residue_win`（W1~W5）+ `_t_gui_takeover_closed_loop_win`（GUI 动作入口→接管→数据面耗时→还原） | 需先重打 EXE，缺产物 SKIP 不算失败但要说明；后两项会临时接管系统代理（脚本内自行还原），故不进 `local` |
 | `mutation` | `_t_mutation --min-score 85`（112 变异体，约 6~7 分钟） | 慢，可 `--skip-mutation`，但夜间与发版 job 必跑 |
 | `perf` | `pytest -m perf`（相对 runner 基线的带宽/时延判定） | 需基线文件 + 同机指纹；受噪声影响，CI 都不做 PR 阻断，不进 all |
 | `release` | `_t_release` 离线 R+L；`--online` 联网 A；`--strict` 发布强校验 | GITHUB_TOKEN + 网络 + 已发版；联网/strict 默认 SKIP |
