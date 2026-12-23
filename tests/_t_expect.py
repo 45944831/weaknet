@@ -306,6 +306,12 @@ SOURCES = {
     "test_integration_tun.py": ["产品决策", "实测真值"],
     "test_unit_coverage_tier3.py": ["现状契约", "产品决策"],
     "test_unit_mutation_timeout.py": ["产品决策", "现状契约"],
+    # 静默异常预算棘轮：真值是 2026-12-23 对产品源码的 AST 实测存量，
+    # 「只许减不许增」是产品决策（新增静默 except 必须显式过 review）。
+    "test_silent_except_budget.py": ["实测真值", "产品决策"],
+    # 系统代理静态守卫：真值是 check_all.py 的 artifact 层清单与 Windows
+    # 注册表路径；「local 层不得污染用户系统代理」是产品决策。
+    "test_no_direct_sysproxy_write.py": ["tools/check_all.py", "产品决策"],
 }
 
 # 镜像断言登记：(文件, 被测符号) → 为什么可以这样比

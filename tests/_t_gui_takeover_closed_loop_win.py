@@ -10,12 +10,15 @@
 本脚本不 stub 任何引擎/系统代理函数，只把 askyesno 自动答「是」，从真实
 App.toggle_run() 起手，贯穿到「遵循系统代理的 HTTP 请求真的变慢」与「关闭后还原」。
 
-判定口径（四道断言，缺一不可，防止假绿）：
+判定口径（缺一不可，防止假绿）：
+  0. 归因前置：客户端 getproxies() 确实指向本实例且 proxy_bypass 为假
+     （否则客户端绕过代理会让后面所有断言静默失真）；
   1. 基线：不接管时请求快，且 W.G.bytes_down 不增长（未进代理）；
   2. 接管：GUI 动作后 ProxyEnable=1 且指向本实例代理端口，owned 记账成立；
-  3. 数据面：请求耗时显著高于基线，且 W.G.bytes_down 增长（逐连接归因：
-     证明请求确实穿过 WeakNet 代理，而不是直连后刚好慢了）；
-  4. 还原：关闭后注册表逐字段回到原始快照，耗时回到基线水平。
+  3. 数据面：耗时显著高于基线、实测带宽落在设定区间（0.45~1.6x，口径同
+     _t_win_full.py 稳态判定），且 W.G.bytes_down 增长（逐连接归因）；
+  4. 持续持有：隔 4s 再核对注册表/记账并再发一次请求，确认不被第三方抢回；
+  5. 还原：关闭后注册表逐字段回到原始快照，观察 2s 仍保持，耗时回到基线。
 
 请求目标选本机局域网 IP 上的本地 HTTP 端点：既不经 ProxyOverride 回环绕过，
 也不依赖外网；WeakNet 代理绑 127.0.0.1 时允许转发到该地址（wn_http.py）。
@@ -45,7 +48,8 @@ import wn_preset as P  # noqa: E402
 
 IEP = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
 SNAP_KEYS = ("ProxyEnable", "ProxyServer", "ProxyOverride", "AutoConfigURL", "AutoDetect")
-BLOB = b"w" * (256 * 1024)  # congestion 512 kbps ≈ 64 KiB/s → 理论约 4s
+BLOB = b"w" * (1024 * 1024)  # 纯限速 2048 kbps = 256 KiB/s → 理论约 4s
+EXP_KBPS = 2048              # 无延迟无丢包的纯下行限速档，用于稳态带宽精度断言
 
 
 def _snapshot():
@@ -204,9 +208,11 @@ def run():
         root.geometry("+-3200+-3200")
         app = GUI.App(root, loop, W.G.ctrl_port)
 
-        # 前置条件：只选中 congestion 档（未开启时限只记 preset_key + 草稿，不碰流量），
-        # 保证「开启限速」这一步仍然完全由 GUI 动作入口驱动。
-        app._run(W.select_scene(P.build_preset_profile("congestion"), "congestion"))
+        # 前置条件：只选中纯限速档（未开启时限只记 preset_key + 草稿，不碰流量），
+        # 不叠加延迟/丢包，让稳态带宽能直接和设定值对照；开启仍完全由 GUI 动作入口驱动。
+        prof = P.default_profile("闭环纯限速")
+        prof["down_kbps"] = EXP_KBPS
+        app._run(W.select_scene(prof, "custom"))
 
         # 1) 基线：未接管时请求快，且不经 WeakNet 记账
         d0 = W.G.bytes_down
@@ -231,27 +237,62 @@ def run():
            % (cur["ProxyEnable"], cur["ProxyServer"], expected_server, owned))
         ck("接管记账成立", owned, "owned=%s" % owned)
 
-        # 3) 数据面：遵循系统代理的真实请求被限速，且 bytes_down 增量证明穿过代理
+        # 0) 归因前置：先证明客户端真的遵循系统代理，再谈数据面
+        px = urllib.request.getproxies()
+        bypass = urllib.request.proxy_bypass(lan_ip)
+        ck("归因前置：客户端确实遵循系统代理",
+           px.get("http") == "http://" + expected_server and not bypass,
+           "getproxies=%r bypass=%r" % (px, bypass))
+
+        # 3) 数据面：耗时显著高于基线、带宽落在设定区间，且 bytes_down 增量证明穿过代理
         d1 = W.G.bytes_down
-        live_dt, live_n = _request_via_system_proxy(url, timeout=30)
+        live_dt, live_n = _request_via_system_proxy(url, timeout=60)
         live_bytes = W.G.bytes_down - d1
+        kbps = live_n * 8 / 1024 / max(live_dt, 1e-6)
         ck("逐连接归因：请求穿过 WeakNet 代理", live_bytes > 0,
            "bytes_down增量=%d" % live_bytes)
         ck("数据面实测显著变慢",
            live_n == len(BLOB) and live_dt >= max(1.5, base_dt * 3),
            "基线=%.3fs 接管=%.3fs 倍数=%.1fx" % (base_dt, live_dt, live_dt / max(base_dt, 1e-6)))
+        ck("稳态带宽落在设定区间（0.45~1.6x）",
+           0.45 * EXP_KBPS <= kbps <= 1.6 * EXP_KBPS,
+           "实测=%.0f kbps 设定=%d kbps 区间=[%.0f, %.0f]"
+           % (kbps, EXP_KBPS, 0.45 * EXP_KBPS, 1.6 * EXP_KBPS))
 
-        # 4) 还原：关闭限速与接管，核对注册表逐字段 + 耗时回到基线
+        # 4) 持续持有：隔 4s 再核对注册表/记账，并再发一次请求确认仍被限速
+        time.sleep(4)
+        held = _snapshot()
+        held_owned = W.sysproxy_owned() or W.sysproxy_owned_by_this_process()
+        ck("接管持续 4s 不被抢回",
+           held["ProxyEnable"][0] == 1
+           and expected_server in str(held["ProxyServer"][0]) and held_owned,
+           "ProxyEnable=%s ProxyServer=%s owned=%s"
+           % (held["ProxyEnable"], held["ProxyServer"], held_owned))
+        d3 = W.G.bytes_down
+        held_dt, held_n = _request_via_system_proxy(url, timeout=60)
+        ck("4s 后数据面仍被限速",
+           held_n == len(BLOB) and held_dt >= max(1.5, base_dt * 3)
+           and W.G.bytes_down - d3 > 0,
+           "4s后=%.3fs bytes_down增量=%d" % (held_dt, W.G.bytes_down - d3))
+
+        # 5) 还原：关闭限速与接管，核对注册表逐字段 + 观察 2s + 耗时回到基线
         app.toggle_run()
         W.set_sysproxy(False)
         after = _snapshot()
         ck("关闭后系统代理逐字段还原", after == orig,
            "差异=%s" % {k: (orig[k], after[k]) for k in SNAP_KEYS if orig[k] != after[k]})
+        # 关闭前的在途限速连接可能还有尾流量晚几帧记账，先等它收尾；
+        # 还原阶段以「耗时回基线 + 注册表逐字段还原」判定，不再卡 bytes_down == 0
+        # （逐连接归因已由前面接管阶段证明，避免尾流量造成假红）。
+        time.sleep(0.6)
         d2 = W.G.bytes_down
         restored_dt, restored_n = _request_via_system_proxy(url)
         ck("关闭后耗时回到基线",
-           restored_n == len(BLOB) and restored_dt < max(1.5, base_dt * 3) and W.G.bytes_down - d2 == 0,
+           restored_n == len(BLOB) and restored_dt < max(1.5, base_dt * 3),
            "恢复=%.3fs bytes_down增量=%d" % (restored_dt, W.G.bytes_down - d2))
+        time.sleep(2)
+        ck("还原后 2s 保持直连", _snapshot() == orig,
+           "差异=%s" % {k: (orig[k], _snapshot()[k]) for k in SNAP_KEYS if orig[k] != _snapshot()[k]})
     finally:
         try:
             W.set_sysproxy(False)

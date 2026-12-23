@@ -572,3 +572,45 @@ py -3 -m pytest -m device tests/test_device_usb.py -q   # 电脑侧把手机接�
 `tests/test_*.py`（pytest 收集）**，不要再加 `_t_` 脚本；旧脚本保留作为历史证据，
 不再维护参数兼容性。清理时按前缀成组归档（`dev` / `combo` / `note` / `apk` /
 `win` / `share` / `usb`），不要逐个删。
+
+## 7. 可借鉴的测试方法（2026-12-23 调研沉淀）
+
+来源分两条：全网同类项目调研（Toxiproxy / Clumsy / Bean Network Tester /
+Chaos Mesh / Trixter / faultcraft / `@playwright-labs/fixture-network`），以及本机
+其他项目（Perfara / sitecheck / msclock）。**重要背景**：sitecheck 的
+`test_fault_injection.py`、`test_deep_fuzz.py`、`test_property_invariants.py`、
+`test_quality_budget.py` 文件头均注明「方法来自本地 weaknet 项目」——本项目的
+故障注入、结构化 fuzz、属性测试、测试资产登记已是对外输出的方法，不必反向搬回。
+
+### 7.1 已落地
+
+| 方法 | 来源 | 本项目落地 |
+|---|---|---|
+| 五步闭环 + 逐连接归因 + 静态/数据面分离 | 全网（Toxiproxy/Chaos Mesh 社区、Tauri TUN 验收） | `_t_gui_takeover_closed_loop_win.py`：真实 `App.toggle_run()` → 系统代理指向 → 遵循系统代理的请求耗时与 `bytes_down` 归因 → 4s 持续持有 → 还原后 2s 保持；带宽区间 0.45~1.6x（口径同 `_t_win_full.py`）；反假绿 3/3 |
+| 归因前置校验 | 同上，源自本项目的 `urlopen` 缓存 `_opener` 坑 | 闭环用例发请求前断言 `getproxies()` 指向本实例且 `proxy_bypass` 为假；必须用 `build_opener()` + 清 `http_proxy` 环境变量，否则客户端绕过代理造成静默假绿 |
+| 静默异常预算棘轮 | Perfara `empty_catch_budget_test.py` → sitecheck `test_quality_budget.py` | `test_silent_except_budget.py`：AST 统计空 except / `except: pass`，按文件锁定 35 文件 / 168 处，只许减不许增 |
+| 测试不得直写真实系统状态 | sitecheck `test_tests_never_write_system_hosts` | `test_no_direct_sysproxy_write.py`：从 `check_all.py` artifact 层动态取白名单，禁止 local 层直写 `Internet Settings`，放行需 `WN_E2E_SYSPROXY` 闸门 + 还原 |
+
+### 7.2 值得借鉴、暂未落地
+
+| 方法 | 来源 | 适用点与触发条件 |
+|---|---|---|
+| 受限环境批量删除开关（`SITECHECK_PRUNE_QT_DIRS=0`） | sitecheck `build.py` | 套到 pytest basetemp / coverage combine，绕开 safe-delete 守卫假红；属环境适配，非测试方法 |
+| 需求—测试追踪矩阵自动校验 | msclock `docs/test_traceability.md` + `tests/test_traceability.py` | README 功能承诺 → 测试入口 + 断言标识；补 `_t_expect.py`「从测试反查来源」的反向视角 |
+| 协议 golden fixture 真实响应样本回放 | msclock `tests/fixtures/` | 现有 `tests/fixtures/` 只有 `profiles`；扩展 HTTP 协议解析测试时可加脱敏响应样本契约 |
+| 套件间状态隔离 `reset_state.py` | msclock（绕开 ColorOS `pm clear` 卡死） | Android 真机套件目前靠控制口复位，无统一 reset 入口时参考 |
+| 确定性种子（Bean Network Tester / Trixter）+ CLI NDJSON + `faultcraft gate` | 全网 | 若引入随机丢包/抖动或让限速本身进 CI，按「种子可复现 + 退出码 + JSON」设计 |
+| 多流 BDP 测速（iperf3 `-P 4` + `-O` 跳慢启动） | 全网 | 单流吞吐会被 BDP 与令牌桶突发额度骗；做带宽精度回归时必用多流/稳态取样 |
+
+### 7.3 已闭环后仍存在的已知缺口
+
+1. 引导弹窗答「否」路径缺数据面断言（只测了「限速照常开、不反问」，未断言「本机请求未被限速」）；
+2. Windows TUN 整机接管（WinDivert，可管 QUIC/UDP）缺「GUI 起手 → 数据面 → 还原」同口径闭环；
+3. 闭环用例目前单流、单请求，未覆盖多流并发、长连接与「已开限速时切场景」的跨层生效。
+
+### 7.4 反假绿要点备忘
+
+- **变异必须打在真实调用点**（`monkeypatch` 归属、`wn_*.py` 定点变异）；外部注入变异同样要选对注入层（如带宽错配须打 `wn_ctrl.set_profile`，打 `default_profile` 会被用例显式赋值覆盖而假存活）。
+- **静态守卫也要反假绿**：新守卫写完后注入违规样本，确认会变红，不是恒绿摆设。
+- **覆盖率/断言是局部真值，不等于用户路径真值**：94% 覆盖率 + 86.8% 变异 kills 仍可能漏掉「GUI 点击 → 真接管 → 真变慢」的跨层接缝。
+
