@@ -109,6 +109,8 @@ class G:
     loss_hits = deque(maxlen=300)
     combo_trigger_last = 0.0    # 上次触发的单调钟时刻（冷却用）
     combo_trigger_armed = True  # 条件回落后重新允许触发
+    combo_trigger_fired = False # 是否曾触发过：区分「从未触发」与「刚触发、冷却中」，
+                                # 不能用 last==0.0 当哨兵（time.monotonic 起点可能 < 冷却秒数）
     # ---- 环境共享 ----
     self_id = ""                # 本机标识（区分广播是不是自己发的）
     user_name = ""              # 局域网上显示的名字

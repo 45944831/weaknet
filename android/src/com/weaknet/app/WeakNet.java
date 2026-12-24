@@ -101,8 +101,12 @@ public class WeakNet {
             new java.util.concurrent.ConcurrentLinkedDeque<long[]>();
     public final java.util.concurrent.ConcurrentLinkedDeque<Long> lossHits =
             new java.util.concurrent.ConcurrentLinkedDeque<Long>();
-    volatile long comboTriggerLastMs = 0;   // 包内可见：纯 JDK 单测直接复位冷却状态
+    volatile long comboTriggerLastMs = 0;   // 上次触发的单调毫秒（包内可见供单测复位）
     volatile boolean comboTriggerArmed = true;
+    // 显式区分「从未触发」与「刚触发、冷却中」：不能用 lastMs==0 当哨兵，
+    // 因为 System.nanoTime() 起点在刚开机的设备 / CI 临时 VM 上可能 < 冷却秒数，
+    // 那样 now - 0 < cooldown 会把首次触发误判成冷却期内而吞掉。
+    volatile boolean comboTriggerFired = false;
 
     /** RTT 样本：Windows 取请求→响应头，Android 无响应头解析，取上游建连耗时 */
     public void recordRtt(long ms) {
@@ -770,6 +774,7 @@ public class WeakNet {
                     lossHits.clear();
                     Map<String, Integer> faultBase = faultSnapshot();
                     comboTriggerArmed = true;
+                    comboTriggerFired = false;
                     int stepResult = sleepOwning(waitMs, key, c.trigger, faultBase);
                     if (stepResult == 0) return;
                     if (stepResult == 2) {
@@ -884,8 +889,10 @@ public class WeakNet {
         if (samples < t.minSamples) { comboTriggerArmed = true; return 0; }
         boolean hit = ">=".equals(t.op) ? value >= t.threshold : value <= t.threshold;
         if (!hit) { comboTriggerArmed = true; return 0; }
-        if (!comboTriggerArmed || now - comboTriggerLastMs < (long) t.cooldownSec * 1000L) return 0;
+        if (!comboTriggerArmed
+                || (comboTriggerFired && now - comboTriggerLastMs < (long) t.cooldownSec * 1000L)) return 0;
         comboTriggerArmed = false;
+        comboTriggerFired = true;
         comboTriggerLastMs = now;
         log("config", "闭环触发：" + t.metric + " " + t.op + " " + t.threshold
                 + "（实测 " + value + "）→ " + t.action);

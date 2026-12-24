@@ -368,6 +368,7 @@ def test_trigger_rtt_median_cooldown_and_rearm():
     W.G.rtt_samples.clear()
     W.G.rtt_samples.extend([(now - 1, 400.0)] * 3)
     W.G.combo_trigger_last = 0.0
+    W.G.combo_trigger_fired = False
     rule = {"metric": "rtt_ms", "op": ">=", "threshold": 300,
             "min_samples": 3, "cooldown_sec": 60}
     combo = {"trigger": rule}
@@ -380,6 +381,7 @@ def test_trigger_rtt_median_cooldown_and_rearm():
     W.G.rtt_samples.clear()
     W.G.rtt_samples.extend([(now, 500.0)] * 3)
     W.G.combo_trigger_last = 0.0
+    W.G.combo_trigger_fired = False
     assert C._trigger_action(combo, {}) == "next"
 
 
@@ -391,18 +393,37 @@ def test_trigger_loss_hits_and_fault_count():
     W.G.loss_hits.extend([now - 1] * 4)
     W.G.combo_trigger_last = 0.0
     W.G.combo_trigger_armed = True
+    W.G.combo_trigger_fired = False
     assert C._trigger_action({"trigger": {"metric": "loss_hits", "op": ">=",
                                           "threshold": 3, "min_samples": 3,
                                           "action": "stop"}}, {}) == "stop"
     W.G.fault_cum["disconnect"] = W.G.fault_cum.get("disconnect", 0) + 5
     W.G.combo_trigger_last = 0.0
     W.G.combo_trigger_armed = True
+    W.G.combo_trigger_fired = False
     assert C._trigger_action({"trigger": {"metric": "fault_count", "op": ">=",
                                           "threshold": 4, "min_samples": 3}},
                              {"disconnect": 0}) == "next"
     assert C._trigger_action({"trigger": {"metric": "fault_count", "op": ">=",
                                           "threshold": 4, "min_samples": 3}},
                              {"disconnect": W.G.fault_cum["disconnect"]}) is None
+
+
+def test_trigger_first_fire_not_swallowed_when_monotonic_origin_near_zero(monkeypatch):
+    """冷启动回归：time.monotonic() 起点 < cooldown 时（CI 临时 Linux 容器 /
+    刚开机设备），last==0.0 不能被当成「刚触发、还在冷却」，首次触发必须生效。"""
+    import time
+    W.G.rtt_samples.clear()
+    W.G.rtt_samples.extend([(5.0, 500.0)] * 3)   # 单调钟仅 5 秒，远小于冷却 60 秒
+    W.G.combo_trigger_last = 0.0
+    W.G.combo_trigger_armed = True
+    W.G.combo_trigger_fired = False
+    monkeypatch.setattr(time, "monotonic", lambda: 5.0)
+    combo = {"trigger": {"metric": "rtt_ms", "op": ">=", "threshold": 300,
+                         "min_samples": 3, "cooldown_sec": 60}}
+    assert C._trigger_action(combo, {}) == "next"
+    # 同一时刻再评一次必须进冷却（fired 已置 True）
+    assert C._trigger_action(combo, {}) is None
 
 
 def test_combo_trigger_survives_store_roundtrip():

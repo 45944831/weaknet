@@ -64,6 +64,7 @@ public class _ClosedLoopTest {
         w.rttSamples.clear();
         for (int i = 0; i < 3; i++) w.rttSamples.addLast(new long[]{now, 600L});
         w.comboTriggerLastMs = 0;
+        w.comboTriggerFired = false;
         ck("回落后再次满足可触发", w.evalTrigger(t, base) == 1, "");
 
         MyCombos.Trigger loss = rule("loss_hits", ">=", 3, "stop");
@@ -71,7 +72,15 @@ public class _ClosedLoopTest {
         for (int i = 0; i < 4; i++) w.lossHits.addLast(Long.valueOf(now - 100));
         w.comboTriggerLastMs = 0;
         w.comboTriggerArmed = true;
+        w.comboTriggerFired = false;
         ck("丢包命中触发停止", w.evalTrigger(loss, base) == 2, "");
+
+        // 冷启动回归（CI 临时 Linux VM / 刚开机设备）：单调时钟起点 < 冷却秒数时，
+        // lastMs==0 不能被当成「刚触发过、还在冷却」，首次触发必须生效。
+        WeakNet fresh = new WeakNet();
+        long t0 = MonoClock.millis();
+        for (int i = 0; i < 3; i++) fresh.rttSamples.addLast(new long[]{t0, 500L});
+        ck("时钟起点小于冷却时首次触发不被吞", fresh.evalTrigger(t, base) == 1, "");
 
         // 摘要文案与桌面 combo_trigger_text 同格式，不能只有桌面看得到闭环规则
         MyCombos.Trigger tx = rule("rtt_ms", ">=", 300, "next");

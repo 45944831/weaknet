@@ -196,9 +196,14 @@ def _trigger_action(combo, fault_base):
     if not hit:
         G.combo_trigger_armed = True
         return None
-    if not G.combo_trigger_armed or now - G.combo_trigger_last < cooldown:
+    # 显式 fired 标记区分「从未触发」与「刚触发、冷却中」：Linux 上
+    # time.monotonic() 起点在容器/刚开机时可能 < cooldown，若用 last==0 当哨兵，
+    # now - 0 < cooldown 会把首次触发误判成冷却期内吞掉（Android 端同口径）。
+    if not G.combo_trigger_armed or (
+            G.combo_trigger_fired and now - G.combo_trigger_last < cooldown):
         return None
     G.combo_trigger_armed = False
+    G.combo_trigger_fired = True
     G.combo_trigger_last = now
     log_event("config", "闭环触发：%s %s %s（实测 %s）→ %s"
               % (metric, op, threshold, value, action))
@@ -239,6 +244,7 @@ async def _combo_runner(combo):
                 G.loss_hits.clear()
                 fault_base = dict(G.fault_cum)
                 G.combo_trigger_armed = True
+                G.combo_trigger_fired = False
                 timeline = _sleep_step
                 if len(inspect.signature(timeline).parameters) >= 3:
                     action = await timeline(
