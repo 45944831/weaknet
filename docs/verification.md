@@ -66,7 +66,7 @@ v1.1.31 与各批并入 v1.1.31 的完整记录；v1.1.24 – v1.1.30 及更早�
 - 24 小时浸泡、真休眠、iOS 多机型、HAR 在线录制、TUN 按进程过滤、P0-2/P0-3、画像新三项分布参数拟合、多语言全量界面仍未验证（多设备独立链路已于 12-26 双真机 D7 实测通过，见下节）。
 
 **2026-12-26 双真机实测与跨端修复（已本地提交，未推送、未发版；完整矩阵见 `docs/device-test-plan.md`）**
-- 设备：D-A = OPPO PEYM00 / Android 13（`45EU65AQIR49PFD6`，172.16.3.10），D-B = HUAWEI TAS-AN00 / Android 12（`FEC0220115009360`，172.16.3.24）。两机均从初态升级到本轮本地 APK（版本 `1.1.32` / build `142` / `spec_hash=7b927b1e`）。
+- 设备：D-A = OPPO PEYM00 / Android 13（`<SERIAL>`，172.16.3.10），D-B = HUAWEI TAS-AN00 / Android 12（`<SERIAL>`，172.16.3.24）。两机均从初态升级到本轮本地 APK（版本 `1.1.32` / build `142` / `spec_hash=7b927b1e`）。
 - 最新 APK 指纹（含推送 PIN 修复）：`263,277 B` / SHA-256 `c5d34cc3d11e282456240288527b38452ce664e7b7b1c0599c5fc4963cada9ee`，内容指纹 `content-sha256=87d154a8dfc43be389415912d76e5c04b73dff660c822bc5e4f8230e189d5792`，`source_sha256=d418b3ed944b4299046ece69eca374e39de8a833c354461e281252e6d28a7584`（`_t_version` 18/0）。
 - **发现并修复真实产品缺陷（Android → 任意对端推送丢 PIN）**：`CtrlServer.resolvePeer` 解析 JSONObject `peer` 时漏拷 `pin`；`ShareNet.push` 未像 Windows 端那样在 `peer.pin` 为空时从已发现 `peers()` 补全。修复：新增 `ShareNet.resolvePushPin`（显式合法 PIN 优先，否则按 `id`/`ip` 从 `peers()` 补，找不到返回空串不 fail-open）并在 `resolvePeer` 补拷 `pin`；`_ShareAuthTest` 新增 5 条断言（套件 19/0），Java 34 套全过，重打 APK 后两机实测通过。
 - **发现并修正测试断言与文档漂移**：① `tests/test_device_usb.py` 原断言「无论成败本次 reverse 都不能留」在允许写 `global http_proxy` 的 HUAWEI ROM 上假红（`connect()` 实际成功），改为按 `res["ok"]` 分支断言并在 `disconnect` 后统一核对代理与 reverse 还原；修正后 D-A / D-B 各 `5 passed`（`_tmp/device_1226/d2_da_retest.log`、`d2_db_retest.log`）。② `docs/api.md` 收件箱 `kind` 由错误的 `env` 修正为实际的 `preset`。
@@ -79,11 +79,11 @@ v1.1.31 与各批并入 v1.1.31 的完整记录；v1.1.24 – v1.1.30 及更早�
   - PC 与 D-A / D-B 打开 `allow_legacy=true` 后，线上直连共享口 8900 推送旧版 `ver=1` 无 PIN 环境，全部**只进收件箱（`pending`）不进本地库**（即使本地无同名），关闭开关后恢复 `409`；`ver=2` 携带错误 PIN 在兼容模式下仍 `403`。
   - W10 端口冲突：两台手机端口已映射到别处时 `connect()` 干净返回 `ok=False / stage="reverse"`，不抢原映射、不改手机代理，收尾 reverse 清空。
 - **D13 物理拔线自愈：真机实测不成立（发现缺陷，已改文案与守卫，未改行为）**：
-  - 设备与前置：HUAWEI TAS-AN00（`FEC0220115009360`）真实接管成功（`http_proxy=127.0.0.1:17960`、端口守护 `watch=True`、守护 PID 29118），两轮人工拔线分别离线 **43.3 秒** 与 **23.7 秒**。
+  - 设备与前置：HUAWEI TAS-AN00（`<SERIAL>`）真实接管成功（`http_proxy=127.0.0.1:17960`、端口守护 `watch=True`、守护 PID 29118），两轮人工拔线分别离线 **43.3 秒** 与 **23.7 秒**。
   - 结果：**守护在物理拔线时完全没生效** —— 重插后 `http_proxy` 仍是 `127.0.0.1:<端口>`、守护日志零新增、守护 PID 已死；诊断心跳（两份独立脚本，1 秒采样，`setsid` 与 `nohup` 各一份）在拔线当秒（`listen` 由 1→0）后同时停止（`_tmp/device_1226/d13_diag_run.log`）。
   - 根因（实测证据）：守护进程留在 **adbd 的 cgroup**（`/proc/<pid>/cgroup` = `0::/uid_0/pid_31458`，`31458` 即 adbd，shell uid 2000），USB 传输断开时 adbd 结束整组进程，`setsid`/`nohup` 都躲不过；shell 无权迁移 cgroup（`/sys/fs/cgroup` 只读），`pm grant com.weaknet.app android.permission.WRITE_SECURE_SETTINGS` 直接 `SecurityException`，因此**手机侧自愈在物理拔线场景无解**。
   - 守护的真实覆盖范围（实测成立）：USB 仍连接但反向映射被单独移除（`adb reverse --remove`）时，**约 3.7 秒**清空 `http_proxy` 并写日志。
-  - 恢复路径可用：重插后再次 `connect()` 成功、二次 `disconnect()` 还原干净（`http_proxy=null`、reverse 空）；OPPO（`45EU65AQIR49PFD6`）因 ROM 拒绝 shell 写全局代理（`WRITE_SECURE_SETTINGS`），`connect()` 走干净失败回滚路径，无法进入真实接管态，故物理拔线自愈只能在 HUAWEI 上验证。
+  - 恢复路径可用：重插后再次 `connect()` 成功、二次 `disconnect()` 还原干净（`http_proxy=null`、reverse 空）；OPPO（`<SERIAL>`）因 ROM 拒绝 shell 写全局代理（`WRITE_SECURE_SETTINGS`），`connect()` 走干净失败回滚路径，无法进入真实接管态，故物理拔线自愈只能在 HUAWEI 上验证。
   - 已做的修正（不改行为）：`usb_phone.py` 顶部说明与 `start_watch` docstring 如实写明覆盖边界与 cgroup 根因；`gui/usb.py` 接管成功日志不再承诺「拔线后手机自动恢复直连」并新增拔线风险提示；`docs/guide.md` 删除「拔 USB 线也安全」、改为「拔线前先点断开 + 插回后断开 / 手动清代理」；`docs/op-matrix.md` W10「连接 → 拔线」由 `✓` 改为 `✗ 物理拔线不覆盖（真机实测）`；`README.md`、`tests/test_device_usb.py` 文案同步；新增一致性契约守卫 `tests/test_unit_usb_phone_watch.py::test_watch_scope_is_documented_and_gui_never_promises_unplug_self_heal`（7 条断言，锁住源码/GUI/guide/README 四处文案）。相关单测 103 项全过，`_t_expect` 139/4380/23、`_t_markers`、`_t_inventory`、`check_eol`、ruff、`git diff --check` 全绿。
   - 未决（产品决策，见 `docs/handoff-tasks.md` T10）：是否在界面常驻拔线警告、是否加 PC 侧重插自动还原轮询、是否在 WeakNet.apk 侧只读检测「全局代理指向已失效本机端口」并发通知提示（App 无权写全局代理）。
   - **已按用户选择落地的缓解（2026-12-26）**：`gui/usb.py` 新增模块级常量 `UNPLUG_WARN_TEXT` 与独立标签 `usb_unplug_warn`，接管生效期间常驻显示「⚠ 拔线前请先点「断开」：物理拔线后手机会保留本机代理而断网，插回后再点「断开」或手动清空手机代理。」；`_usb_sync_warn()` 只跟 `usb_on` 走，连接失败路径与断开路径都会刷新（失败路径补了一次 `_usb_sync_btns()`）。守卫：`test_gui_keeps_unplug_warning_visible_while_takeover_is_on`（4 条）+ `test_usb_sync_warn_tracks_takeover_flag`（2 条）。usb_phone / GUI 相关单测全过（含 `test_gui_cb_usb.py`、`test_gui_cb_window.py`、`test_gui_refresh.py`、`test_gui_layout.py`）。PC 侧重插自动还原与 APK 侧通知**未做**（用户未选）。

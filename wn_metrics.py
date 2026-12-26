@@ -1,5 +1,24 @@
 """Transfer stages: local write success, failure and bypass accounting."""
+import time
+
 from wn_state import G, sample_down_bytes
+
+
+class RttTracker:
+    """隧道闭环 RTT：从上行载荷进入弱网管道，到下行响应写给客户端（含注入延迟）。"""
+
+    def __init__(self):
+        self.t0 = None
+
+    def up_observed(self):
+        if self.t0 is None:
+            self.t0 = time.monotonic()
+
+    def down_flushed(self):
+        start, self.t0 = self.t0, None
+        if start is not None:
+            now = time.monotonic()
+            G.rtt_samples.append((now, max(0.0, (now - start) * 1000.0)))
 
 def _record_stage(ctx, direction, n, stage):
     if not n:
@@ -13,8 +32,9 @@ def _record_stage(ctx, direction, n, stage):
 
 class MeteredWriter:
     """统计本地 drain 成功，不将其解释为对端已接收。"""
-    def __init__(self, writer, ctx, direction):
+    def __init__(self, writer, ctx, direction, tracker=None):
         self.writer, self.ctx, self.direction = writer, ctx, direction
+        self.tracker = tracker
         self.pending = 0
 
     def __getattr__(self, name):
@@ -39,6 +59,8 @@ class MeteredWriter:
             _record_stage(self.ctx, self.direction, n, "write_failed")
             raise
         _count_bytes(self.ctx, self.direction, n)
+        if n and self.direction == "down" and self.tracker is not None:
+            self.tracker.down_flushed()
 
 
 async def write_block(writer, data, ctx, direction):

@@ -48,6 +48,90 @@ def wifi_manual_help(lan, port, lan_on):
                    "端口对整个网段开放，请只在可信任网络使用。" % port)
 
 
+def _usb_res_state(res):
+    res = res or {}
+    return res.get("state") or ("restored" if res.get("ok") else "failed")
+
+
+def _usb_collect_targets(devices, on, conn_serial, conn_port, fallback_serial,
+                         prev_failed, pid, alive_fn, include_stale):
+    """计算本次「断开 / 退出还原」要清理的 `(serial, port_or_None)` 有序去重列表。
+
+    归属铁律：账本 `pid` 属于**另一个还活着的进程**的记录绝不动（可能是另一个
+    正在运行的 WeakNet 窗口正在接管的手机）。
+    - 主目标：正在接管的 `conn_serial` > 上次换机没清干净的 `prev_failed`
+      > 下拉框 `fallback_serial`（保留手动清理残留时的原有用法）。
+    - 额外目标（手动「断开」与退出都收）：账本里 `pid == 本进程 pid` 的其它记录
+      （覆盖 `prev-cleanup pending` 先连上新机后旧机留下的账本、多设备本进程接管）。
+    - 退出（`include_stale=True`）再额外收死进程/无 pid 的残留账本记录；设备当前
+      不在线时 `UP.disconnect` 会按 pending/failed 如实保留记录，不会谎报已恢复。
+    """
+    targets, seen = [], set()
+
+    def add(s, p):
+        s = str(s) if s else ""
+        if s and s not in seen:
+            seen.add(s)
+            targets.append((s, p))
+
+    if on and conn_serial:
+        add(conn_serial, conn_port)
+    elif prev_failed and prev_failed[0]:
+        add(prev_failed[0], prev_failed[1])
+    elif fallback_serial:
+        add(fallback_serial, None)
+
+    devices = devices or {}
+    for s in sorted(devices):
+        rec = devices.get(s)
+        if not isinstance(rec, dict):
+            continue
+        rpid = rec.get("pid")
+        if rpid and rpid != pid:
+            try:
+                if alive_fn(rpid):
+                    continue
+            except Exception:
+                # 判活异常时宁可不动这条记录，也不冒险误拆别的实例
+                continue
+        if rpid == pid or include_stale:
+            add(s, rec.get("port"))
+    return targets
+
+
+def _usb_disconnect_sync(adb, targets, timeout=None):
+    """对清单里的每台手机依次尽力清理：单台抛错不能中断后面几台。"""
+    items = []
+    for s, p in targets:
+        try:
+            if timeout is None:
+                res = UP.disconnect(adb, s, p)
+            else:
+                res = UP.disconnect(adb, s, p, timeout=timeout)
+        except Exception as e:
+            res = {"ok": False, "state": "failed", "stage": "cleanup",
+                   "msg": "%s: %s" % (type(e).__name__, e)}
+        if not isinstance(res, dict):
+            res = {"ok": False, "state": "failed",
+                   "msg": "adb 返回了意外的结果：%r" % (res,)}
+        items.append((s, p, res))
+    return items
+
+
+def _usb_cleanup_targets_for(obj, include_stale=False):
+    try:
+        devices = (UP.load_state() or {}).get("devices") or {}
+    except Exception:
+        devices = {}
+    return _usb_collect_targets(
+        devices, getattr(obj, "usb_on", False),
+        getattr(obj, "usb_conn_serial", None),
+        getattr(obj, "usb_conn_port", None),
+        getattr(obj, "usb_serial", None),
+        getattr(obj, "_usb_prev_failed", None),
+        os.getpid(), UP._pid_alive, include_stale)
+
+
 class UsbMixin:
     """Usb。仅供 App 多继承使用，不单独实例化。"""
 
@@ -70,6 +154,10 @@ class UsbMixin:
         # 否则连上 A 之后选一下 B 再点「断开」，清的是 B，A 一直挂着代理。
         self.usb_conn_serial = None
         self.usb_conn_port = None
+        # 换机时上一台没还原成功的 (serial, port)。失败路径会清 usb_on/槽位（不装作
+        # 新机已接管），但必须单独记住这台没清干净的手机，否则随后点「断开」会去断
+        # 下拉框里另一台，还报「已恢复直连」。
+        self._usb_prev_failed = None
         self.usb_busy = False        # 有 adb 命令在跑，按钮先锁住
 
         row1 = tk.Frame(box, bg=CARD)
@@ -276,7 +364,10 @@ class UsbMixin:
                                             "再从下拉框里选一台。")
             return
         serial, port = self.usb_serial, W.G.proxy_port
-        prev = (self.usb_conn_serial, self.usb_conn_port) if self.usb_on else (None, None)
+        if self.usb_on and self.usb_conn_serial:
+            prev = (self.usb_conn_serial, self.usb_conn_port)
+        else:
+            prev = getattr(self, "_usb_prev_failed", None) or (None, None)
         self._usb_state("正在连接 %s …" % serial, MUTED)
 
         def job():
@@ -284,18 +375,28 @@ class UsbMixin:
             # 当前选项。不这么做的话，旧机、旧端口的映射都会留到拔线为止。
             # 上一台没还原成功就不能往下走 —— 否则用户会同时有两台手机指着本机代理，
             # 而界面只记得后一台，先那台再也清不掉。
+            # 上次 prev-cleanup failed 留下的 _usb_prev_failed 同样先重试还原。
             warn = ""
+            prev_cleared = False
             if prev[0]:
-                r = UP.disconnect(adb, prev[0], prev[1] or port)
+                try:
+                    r = UP.disconnect(adb, prev[0], prev[1] or port)
+                except Exception as e:
+                    r = {"state": "failed", "msg": "%s: %s" % (type(e).__name__, e)}
                 if r.get("state") == "failed":
                     return {"ok": False, "stage": "prev-cleanup",
+                            "prev_serial": prev[0], "prev_port": prev[1] or port,
                             "msg": ("上一台手机（%s）没能还原：%s\n\n"
-                                    "请把它插回来点「断开」，确认已恢复直连后再连接新设备。"
+                                    "请点「断开」重试清理这台手机（若已拔线请先插回），"
+                                    "确认它已恢复直连后再连接新设备。"
                                     % (prev[0], r.get("msg") or "未知错误"))}
+                prev_cleared = True
                 if r.get("state") == "pending":
                     warn = ("上一台（%s）无法回读确认，插回后请再点一次「断开」。"
                             % prev[0])
             res = UP.connect(adb, serial, port)
+            if prev_cleared and isinstance(res, dict):
+                res["prev_cleared"] = True
             if warn and res.get("ok"):
                 res["warn"] = warn
             return res
@@ -311,6 +412,12 @@ class UsbMixin:
         if not res.get("ok"):
             stage = res.get("stage", "")
             msg = res.get("msg", "未知错误")
+            if stage == "prev-cleanup":
+                ps = res.get("prev_serial")
+                self._usb_prev_failed = (ps, res.get("prev_port") or port) if ps else None
+            elif res.get("prev_cleared"):
+                # 上一台已经还原成功、只是新机后续阶段失败：A 的待清标记可以销掉
+                self._usb_prev_failed = None
             if stage in ("settings", "verify"):
                 # connect() 内部已经回滚过了（映射 + 代理字段），这里不再重复清理，
                 # 否则会把「刚还原好的原代理」又清一遍
@@ -341,6 +448,7 @@ class UsbMixin:
         self.usb_on = True
         self.usb_conn_serial = res.get("serial") or serial
         self.usb_conn_port = port
+        self._usb_prev_failed = None
         W.log_event("usb", "USB 手机已接管：%s → %s" % (serial, res.get("proxy")))
         if res.get("warn"):
             W.log_event("usb", res["warn"])
@@ -406,15 +514,13 @@ class UsbMixin:
                   command=win.destroy).pack(side="right")
         center_popup(win, self.root)
 
+    def _usb_cleanup_targets(self, include_stale=False):
+        return _usb_cleanup_targets_for(self, include_stale=include_stale)
+
     def usb_disconnect(self, reason="", wait=False):
-        """还原手机直连。wait=True 时同步跑（退出程序时用，没机会等回调）。"""
-        if self.usb_on and self.usb_conn_serial:
-            serial, port = self.usb_conn_serial, self.usb_conn_port or W.G.proxy_port
-        else:
-            # 没接管过也可能有残留（上次异常退出）：端口交给接管记录决定，
-            # 硬套当前代理端口会去删一条不属于我们的映射
-            serial, port = self.usb_serial, None
-        if not serial:
+        """还原手机直连（含本进程其它未清干净的账本设备）。wait=True 时同步跑。"""
+        targets = _usb_cleanup_targets_for(self, include_stale=False)
+        if not targets:
             return
         adb = self.usb_adb or self._usb_load_adb()
         if not adb:
@@ -423,22 +529,100 @@ class UsbMixin:
             self._usb_state("adb 不见了，无法自动还原！请手动检查手机代理。", WARN)
             W.log_event("usb", "找不到 adb.exe，无法自动还原手机代理")
             # 关窗时没机会让人点确认框，弹出来就是永远关不掉
-            if not self._closing:
+            if not getattr(self, "_closing", False):
                 messagebox.showwarning(
                     "无法还原手机", "找不到 adb.exe，没法自动清除手机上的代理。\n\n"
                     "请手动在手机上执行：\n"
                     "  设置 → 开发者选项 → 撤销 USB 调试授权\n"
                     "或在 WLAN 里把代理改回「无」，否则手机会一直上不了网。")
             return
-        if wait:
-            self._usb_on_disconnect(UP.disconnect(adb, serial, port, timeout=8), reason)
-        else:
-            self._usb_run(lambda: UP.disconnect(adb, serial, port),
-                          lambda res: self._usb_on_disconnect(res, reason))
 
-    def _usb_on_disconnect(self, res, reason=""):
+        def done(box):
+            items = (box or {}).get("items")
+            if items is None:
+                msg = (box or {}).get("msg") or "没有返回结果"
+                items = [(s, p, {"ok": False, "state": "failed", "msg": msg})
+                         for s, p in targets]
+            self._usb_apply_results(items, reason, modal=True)
+
+        if wait:
+            done({"items": _usb_disconnect_sync(adb, targets, timeout=8)})
+        else:
+            # _usb_run 约定后台返回 dict，批量结果放在 "items" 键里传回主线程
+            self._usb_run(lambda: {"items": _usb_disconnect_sync(adb, targets)},
+                          done)
+
+    def _usb_apply_results(self, items, reason="", modal=True):
+        """汇总 1~N 台手机的还原结果：只有全部确认恢复才报「恢复直连」。"""
+        items = list(items or [])
+        if not items:
+            return
+        if len(items) == 1:
+            s, _p, res = items[0]
+            self._usb_on_disconnect(res, reason, modal=modal, serial=s)
+            return
+
+        prefix = (reason + "：") if reason else ""
+        restored, pending, failed = [], [], []
+        for s, p, res in items:
+            st = _usb_res_state(res)
+            if st == "restored":
+                restored.append(s)
+            elif st == "pending":
+                pending.append(s)
+            else:
+                failed.append((s, p, res.get("msg") or "未知错误"))
+            W.log_event("usb", "%s[%s] %s" % (prefix, s, res.get("msg") or st))
+
+        # 当前槽位对应的那台若没还原失败，清掉槽位标志；否则保留「已接管」不骗人
+        old_conn = getattr(self, "usb_conn_serial", None)
+        if not any(s == old_conn for s, _p, _m in failed):
+            self.usb_on = False
+            self.usb_conn_serial = None
+            self.usb_conn_port = None
+
+        prev_failed = getattr(self, "_usb_prev_failed", None)
+        if failed:
+            fs, fp, _fm = failed[0]
+            if prev_failed and prev_failed[0] not in restored and prev_failed[0] not in pending:
+                self._usb_prev_failed = prev_failed
+            else:
+                self._usb_prev_failed = (fs, fp)
+        else:
+            self._usb_prev_failed = None
+
+        if not failed and not pending:
+            self._usb_state("已断开，手机恢复直连", MUTED)
+            W.log_event("usb", prefix + "已断开全部手机代理（%s）" % "、".join(restored))
+        elif not failed:
+            self._usb_state(
+                "部分手机已下发还原，但无法回读确认（%s）——插回后请再点一次「断开」"
+                % "、".join(pending), WARN)
+            W.log_event("usb", prefix + "部分手机还原待确认：" + "、".join(pending))
+        else:
+            bad_txt = "、".join("%s（%s）" % (s, m[:30]) for s, _p, m in failed)
+            ok_txt = "、".join(restored + pending)
+            text = "还原手机失败（%s）——请手动检查手机代理！" % bad_txt
+            if ok_txt:
+                text += "（已处理：%s）" % ok_txt
+            self._usb_state(text, WARN)
+            W.log_event("usb", prefix + text)
+            if modal and not getattr(self, "_closing", False):
+                detail = "\n".join("  · %s：%s" % (s, m) for s, _p, m in failed)
+                messagebox.showwarning(
+                    "还原手机失败",
+                    "以下手机没能自动清除代理（可能仍断网）：\n" + detail +
+                    ("\n\n已恢复直连/原代理：%s" % ok_txt if ok_txt else "") +
+                    "\n\n请手动处理，否则手机可能上不了网：\n"
+                    "  手机「设置 → WLAN」把代理改回「无」，或\n"
+                    "  adb shell settings put global http_proxy :0")
+        self._usb_sync_btns()
+
+    def _usb_on_disconnect(self, res, reason="", modal=True, serial=""):
         prefix = (reason + "：") if reason else ""
         state = res.get("state") or ("restored" if res.get("ok") else "failed")
+        if state in ("restored", "pending"):
+            self._usb_prev_failed = None
         if state == "restored":
             self.usb_on = False
             self.usb_conn_serial = None
@@ -456,9 +640,10 @@ class UsbMixin:
             W.log_event("usb", prefix + "手机还原结果待重连确认：" + (res.get("msg") or ""))
         else:
             msg = res.get("msg") or "未知错误"
-            self._usb_state("还原手机失败：" + msg[:70] + "（请手动检查手机代理！）", WARN)
-            W.log_event("usb", prefix + "还原手机失败：" + msg[:150])
-            if not self._closing:
+            head = "还原手机失败（%s）：" % serial if serial else "还原手机失败："
+            self._usb_state(head + msg[:70] + "（请手动检查手机代理！）", WARN)
+            W.log_event("usb", prefix + head + msg[:150])
+            if modal and not getattr(self, "_closing", False):
                 messagebox.showwarning(
                     "还原手机失败",
                     "没能自动清除手机上的代理：\n\n" + msg +
@@ -527,47 +712,50 @@ class UsbMixin:
         self._usb_sync_warn()
 
     def _usb_sync_warn(self):
-        """拔线警告只跟「是否接管中」走：接管就常驻显示，断开/失败就清空。"""
+        """拔线警告跟「接管中或仍有未还原干净的上一台」走，都清干净了才清空。"""
         lab = getattr(self, "usb_unplug_warn", None)
         if lab is None:
             return
         try:
-            lab.config(text=UNPLUG_WARN_TEXT if getattr(self, "usb_on", False) else "")
-        except Exception:
-            pass
+            active = getattr(self, "usb_on", False) or bool(getattr(self, "_usb_prev_failed", None))
+            lab.config(text=UNPLUG_WARN_TEXT if active else "")
+        except Exception as e:
+            W.log("拔线警告刷新失败：%r" % e)
 
     def _usb_restore_on_close(self, reason="退出程序", budget=10.0):
         """退出时还原手机：后台跑、最多等 budget 秒，绝不弹模态框。
 
         adb 服务重启/拔线后，一串 adb 命令可能各卡到超时；同步跑完再销毁
         窗口，用户看到的就是「点了关闭进程也不消失」。
+        多设备账本里属于本进程（或已死进程残留、非其它存活实例）的设备一并尽力
+        清理；某台清不掉只写状态与日志，不弹窗也不谎称全部恢复。
         """
-        if self.usb_on and self.usb_conn_serial:
-            serial, port = self.usb_conn_serial, self.usb_conn_port or W.G.proxy_port
-        else:
-            serial, port = self.usb_serial, None
-        if not serial:
+        targets = _usb_cleanup_targets_for(self, include_stale=True)
+        if not targets:
             return
         adb = self.usb_adb or self._usb_load_adb()
         if not adb:
             self._usb_state("adb 不见了，无法自动还原！请手动检查手机代理。", WARN)
             W.log_event("usb", "退出：找不到 adb.exe，未能自动还原手机代理")
             return
+        try:
+            bval = max(0.2, float(budget))
+        except (TypeError, ValueError):
+            bval = 10.0
+        per_timeout = 4.0 if len(targets) == 1 else max(0.5, min(4.0, (bval - 0.5) / len(targets)))
         box = {}
 
         def job():
-            try:
-                box["res"] = UP.disconnect(adb, serial, port, timeout=4)
-            except Exception as e:
-                box["res"] = {"ok": False, "stage": "cleanup",
-                              "msg": "%s: %s" % (type(e).__name__, e)}
+            box["items"] = _usb_disconnect_sync(adb, targets, timeout=per_timeout)
 
         th = threading.Thread(target=job, daemon=True)
         th.start()
-        th.join(budget)
+        th.join(bval)
         if th.is_alive():
             W.log_event("usb", "退出：还原手机超过 %.0f 秒未完成，先退出；"
-                        "若手机仍上不了网，请插回后点「断开」" % budget)
+                        "若手机仍上不了网，请插回后点「断开」" % bval)
             return
-        self._usb_on_disconnect(box.get("res") or {"ok": False, "msg": "没有返回结果"}, reason)
+        items = box.get("items") or [
+            (targets[0][0], targets[0][1], {"ok": False, "state": "failed", "msg": "没有返回结果"})]
+        self._usb_apply_results(items, reason, modal=False)
 

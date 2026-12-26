@@ -90,6 +90,7 @@ GUI 不 import，打包时靠 `hiddenimports` 收进 EXE）与 `version.py`（�
 - `wn_sysproxy` 管系统代理事务，复用 `wn_ports` 的端口探测；`wn_store` 管原子替换和文件事务锁。系统代理原有 PID 锁协议仍保留。
 - USB 另外拆出 `usb_transport`（adb 定位/调用）与 `usb_journal`（owner 记录）；`usb_phone` 负责接管和释放流程。
 - Android 的 `SessionTracker`、`TransferMetrics`、`ProfileSnapshot`、`StatusSnapshot` 分别负责会话、字节阶段、参数映射和快照；控制 API 与报告共享快照。
+- Android `TakeoverGuard` 收敛前台服务的生命周期与通知权限纯决策：两个服务均为 `START_NOT_STICKY`（异常崩溃后不复活成「端口通但未限速」的代理或无 tun 的前台空壳），非显式启动且 tun 未跑时立即收壳；通知权限被拒时由 `MainActivity` 状态卡下方的常驻提示条引导跳转系统通知设置（`/api/status` 另暴露 `notify_enabled`）。
 - Android `MonoClock` 统一持续时长；`DelayLine` 的排空屏障包含 queued/held/inFlight，关闭只对未执行项记丢弃，回调不持队列锁。
 - 构建输入由 `product_manifest.py` 管理；EXE 校验入口、58 个产品模块（根目录 40 + `gui/` 18，含 `wn_config_tpl.py` 与 `gui/configtpl.py`）与资源清单（`spec/spec.json`、`i18n/glossary.json`、图标等），APK 校验内嵌源码/资源清单。
 

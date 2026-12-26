@@ -128,7 +128,8 @@ class ShareMixin:
         self.share_include_rules = tk.BooleanVar(value=False)
         tk.Checkbutton(bar2, text="附带按域名规则（仅 Windows 接收方，需其确认）",
                        font=FONT, bg=BG, fg=MUTED, selectcolor=BG,
-                       variable=self.share_include_rules).pack(side="left", padx=(10, 0))
+                       variable=self.share_include_rules,
+                       command=self._share_sync_btns).pack(side="left", padx=(10, 0))
 
         self.share_inbox = self._share_group(win, "收到的内容（同名待处理）", 4)
         bar3 = tk.Frame(win, bg=BG)
@@ -273,7 +274,10 @@ class ShareMixin:
         combos = [i for i in self.share_combo.curselection()
                   if i < len(getattr(self, "share_combo_list", []))]
         inbox = [i for i in self.share_inbox.curselection() if i < len(self.share_inbox_list)]
-        self.btn_push.config(state="normal" if (peers and (mine or combos)) else "disabled")
+        inc_rules = bool(getattr(self, "share_include_rules", None)
+                         and self.share_include_rules.get())
+        self.btn_push.config(
+            state="normal" if (peers and (mine or combos or inc_rules)) else "disabled")
         for b in (getattr(self, "btn_in_over", None), getattr(self, "btn_in_keep", None),
                   getattr(self, "btn_in_save", None)):
             if b is not None:
@@ -318,7 +322,9 @@ class ShareMixin:
         selm = [i for i in self.share_mine.curselection() if i < len(self.share_mine_list)]
         selc = [i for i in self.share_combo.curselection()
                 if i < len(getattr(self, "share_combo_list", []))]
-        if not selp or (not selm and not selc):
+        inc_rules = bool(getattr(self, "share_include_rules", None)
+                         and self.share_include_rules.get())
+        if not selp or (not selm and not selc and not inc_rules):
             return
         peer = self.share_peer_list[selp[0]]
         ids = [self.share_mine_list[i]["id"] for i in selm]
@@ -328,22 +334,34 @@ class ShareMixin:
                ["🔀 " + self.share_combo_list[i]["name"] for i in selc]
         self.btn_push.config(state="disabled", text="推送中…")
         try:
-            res = self._run(W.push_to_peer(peer, ids, cids,
-                                           include_rules=bool(self.share_include_rules.get())))
+            res = self._run(W.push_to_peer(peer, ids, cids, include_rules=inc_rules))
         except Exception as e:
             res = {"ok": False, "error": str(e)[:120]}
         self.btn_push.config(text="→ 推送所选内容")
         # 结果文案：引擎已经写过事件日志，这里只补一句人能看懂的反馈
         if res and res.get("ok"):
-            tip = "已推送给「%s」：%s" % (res.get("to") or peer.get("name") or "对方",
-                                       "、".join(what))
-            if res.get("pending"):
+            tip = "已推送给「%s」" % (res.get("to") or peer.get("name") or "对方")
+            if what:
+                tip += "：" + "、".join(what)
+            pend = res.get("pending")
+            non_rule_pend = True
+            if isinstance(pend, list):
+                non_rule_pend = any(
+                    not (isinstance(p, dict) and p.get("kind") == "rules") for p in pend)
+            if pend and non_rule_pend:
                 tip += "（对方有同名内容，等他确认）"
             if res.get("rules"):
                 tip += "（含 %d 条按域名规则，进对方收件箱）" % res["rules"]
             if res.get("dropped"):
-                names = "、".join(str(d.get("name") or "") for d in res["dropped"])
-                tip += "（对方那边收不下：%s）" % names
+                parts = []
+                for d in res["dropped"]:
+                    if isinstance(d, dict):
+                        nm = str(d.get("name") or "")
+                        rs = str(d.get("reason") or "")
+                        parts.append("%s（%s）" % (nm, rs) if rs else nm)
+                    else:
+                        parts.append(str(d))
+                tip += "（对方那边收不下：%s）" % "、".join(parts)
         else:
             tip = "推送失败：" + str((res or {}).get("error") or "未知错误")
         try:

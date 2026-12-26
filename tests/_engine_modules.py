@@ -117,6 +117,7 @@ BLOCKS = [
     ("L3 HTTP 协议层", "_rewrite_origin_request", "wn_http_codec.py",
      "请求改写、头解析、响应成帧、keep-alive 判定、报文体转发"),
     ("L3 HTTP 中继", "_forward_req_body", "wn_http.py", "正文转发与 keep-alive 生命周期"),
+    ("L3 RTT 往返采样", "RttTracker", "wn_metrics.py", "一次往返计时器：上行首读打点、下行写尽结算 RTT 样本"),
     ("L3 写出指标", "_record_stage", "wn_metrics.py", "分阶段指标与成功写出计量"),
     ("L1 原子存储", "atomic_write", "wn_store.py", "原子替换、跨进程事务锁"),
     ("L3 代理入口", "read_proxy_headers", "wn_proxy.py",
@@ -204,6 +205,8 @@ PATCHED = [
     ("scene_profile", "build_preset_profile", "按 key 取场景参数（wn_preset）"),
     ("get_combos", "build_preset_profile", "组合列表（wn_preset）"),
     ("upsert_combo", "build_preset_profile", "新增/更新组合（wn_preset）"),
+    ("upsert_user_preset", "build_preset_profile", "新增/更新自定义环境（wn_preset）；收件箱重试用例打桩模拟失败"),
+    ("combo_playable_steps", "build_preset_profile", "组合可播段过滤（wn_preset）；跨段冷却单测替换为固定步表"),
     ("delete_combo", "build_preset_profile", "删除组合存储（wn_preset）；停播收口用例打桩验证只删存储"),
     # ---- L1 全局状态 G + 接管范围 + 事件 ----
     ("log_event", "scope_hit", "事件环写入；报告与 GUI 都读它"),
@@ -238,6 +241,7 @@ PATCHED = [
     ("discovery_loop", "_DiscoverProtocol", "发现循环"),
     ("receive_share", "_DiscoverProtocol", "收分享载荷"),
     ("_post_share", "_DiscoverProtocol", "向对端 POST"),
+    ("_lan_netmask", "_DiscoverProtocol", "本机子网掩码查询（wn_share）；广播地址单测注入指定掩码"),
     ("start_sharing", "_DiscoverProtocol", "启动分享（wn_share，serve 裸名调用打门面）"),
     # ---- L5 控制口 HTTP 服务 ----
     ("ctrl_host_ok", "ctrl_host_ok", "控制口来源校验"),

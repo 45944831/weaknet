@@ -20,7 +20,7 @@ import wn_data as D
 import wn_proxy as PX
 import wn_loops as LO
 from wn_base import log
-from wn_conf import (CL_ACTIONS, CL_COOLDOWN_SEC, CL_METRICS, CL_MIN_SAMPLES,
+from wn_conf import (CL_ACTIONS, CL_COOLDOWN_SEC, CL_METRICS,
                      CL_OPS, CL_WINDOW_SEC)
 from wn_notes import step_seconds
 from wn_scope import log_event
@@ -172,7 +172,8 @@ def _trigger_value(metric, fault_base, now, window):
         t0, b0 = pts[0]
         t1, b1 = pts[-1]
         dt = t1 - t0
-        if dt <= 0 or b1 < b0:
+        # 首尾跨度不足 1s 时，首突发会被折算成虚高吞吐（如 0.2s 突发 48KB 折出 1875kbps）
+        if dt < 1.0 or b1 < b0:
             return None, 0
         return (b1 - b0) * 8.0 / 1024.0 / dt, len(pts)
     return None, 0
@@ -201,7 +202,8 @@ def _trigger_action(combo, fault_base):
         return None
     try:
         window = max(1, int(rule.get("window_sec", CL_WINDOW_SEC)))
-        need = max(1, int(rule.get("min_samples", CL_MIN_SAMPLES)))
+        need = max(1, int(rule.get("min_samples",
+                                      P.default_min_samples(threshold, op))))
         cooldown = max(0, int(rule.get("cooldown_sec", CL_COOLDOWN_SEC)))
     except (TypeError, ValueError):
         return None
@@ -269,8 +271,9 @@ async def _combo_runner(combo):
                 G.loss_hits.clear()
                 S.reset_down_byte_samples()
                 fault_base = dict(G.fault_cum)
+                # 段内回落重新武装；combo_trigger_fired / last 不在此重置，
+                # 否则 cooldown_sec 会在切到新段时失效、条件仍满足就连跳。
                 G.combo_trigger_armed = True
-                G.combo_trigger_fired = False
                 timeline = _sleep_step
                 if len(inspect.signature(timeline).parameters) >= 3:
                     action = await timeline(
@@ -280,7 +283,14 @@ async def _combo_runner(combo):
                     action = await timeline(dur, combo["id"])
                 if action == "stop":
                     G.combo_deadline = 0
-                    log_event("config", "闭环触发停止组合「%s」，停在第 %d 段"
+                    keep_key = G.preset_key
+                    # 不能在此调 stop_combo()：它会 cancel 并 await 当前任务自身。
+                    # 与手动关闭限速（set_limit(False)）同口径：撤参数回直连、关开关、
+                    # 封账会话；preset_key 保留以便再次点「开启」复原。
+                    await set_profile(default_profile(), keep_key)
+                    G.limit_on = False
+                    SE.end_test_session()
+                    log_event("config", "闭环触发停止组合「%s」，已停止弱网回直连（原第 %d 段）"
                               % (combo["name"], i + 1))
                     return
                 if P.find_combo(combo["id"]) is None:
@@ -348,6 +358,10 @@ async def start_combo(cid):
         raise ValueError("组合「%s」里的场景都已不可用（可能已被删除），无法播放"
                          % combo["name"])
     await stop_combo()                    # 换组合时先掐掉上一支，避免两个 Task 抢着改参数
+    # 新一轮手动开启：重置上一轮遗留的冷却计时与触发标记
+    G.combo_trigger_last = 0.0
+    G.combo_trigger_armed = True
+    G.combo_trigger_fired = False
     G.combo_id = combo["id"]
     G.combo_step = -1
     G.combo_task = asyncio.create_task(_combo_runner(combo))

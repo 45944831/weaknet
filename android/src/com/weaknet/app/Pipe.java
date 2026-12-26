@@ -39,6 +39,7 @@ public class Pipe {
             while (true) {
                 int n = in.read(buf);
                 if (n < 0) break;
+                if (up) ctx.onUpRead();
                 WeakNet.I.recordBytes(up, n, "accepted");
                 unscheduled = n;
 
@@ -72,6 +73,7 @@ public class Pipe {
                             w.write(blk, 0, blk.length);
                             w.flush();
                             WeakNet.I.recordWritten(up, blk.length);
+                            if (!up) ctx.onDownFlushed();
                         } catch (Exception e) {
                             WeakNet.I.recordBytes(up, blk.length, "write_failed");
                             ctx.closeAll();
@@ -220,9 +222,27 @@ class ConnCtx {
     public Socket upstream;
     public String label = "?";
     private volatile boolean aborted = false;   // 模拟断连标记：积压数据不必投递
+    private final java.util.concurrent.atomic.AtomicLong rttStartNanos =
+            new java.util.concurrent.atomic.AtomicLong(0L);
 
     ConnCtx(Socket client) {
         this.client = client;
+    }
+
+    /** 开始一次闭环往返计时（在请求头注入上行延迟之前调用） */
+    public void beginRtt() {
+        rttStartNanos.set(System.nanoTime());
+    }
+
+    /** 隧道上行载荷到达：尚未计时则起算（CONNECT 隧道不含握手本身） */
+    public void onUpRead() {
+        rttStartNanos.compareAndSet(0L, System.nanoTime());
+    }
+
+    /** 下行载荷经延迟队列真正写给客户端后结算一次 RTT */
+    public void onDownFlushed() {
+        long st = rttStartNanos.getAndSet(0L);
+        if (st > 0L) WeakNet.I.recordRtt((System.nanoTime() - st) / 1000000L);
     }
 
     public void attach(Socket up, String label) {

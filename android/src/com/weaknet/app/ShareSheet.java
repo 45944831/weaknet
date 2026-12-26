@@ -581,12 +581,19 @@ public class ShareSheet {
                 final org.json.JSONObject r = ShareNet.resolveInbox(id, act, null);
                 h.post(new Runnable() {
                     public void run() {
-                        String nm = r.optString("name", "");
-                        Toast.makeText(a, "keep".equals(act) ? "已保留本地版本"
-                                        : ("rename".equals(act) ? "已另存为「" + nm + "」"
-                                        : "已覆盖为「" + nm + "」"),
-                                Toast.LENGTH_SHORT).show();
-                        pickInbox = "";
+                        if (r.optBoolean("ok", false)) {
+                            String nm = r.optString("name", "");
+                            Toast.makeText(a, "keep".equals(act) ? "已保留本地版本"
+                                            : ("rename".equals(act) ? "已另存为「" + nm + "」"
+                                            : "已覆盖为「" + nm + "」"),
+                                    Toast.LENGTH_SHORT).show();
+                            pickInbox = "";
+                        } else {
+                            // 失败不能谎称「已覆盖」并清掉选中：条目还在收件箱里，告诉用户原因让他重试
+                            Toast.makeText(a, "处理失败："
+                                            + r.optString("error", "请重试或保留本地"),
+                                    Toast.LENGTH_LONG).show();
+                        }
                         reload();
                         if (a != null) a.updateStatus();
                     }

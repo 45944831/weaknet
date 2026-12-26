@@ -6,10 +6,13 @@ Android 的「关闭」有三种语义，必须分开看：
   A1 返回键退出界面     -> 设计上是退到后台（moveTaskToBack），弱网要继续生效
   A2 系统回收后台进程   -> 有前台服务时不应该被杀（am kill）
   A3 强制停止 / 划掉任务 -> 必须彻底退出，不留进程、不留服务、不留 tun
-  A4 强停后等 10s       -> 不能被 START_STICKY 复活
+  A4 强停后等 10s       -> 不能被系统粘性重启复活（服务现为 START_NOT_STICKY）
 
 判定：
-  * A1 进程保留属于预期（前台服务），但必须仍有常驻通知，不能「无提示常驻」
+  * A1 进程保留属于预期（前台服务 isForeground=true），但 isForeground=true ≠ 通知栏可见：
+      - 通知权限开启时，通知栏必须确有本 App 的可见 NotificationRecord；
+      - 通知权限被拒时，系统直接 Suppressing（可见通知数为 0），必须由主界面的
+        通知权限补偿提示条兜底（说明影响并引导去开启），不能「无提醒又无补偿」。
   * A2 进程仍应保留（前台服务保护）
   * A3 进程 0、服务 0、通知 0、tun 消失、手机代理还原
   * A4 10s 后仍为 0
@@ -77,6 +80,50 @@ def notif_importance():
         if "AppSettings: " + PKG in ln:
             return ln.strip()
     return ""
+
+
+def notif_record_count():
+    """通知栏中属于本 App 的可见 NotificationRecord 条数（只认通知记录条目行）。"""
+    out = L.adb("shell", "dumpsys notification --noredact")[0]
+    n = 0
+    for ln in out.splitlines():
+        s = ln.strip()
+        if (s.startswith("NotificationRecord{") or s.startswith("NotificationRecord(")) and PKG in s:
+            n += 1
+    return n
+
+
+def notify_enabled_now():
+    """返回 (通知权限是否开启, 判定依据)。
+
+    优先读 /api/status 的 notify_enabled（与服务端 areNotificationsEnabled() 同源）；
+    旧包尚未带该字段时回退 appops POST_NOTIFICATION 与 AppSettings importance。
+    """
+    st = L.api_try("/api/status", timeout=5)
+    if isinstance(st, dict) and "_err" not in st and isinstance(st.get("notify_enabled"), bool):
+        return st["notify_enabled"], "/api/status.notify_enabled"
+    ops = L.adb("shell", "appops get %s POST_NOTIFICATION" % PKG)[0]
+    if "ignore" in ops.lower():
+        return False, "appops POST_NOTIFICATION=ignore"
+    imp = notif_importance()
+    if "importance=NONE" in imp or "importance=0" in imp:
+        return False, "dumpsys notification importance=NONE"
+    first_op = (ops.strip().splitlines() or ["无 appops 输出"])[0]
+    return True, "appops/importance 未见禁用（%s）" % first_op
+
+
+def wait_notif_banner(timeout=5.0):
+    """在 Activity 仍在前台时轮询主界面补偿提示文本，避免单帧 dump 抖动误判。"""
+    t0 = time.time()
+    last_txt = ""
+    while True:
+        last_txt = " ".join(L.texts(L.dump()) or [])
+        ok = "通知权限" in last_txt and ("点此去开启" in last_txt or "去开启通知" in last_txt)
+        if ok:
+            return True, last_txt
+        if time.time() - t0 >= timeout:
+            return False, last_txt
+        time.sleep(0.8)
 
 
 def activity_state():
@@ -152,19 +199,39 @@ def main():
     s1 = snap()
     ck("A1 启动后有进程", s1["pid"] > 0, s1["pid"])
     ck("A1 常驻服务已起（代理/控制台）", s1["svc"] >= 1, svc_names())
-    ck("A1 服务处于前台（带常驻通知对象）", s1["fg"], s1["fg"])
+    ck("A1 服务处于前台（isForeground=true）", s1["fg"], s1["fg"])
     imp = notif_importance()
     print("  通知渠道状态：%s" % (imp or "未找到 AppSettings 记录"), flush=True)
+    # 先按返回键前（Activity 还在前台）采集通知开关与补偿提示：通知被拒时通知栏
+    # 看不到任何记录，唯一可感知提醒来自主界面补偿提示条。
+    notif_en, en_src = notify_enabled_now()
+    banner_ok = None
+    banner_txt = ""
+    if not notif_en:
+        banner_ok, banner_txt = wait_notif_banner(5.0)
     tap_back()
     time.sleep(3.0)
     s1b = snap()
     has_act, fg = activity_state()
+    nrec = notif_record_count()
     ck("A1 返回后界面已不在前台", not fg, "activity记录=%s 前台=%s" % (has_act, fg))
     ck("A1 返回后进程仍存活（设计：退后台不退出）", s1b["pid"] > 0, s1b["pid"])
     ck("A1 返回后服务仍在", s1b["svc"] >= 1, s1b["svc"])
-    ck("A1 返回后仍为前台服务（用户可在通知栏看到）", s1b["fg"], s1b["fg"])
-    ck("A1 返回后控制接口仍可用", L.api_try("/api/status") is not None,
-       "8899 经 forward 18899")
+    ck("A1 返回后仍为前台服务（isForeground=true，不等于通知栏可见）", s1b["fg"], s1b["fg"])
+    if notif_en:
+        ck("A1 通知权限开启：通知栏确有本 App 可见 NotificationRecord",
+           nrec >= 1,
+           "NotificationRecord=%d 通知依据=%s AppSettings=%s" % (nrec, en_src, imp or "无"))
+    else:
+        ck("A1 通知权限被拒：主界面有通知权限补偿提示与开启引导（不谎称通知栏可见）",
+           bool(banner_ok),
+           "补偿提示匹配=%s NotificationRecord=%d 通知依据=%s 界面文本片段=%s"
+           % (banner_ok, nrec, en_src, banner_txt[:120]))
+    _st166 = L.api_try("/api/status")
+    ck("A1 返回后控制接口仍可用",
+       isinstance(_st166, dict) and "_err" not in _st166,
+       "8899 经 forward 18899，notify_enabled=%s"
+       % (_st166.get("notify_enabled") if isinstance(_st166, dict) else _st166))
     a1_pid = s1b["pid"]
 
     # ---------- A2 系统回收后台进程 ----------
@@ -204,8 +271,8 @@ def main():
     ck("A3 强停后前台服务标记消失", not s3b["fg"], s3b["fg"])
     ck("A3 强停后 tun 已拆除", not s3b["tun"], s3b["tun"])
 
-    # ---------- A4 START_STICKY 是否复活 ----------
-    gap("A4 强停后等待 10s，检查是否被 START_STICKY 复活")
+    # ---------- A4 强停后是否被系统复活 ----------
+    gap("A4 强停后等待 10s，检查是否被系统粘性策略复活")
     for i in range(5):
         time.sleep(2.0)
         s = snap()

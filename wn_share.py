@@ -12,9 +12,11 @@ wn_conf(规格常量)/wn_ports(端口)。**不 import weaknet**。
 """
 import asyncio
 import functools
+import ipaddress
 import json
 import os
 import socket
+import subprocess
 import time
 import urllib.request
 
@@ -47,6 +49,7 @@ DISCOVER_PORT = 18899
 DISCOVER_SPAN = 8
 DISCOVER_TAG = "weaknet-discover-v1"
 PEER_TTL = 12.0
+_NETMASK_CACHE = {}
 
 class _DiscoverProtocol(asyncio.DatagramProtocol):
     """收到别人的广播就登记一下；自己的广播不算（靠 id 区分）"""
@@ -113,8 +116,89 @@ def _bind_discover():
     return None, 0
 
 
+def _subnet_broadcast(ip, netmask):
+    """按真实子网掩码算 IPv4 定向广播；非法、回环或 /31、/32（无子网广播）返回 None。"""
+    try:
+        addr = ipaddress.IPv4Address(str(ip or "").strip())
+        net = ipaddress.IPv4Network("%s/%s" % (addr, netmask), strict=False)
+    except ValueError:
+        return None
+    if addr.is_loopback or net.prefixlen > 30:
+        return None
+    bcast = str(net.broadcast_address)
+    if bcast == str(addr) or bcast == "255.255.255.255":
+        return None
+    return bcast
+
+
+def _is_netmask(s):
+    try:
+        net = ipaddress.IPv4Network("0.0.0.0/%s" % s)
+        return 0 < net.prefixlen <= 32
+    except ValueError:
+        return False
+
+
+def _parse_ipconfig_netmask(text, ip):
+    """从 ipconfig 文本里找指定 IPv4 所属网卡的子网掩码（中英标签通用，认连续掩码位）。"""
+    if not text or not ip:
+        return None
+    target = str(ip).strip()
+    lines = str(text).replace("：", ":").splitlines()
+    for idx, line in enumerate(lines):
+        if ":" not in line:
+            continue
+        label, val = line.split(":", 1)
+        if any(k in label for k in ("Gateway", "网关", "DNS")):
+            continue
+        if val.split("(", 1)[0].strip() != target:
+            continue
+        for nxt in lines[idx + 1: idx + 5]:
+            nline = nxt.replace("：", ":")
+            if ":" not in nline:
+                if nline.strip() and not nline[:1].isspace():
+                    break
+                continue
+            _lab, raw_val = nline.split(":", 1)
+            fields = raw_val.strip().split()
+            cand = fields[0] if fields else ""
+            if _is_netmask(cand) and cand != target:
+                return cand
+            v2 = raw_val.strip().split("(", 1)[0].strip()
+            try:
+                ipaddress.IPv4Address(v2)
+                break          # 撞到下一个 IPv4 地址行（下块网卡/网关）就停，不串行
+            except ValueError:
+                pass
+    return None
+
+
+def _lan_netmask(ip):
+    """查本机该 IPv4 网卡的子网掩码（按 IP 缓存，最多缓存失败一次避免每 3s 起进程）。"""
+    ip = str(ip or "").strip()
+    if not ip or ip.startswith("127."):
+        return None
+    if ip in _NETMASK_CACHE:
+        return _NETMASK_CACHE[ip]
+    mask = None
+    try:
+        if IS_WIN:
+            exe = os.path.join(os.environ.get("SystemRoot") or "C:\\Windows",
+                               "System32", "ipconfig.exe")
+            if os.path.isfile(exe):
+                out = subprocess.run([exe], capture_output=True, timeout=3)
+                text = (out.stdout or b"").decode("mbcs", "replace")
+                mask = _parse_ipconfig_netmask(text, ip)
+    except Exception:
+        mask = None
+    if len(_NETMASK_CACHE) >= 16:
+        _NETMASK_CACHE.clear()
+    _NETMASK_CACHE[ip] = mask
+    return mask
+
+
 def _broadcast_presence():
-    """向本网段喊一声：255.255.255.255 与子网广播地址都发，
+    """向本网段喊一声：255.255.255.255 与按真实掩码算出的定向广播地址都发，
     后者能绕开部分路由器/虚拟网卡对全广播地址的过滤；端口整段逐个发。"""
     payload = json.dumps({
         "tag": DISCOVER_TAG, "id": G.self_id, "name": G.user_name,
@@ -126,9 +210,11 @@ def _broadcast_presence():
     try:
         ip = G.lan_ip
         if ip and ip != "127.0.0.1":
-            addrs.append(ip.rsplit(".", 1)[0] + ".255")
-    except Exception:
-        pass
+            bcast = _subnet_broadcast(ip, _lan_netmask(ip) or "255.255.255.0")
+            if bcast and bcast not in addrs:
+                addrs.append(bcast)
+    except Exception as e:
+        log_event("share", "计算子网定向广播地址失败（仅发全局广播）：%s" % str(e)[:60])
     for a in addrs:
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -294,6 +380,9 @@ def receive_share(payload, only_inbox=False):
             log_event("share", "收到 %s 推送的弱网组合：%s" % (from_name, newc["name"]))
             if dropped_steps:
                 log_event("share", "组合「%s」丢掉 %s" % (newc["name"], "、".join(dropped_steps)))
+                # 组合入库了，但丢掉的段也要进回执：只写本机日志的话推送方以为整支全落
+                dropped.append({"name": newc["name"],
+                                "reason": "部分段未采用：" + "、".join(dropped_steps)})
         else:
             inbox_combo = {"loop": loop, "steps": raw_steps}
             if trigger:
@@ -311,7 +400,7 @@ def receive_share(payload, only_inbox=False):
             log_event("share", "%s 推送的组合「%s」%s，等你决定" % (from_name, name, why))
     if rules_in:
         # 规则包是全局表、没有「同名」概念：无论本地有没有规则都只进收件箱，
-        # 绝不静默覆盖对方规则的既有防线（Android 接收方直接忽略此字段）。
+        # 绝不静默覆盖对方规则的既有防线（Android 不支持域名规则，会在 dropped 里拒收说明）。
         import wn_rules as R
         clean_rules, bad = [], ""
         for i, r in enumerate(rules_in[:50], 1):
@@ -377,42 +466,51 @@ def resolve_inbox(iid, action, new_name=None):
             log_event("share", "%s 推送的组合「%s」没有一段能落在本机，已丢弃"
                       % (item["from"], name))
             return {"ok": False, "error": "这个组合里没有任何一段在本机可用"}
-        G.inbox.pop(iid, None)
         loop = bool(raw.get("loop"))
         # 收件箱里的组合是对方那一份的完整快照：没带 trigger 就要清掉本地旧规则，
         # 否则「覆盖」之后旧闭环还在跑，但界面上已经看不到了。
         trigger = _shared_combo_trigger(raw.get("trigger"), name)
-        if action == "rename":
-            nm = limit_item_name(new_name) or limit_item_name(
-                "%s（来自 %s）" % (name, item["from"]), "收到的组合")
-            combo, _all = P.upsert_combo(nm, steps, loop, trigger=trigger)  # 另存 = 新开一条，不动本地那条
-            if combo is None:
-                return {"ok": False, "error": "这个组合里没有任何一段在本机可用"}
-            log_event("share", "已把 %s 推送的组合另存为「%s」" % (item["from"], combo["name"]))
-            if dropped:
-                log_event("share", "组合「%s」丢掉 %s" % (combo["name"], "、".join(dropped)))
-            return {"ok": True, "action": "rename", "name": combo["name"], "kind": kind}
-        cur = P._find_combo_by_name(name)
-        combo, _all = P.upsert_combo(name, steps, loop, cid=(cur or {}).get("id"), trigger=trigger)
+        try:
+            if action == "rename":
+                nm = limit_item_name(new_name) or limit_item_name(
+                    "%s（来自 %s）" % (name, item["from"]), "收到的组合")
+                combo, _all = P.upsert_combo(nm, steps, loop, trigger=trigger)
+            else:
+                cur = P._find_combo_by_name(name)
+                combo, _all = P.upsert_combo(name, steps, loop,
+                                             cid=(cur or {}).get("id"), trigger=trigger)
+        except Exception as e:
+            # 写库失败保留收件箱条目供重试（以前先 pop 后写，失败就永远丢了）
+            return {"ok": False, "error": "保存失败：%s" % (str(e)[:140] or "未知错误")}
         if combo is None:
-            # 引擎兜底：不能拿一段都用不上的组合去覆盖本地那支排好的
             return {"ok": False, "error": "这个组合里没有任何一段在本机可用"}
-        log_event("share", "已用 %s 推送的版本覆盖组合「%s」" % (item["from"], combo["name"]))
+        G.inbox.pop(iid, None)
+        if action == "rename":
+            log_event("share", "已把 %s 推送的组合另存为「%s」" % (item["from"], combo["name"]))
+        else:
+            log_event("share", "已用 %s 推送的版本覆盖组合「%s」" % (item["from"], combo["name"]))
         if dropped:
             log_event("share", "组合「%s」丢掉 %s" % (combo["name"], "、".join(dropped)))
-        return {"ok": True, "action": "overwrite", "name": combo["name"], "kind": kind}
-    G.inbox.pop(iid, None)          # 自定义环境：校验已通过，后面只做写库
+        return {"ok": True, "action": action, "name": combo["name"], "kind": kind}
+    try:
+        if action == "rename":
+            nm = limit_item_name(new_name) or limit_item_name(
+                "%s（来自 %s）" % (name, item["from"]), "自定义")
+            it, _all = P.upsert_user_preset(nm, item["profile"])
+        else:
+            exists = P._find_preset_by_name(name)
+            it, _all = P.upsert_user_preset(name, item["profile"],
+                                            pid=(exists or {}).get("id"))
+    except Exception as e:
+        return {"ok": False, "error": "保存失败：%s" % (str(e)[:140] or "未知错误")}
+    if it is None:
+        return {"ok": False, "error": "环境保存失败，请重试或选择保留本地"}
+    G.inbox.pop(iid, None)          # 写库成功后才从收件箱移除
     if action == "rename":
-        nm = limit_item_name(new_name)
-        if not nm:
-            nm = limit_item_name("%s（来自 %s）" % (name, item["from"]), "自定义")
-        it, _all = P.upsert_user_preset(nm, item["profile"])
         log_event("share", "已把 %s 推送的环境另存为「%s」" % (item["from"], it["name"]))
-        return {"ok": True, "action": "rename", "name": it["name"]}
-    exists = P._find_preset_by_name(name)
-    it, _all = P.upsert_user_preset(name, item["profile"], pid=(exists or {}).get("id"))
-    log_event("share", "已用 %s 推送的版本覆盖「%s」" % (item["from"], it["name"]))
-    return {"ok": True, "action": "overwrite", "name": it["name"]}
+    else:
+        log_event("share", "已用 %s 推送的版本覆盖「%s」" % (item["from"], it["name"]))
+    return {"ok": True, "action": action, "name": it["name"], "kind": kind}
 
 
 def _post_share(ip, port, payload, timeout=6):
@@ -462,8 +560,14 @@ async def push_to_peer(peer, item_ids, combo_ids=None, include_rules=False):
             if trigger:
                 row["trigger"] = trigger
             combos.append(row)
-    if not items and not combos:
-        return {"ok": False, "error": "没找到要推送的内容"}
+    rules_out = []
+    if include_rules:
+        import wn_rules as R
+        rules_out = R.get_rules()
+    if not items and not combos and not rules_out:
+        err = ("没找到要推送的内容（本机按域名规则为空）" if include_rules
+               else "没找到要推送的内容")
+        return {"ok": False, "error": err}
     ip = str(peer.get("ip") or "")
     try:
         port = int(peer.get("share") or SHARE_PORT)
@@ -471,23 +575,36 @@ async def push_to_peer(peer, item_ids, combo_ids=None, include_rules=False):
         port = SHARE_PORT
     if not (0 < port < 65536):
         port = SHARE_PORT
-    if not normalize_pin(peer.get("pin")):
+    if not normalize_pin(peer.get("pin")) or not peer.get("platform"):
         # 调用方（控制 API / 脚本）通常只传 ip:port：PIN 从发现结果里补，
-        # 否则每次推送都得把 PIN 抄一遍，抄错就是 403。
+        # 否则每次推送都得把 PIN 抄一遍，抄错就是 403；平台也顺带补齐用于规则兼容判断。
         for p in G.peers.values():
             if (peer.get("id") and p["id"] == peer.get("id")) or p["ip"] == ip:
-                peer = dict(peer, pin=p.get("pin") or "", ver=p.get("ver") or 1)
+                peer = dict(peer,
+                            pin=peer.get("pin") or p.get("pin") or "",
+                            ver=p.get("ver") or peer.get("ver") or 1,
+                            platform=peer.get("platform") or p.get("platform") or "")
                 break
+    target_is_android = "android" in str(peer.get("platform") or "").lower()
+    local_dropped = []
+    send_rules = bool(rules_out)
+    if rules_out and target_is_android:
+        why = "对方是 Android，不支持按域名规则（仅 Windows 支持）"
+        if not items and not combos:
+            log_event("share", "未推送给 %s：对方是 Android，不支持按域名规则" % (peer.get("name") or ip))
+            return {"ok": False,
+                    "error": "对方是 Android，不支持按域名规则推送（仅 Windows 间支持）",
+                    "accepted": [], "pending": [],
+                    "dropped": [{"name": "按域名规则", "reason": why}], "rules": 0}
+        send_rules = False
+        local_dropped.append({"name": "按域名规则", "reason": why})
     payload = {"from": G.user_name, "from_id": G.self_id,
                "platform": "windows" if IS_WIN else os.name,
                "ver": SHARE_VER, "pin": normalize_pin(peer.get("pin")),
                "items": items, "combos": combos}
-    rule_count = 0
-    if include_rules:
-        import wn_rules as R
-        rules_out = R.get_rules()
+    if send_rules:
         payload["rules"] = rules_out
-        rule_count = len(rules_out)
+    rule_count = len(rules_out) if send_rules else 0
     who = peer.get("name") or ip
     if not ip:
         return {"ok": False, "error": "对方地址为空"}
@@ -500,25 +617,44 @@ async def push_to_peer(peer, item_ids, combo_ids=None, include_rules=False):
     if res.get("ok") is False:
         msg = str(res.get("error") or "对方拒收")[:160]
         log_event("share", "推送给 %s 被拒：%s" % (who, msg))
-        return {"ok": False, "error": msg}
+        return {"ok": False, "error": msg, "accepted": [], "pending": [],
+                "dropped": res.get("dropped") or [], "rules": 0}
     accepted = [str(x) for x in (res.get("accepted") or [])]
     pending = res.get("pending") or []
-    dropped = res.get("dropped") or []
+    dropped = list(res.get("dropped") or []) + local_dropped
+    # 只有对方确认规则进了收件箱（pending 里 kind=="rules"）才算规则送达；
+    # 对方在 dropped 里拒收规则（例如平台未知的 Android）时 rules 必须为 0。
+    rules_delivered = 0
+    if rule_count:
+        for p in pending:
+            if isinstance(p, dict) and p.get("kind") == "rules":
+                rules_delivered = rule_count
+                break
     if accepted:
         log_event("share", "已推送给 %s：%s" % (res.get("name") or who, "、".join(accepted)))
     if pending:
+        pnames = [str(p.get("name") if isinstance(p, dict) else p) for p in pending]
         log_event("share", "%s 那边已有同名内容，等对方确认：%s"
-                  % (res.get("name") or who,
-                     "、".join(str(p.get("name")) for p in pending)))
-    if dropped:
-        # 对方那边一段都用不上，组合被丢了 —— 必须回执，不然发送方以为推成功了
-        for d in dropped:
-            log_event("share", "%s 那边收不下组合「%s」：%s"
-                      % (res.get("name") or who, d.get("name") or "",
-                         d.get("reason") or "没有可用的段"))
+                  % (res.get("name") or who, "、".join(pnames)))
+    for d in dropped:
+        if not isinstance(d, dict):
+            continue
+        log_event("share", "%s 那边收不下「%s」：%s"
+                  % (res.get("name") or who, d.get("name") or "",
+                     d.get("reason") or "没有可用的段"))
+    if not accepted and not pending and dropped:
+        # 一件都没落库/进收件箱：不能返回 ok=True 让界面说「已推送给」
+        parts = ["%s（%s）" % (d.get("name"), d["reason"])
+                 if isinstance(d, dict) and d.get("reason")
+                 else str(d.get("name") if isinstance(d, dict) else d) for d in dropped]
+        msg = "对方那边收不下：" + "、".join(parts)
+        log_event("share", "推送给 %s 未成功：%s" % (who, msg[:160]))
+        return {"ok": False, "error": msg, "to": res.get("name") or who,
+                "accepted": accepted, "pending": pending, "dropped": dropped,
+                "rules": rules_delivered}
     return {"ok": True, "to": res.get("name") or who,
             "accepted": accepted, "pending": pending, "dropped": dropped,
-            "rules": rule_count}
+            "rules": rules_delivered}
 
 
 async def handle_share(reader, writer):

@@ -176,6 +176,92 @@ public class _ClosedLoopTest {
         tm.writtenAt(false, 500, 1230L);
         ck("重置字节采样后立即出首点", bs.size() == 1 && bs.peekFirst()[1] == 4500L, "");
 
+        // ---- 全覆盖补测暴露的闭环缺陷回归 ----
+        ck("小阈值 >= 默认样本数不超过阈值",
+                MyCombos.Trigger.defaultMinSamples(2, ">=") == 2
+                        && MyCombos.Trigger.defaultMinSamples(1, ">=") == 1
+                        && MyCombos.Trigger.defaultMinSamples(0.5, ">=") == 1
+                        && MyCombos.Trigger.defaultMinSamples(10, ">=") == SpecGen.CL_MIN_SAMPLES
+                        && MyCombos.Trigger.defaultMinSamples(2, "<=") == SpecGen.CL_MIN_SAMPLES, "");
+
+        // throughput_kbps：不足 1s 的首突发不能折算成链路吞吐触发
+        MyCombos.Trigger tpGe = rule("throughput_kbps", ">=", 1200, "next");
+        tpGe.minSamples = 3;
+        w.bytesSamples.clear();
+        w.bytesSamples.addLast(new long[]{now - 200, 0L});
+        w.bytesSamples.addLast(new long[]{now - 100, 24000L});
+        w.bytesSamples.addLast(new long[]{now, 48000L});
+        w.comboTriggerArmed = true; w.comboTriggerFired = false; w.comboTriggerLastMs = 0;
+        ck("吞吐 0.2s 短跨度首突发不触发", w.evalTrigger(tpGe, base) == 0, "");
+
+        // 闭环 stop 必须同时关闭限速开关并撤掉参数回直连（与手动停止同口径）
+        WeakNet wStop = new WeakNet();
+        MyCombos.Item cStop = new MyCombos.Item();
+        cStop.id = "jdk-cl-stop";
+        cStop.name = "闭环停止测试";
+        cStop.loop = false;
+        MyCombos.Step s0 = new MyCombos.Step();
+        s0.key = "direct"; s0.seconds = 30;
+        cStop.steps.add(s0);
+        MyCombos.Trigger tStop = rule("rtt_ms", ">=", 100, "stop");
+        tStop.minSamples = 1; tStop.cooldownSec = 0;
+        cStop.trigger = tStop;
+        wStop.limitOn = true;
+        Thread feedStop = new Thread(new Runnable() {
+            public void run() {
+                try { Thread.sleep(350); } catch (InterruptedException e) { return; }
+                Profile lim = new Profile();
+                lim.latencyUpMs = 400;
+                wStop.profile = lim;
+                wStop.rttSamples.addLast(new long[]{MonoClock.millis(), 500L});
+            }
+        });
+        feedStop.setDaemon(true);
+        feedStop.start();
+        ck("闭环停止组合已进入播放", wStop.selectCombo(cStop), "");
+        long stopDeadline = System.currentTimeMillis() + 4000;
+        while (wStop.comboId != null && System.currentTimeMillis() < stopDeadline) {
+            try { Thread.sleep(50); } catch (InterruptedException e) { break; }
+        }
+        try { feedStop.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        ck("闭环 stop 后 limitOn=false 且参数回直连",
+                !wStop.limitOn && !wStop.profile.hasLimits() && wStop.comboId == null,
+                "limitOn=" + wStop.limitOn + " comboId=" + wStop.comboId);
+
+        // 冷却跨段有效：60s 冷却内即使触发 next 跳段，新段也不得立刻再触发连跳
+        WeakNet wCd = new WeakNet();
+        MyCombos.Item cCd = new MyCombos.Item();
+        cCd.id = "jdk-cl-cd";
+        cCd.name = "跨段冷却测试";
+        cCd.loop = true;
+        for (int k = 0; k < 3; k++) {
+            MyCombos.Step sk = new MyCombos.Step();
+            sk.key = "direct"; sk.seconds = 30;
+            cCd.steps.add(sk);
+        }
+        MyCombos.Trigger tCd = rule("rtt_ms", ">=", 100, "next");
+        tCd.minSamples = 1; tCd.cooldownSec = 60;
+        cCd.trigger = tCd;
+        wCd.limitOn = true;
+        final long feedEnd = System.currentTimeMillis() + 1600;
+        Thread feedCd = new Thread(new Runnable() {
+            public void run() {
+                while (System.currentTimeMillis() < feedEnd) {
+                    wCd.rttSamples.addLast(new long[]{MonoClock.millis(), 500L});
+                    try { Thread.sleep(50); } catch (InterruptedException e) { return; }
+                }
+            }
+        });
+        feedCd.setDaemon(true);
+        feedCd.start();
+        wCd.selectCombo(cCd);
+        try { Thread.sleep(1500); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        wCd.setLimitOn(false, null);
+        try { feedCd.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        ck("60s 冷却期内跨段不连跳（1.5s 内最多触发 1 次）",
+                wCd.closedLoopEventsSnapshot().size() <= 1,
+                "触发次数=" + wCd.closedLoopEventsSnapshot().size());
+
         System.out.println("  -- " + pass + " PASS / " + fail + " FAIL");
         if (fail > 0) System.exit(1);
     }

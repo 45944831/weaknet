@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # 黑名单，而不是产品数据）。新增设备序列号也要按这个格式加进来。
 KNOWN_DEVICE_SERIALS = [
     "45EU65AQIR49PFD6",
+    "FEC0220115009360",
 ]
 
 # 扫描范围：文档、测试源码、仓库根 py。不扫 _tmp / __pycache__ / 二进制。

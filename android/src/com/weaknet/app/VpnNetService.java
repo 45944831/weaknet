@@ -128,9 +128,9 @@ public class VpnNetService extends VpnService {
     }
 
     public static volatile boolean active = false;
-    /** 用户是否主动停止过接管。START_STICKY 会让系统在 stopService 后重启本服务，
-     *  若不记住这个意图，服务会「复活」重新建 tun —— 表现为点了停止却停不下来。
-     *  注意：该标志只对「系统重启」生效；用户显式启动（ACTION_START）时必须清除，
+    /** 用户是否主动停止过接管。服务已改为 START_NOT_STICKY（异常被杀不自动复活）；
+     *  本标志仍用于进程内拦住「非用户主动的自动接管」（如切场景后的 requestVpn(false)）
+     *  把用户刚停掉的接管又拉起来。用户显式 ACTION_START 时必须清除，
      *  否则停止一次后就再也启不来了。 */
     public static volatile boolean userStopped = false;
 
@@ -464,16 +464,24 @@ public class VpnNetService extends VpnService {
             // 用户显式启动：清除「已停止」意图，保证停止后能再次接管
             userStopped = false;
             if (!running) startVpnGuarded();
-            return START_STICKY;
+            return TakeoverGuard.stickyRestartEnabled() ? START_STICKY : START_NOT_STICKY;
         }
-        // 走到这里说明 intent 为 null 或没有 action —— 典型情况是系统因 START_STICKY 重启本服务。
-        // 此时才尊重用户「已停止」的意图，避免服务复活重建 tun。
-        if (userStopped) {
+        // 走到这里说明 intent 为 null 或没有 action —— 非用户显式 ACTION_START。
+        // 进程崩溃被系统重拉时内存 limitOn 与接管现场均已丢失，绝不能重建 tun 或先挂
+        // 「正在接管流量」的前台通知空壳；没有 tun 在跑就立即收壳并声明非粘性。
+        if (TakeoverGuard.shouldStopIdleShellOnCommand(act, ACTION_START, running)) {
+            userStopped = true;
+            try {
+                stopForeground(true);
+            } catch (Exception e) {
+                // ignore
+            }
+            stopVpn();
             stopSelf();
-            return START_NOT_STICKY;
+            return TakeoverGuard.stickyRestartEnabled() ? START_STICKY : START_NOT_STICKY;
         }
-        if (!running) startVpnGuarded();
-        return START_STICKY;
+        // 进程未死、tun 仍在跑时收到无 action 重投：保留现有 tun 不重建，但不再粘性复活。
+        return TakeoverGuard.stickyRestartEnabled() ? START_STICKY : START_NOT_STICKY;
     }
 
     /**
@@ -497,11 +505,13 @@ public class VpnNetService extends VpnService {
         startForegroundCompat();
         startVpn();
         if (!running) {
+            // 显式启动但 tun 没建成：立即撤前台、复位 active 并停止自身，不留任何空壳
             try {
                 stopForeground(true);
             } catch (Exception e) {
                 // ignore
             }
+            stopVpn();
             stopSelf();
         }
     }

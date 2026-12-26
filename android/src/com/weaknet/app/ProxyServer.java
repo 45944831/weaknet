@@ -189,10 +189,8 @@ public class ProxyServer implements Runnable {
                 return;
             }
             Socket up = new Socket();
-            long rttStart = System.nanoTime();
             try {
                 up.connect(new InetSocketAddress(host, port), 15000);
-                WeakNet.I.recordRtt((System.nanoTime() - rttStart) / 1000000L);
             } catch (Exception e) {
                 Util.writeAscii(client, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 WeakNet.I.log("error", host + ":" + port + " 上游连接失败");
@@ -203,6 +201,8 @@ public class ProxyServer implements Runnable {
             WeakNet.I.register(up);
             WeakNet.I.log("connect", "建立隧道 " + host + ":" + port);
             Util.writeAscii(client, "HTTP/1.1 200 Connection Established\r\n\r\n");
+            // 闭环 RTT 不再取裸 TCP 建连耗时，由隧道内首个上行载荷到下行响应写给客户端结算
+            ctx.beginRtt();
             pump(ctx, in, up);
         }
 
@@ -220,10 +220,8 @@ public class ProxyServer implements Runnable {
             }
 
             Socket up = new Socket();
-            long rttStart = System.nanoTime();
             try {
                 up.connect(new InetSocketAddress(host, port), 15000);
-                WeakNet.I.recordRtt((System.nanoTime() - rttStart) / 1000000L);
             } catch (Exception e) {
                 Util.writeAscii(client, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 WeakNet.I.log("error", host + ":" + port + " 上游连接失败");
@@ -237,6 +235,8 @@ public class ProxyServer implements Runnable {
             OutputStream uout = up.getOutputStream();
             // 请求头也要吃上行延迟：请求是逐行 read 的，读到的瞬间就离开管道，
             // 不经过 DelayLine——正文为空的 GET 会只能吃到单向延迟，RTT 少一半。
+            // 闭环 RTT 从上行请求头发出前起算，到响应头经下行延迟写给客户端结算（含双向注入延迟）。
+            ctx.beginRtt();
             Pipe.writeDelayed(uout, upHead[0].getBytes("ISO-8859-1"), true);
             WeakNet.I.log("connect", "HTTP 代理 " + host + ":" + port + Util.redactUrl(path));
             pump(ctx, in, up);

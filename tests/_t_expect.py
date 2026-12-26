@@ -203,6 +203,12 @@ SOURCES = {
     "test_unit_session.py": ["产品决策", "docs/verification.md"],
     "test_unit_share.py": ["spec/spec.json", "产品决策",
                            "wn_share.py", "wn_preset.py"],
+    # 补测缺陷回归：子网掩码定向广播（RFC 919 §7 / 现场 /16 实测 0/3 vs 3/3）、
+    # 部分丢段与规则仅 Windows 支持的产品口径、写库失败保留可重试
+    "test_unit_share_fixes.py": ["协议真值", "实测真值", "产品决策"],
+    # USB 换机 prev-cleanup 失败与多设备账本残留（补测报告 §#8 D3/D4）
+    "test_unit_usb_ledger_cleanup.py": ["产品决策", "实测真值"],
+    "test_unit_closed_loop_fixes.py": ["spec/spec.json", "数学真值", "产品决策"],
     # PIN 退避/畸形输入、局域网发现按节拆出，真值来源与原文件相同
     "test_unit_share_rules.py": ["spec/spec.json", "产品决策"],
     "test_unit_share_discovery.py": ["spec/spec.json", "产品决策"],

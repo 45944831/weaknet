@@ -425,6 +425,23 @@ COMBO_KEY_PREFIX = "c:"
 
 
 
+def default_min_samples(threshold, op):
+    """未显式指定 min_samples 时的默认值（与 Android Trigger.defaultMinSamples 同口径）。
+
+    fault_count / loss_hits 的样本数就是命中次数本身：规则写「故障 >= 2 即停」
+    却默认要满 3 个样本时，第 2 次故障会被样本门槛挡住、第 3 次才触发。
+    因此 ">=" 取 min(CL_MIN_SAMPLES, max(1, ceil(threshold)))；"<=" 保持 spec 默认。
+    """
+    if op == ">=":
+        try:
+            th = float(threshold)
+        except (TypeError, ValueError):
+            return CL_MIN_SAMPLES
+        if math.isfinite(th) and th >= 0:
+            return max(1, min(CL_MIN_SAMPLES, int(math.ceil(th))))
+    return CL_MIN_SAMPLES
+
+
 def norm_combo_trigger(trigger):
     """把外部传入的闭环规则收敛成合法字典；不合法返回 None。
 
@@ -460,7 +477,7 @@ def norm_combo_trigger(trigger):
     return {"metric": metric, "op": op, "threshold": threshold,
             "action": action,
             "window_sec": _int("window_sec", CL_WINDOW_SEC, 1, 3600),
-            "min_samples": _int("min_samples", CL_MIN_SAMPLES, 1, 100),
+            "min_samples": _int("min_samples", default_min_samples(threshold, op), 1, 100),
             "cooldown_sec": _int("cooldown_sec", CL_COOLDOWN_SEC, 0, 600)}
 
 

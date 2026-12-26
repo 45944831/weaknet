@@ -617,6 +617,12 @@ class TunEngine:
                 G.loss_hits.append(time.monotonic())
                 self._stats["dropped_loss"] += 1
                 return
+            # 闭环 RTT：TCP 上行载荷进入损伤管道时打点（每流一个在途计时），
+            # 对应下行响应在 pop_due 真正交付客户端时结算，含上下行注入延迟。
+            if direction == "up" and pkt.proto == 6 and pkt.payload_len and key is not None:
+                entry = self._flows.get(key)
+                if entry is not None and entry.get("rtt_start") is None:
+                    entry["rtt_start"] = now
             rate_key = "up_kbps" if direction == "up" else "down_kbps"
             bucket = self._bucket_up if direction == "up" else self._bucket_down
             bucket.sync(prof.get(rate_key, 0))
@@ -651,7 +657,7 @@ class TunEngine:
         if entry is None:
             if len(self._flows) >= MAX_FLOWS:
                 self._expire_flows(now)
-            entry = {"action": None, "rst": False, "last": now}
+            entry = {"action": None, "rst": False, "last": now, "rtt_start": None}
             self._flows[key] = entry
             self._stats["flows"] += 1
             entry["action"] = self._sample_fault(pkt, prof)
@@ -740,6 +746,15 @@ class TunEngine:
                     else:
                         G.bytes_down += plen
                         S.sample_down_bytes()
+                        if self._flows:
+                            dpkt = parse_ipv4(data)
+                            dkey = dpkt.flow_key() if dpkt is not None else None
+                            entry = self._flows.get(dkey) if dkey is not None else None
+                            if entry is not None and entry.get("rtt_start") is not None:
+                                start = entry["rtt_start"]
+                                entry["rtt_start"] = None
+                                G.rtt_samples.append(
+                                    (time.monotonic(), max(0.0, (now - start) * 1000.0)))
                 out.append((data, addr))
             return out
 

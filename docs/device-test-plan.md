@@ -8,8 +8,8 @@
 
 | 编号 | 序列号 | 机型 / Android | 已装 WeakNet（初态 → 测试后） | Wi-Fi / 外网 | 主要用途 |
 |---|---|---|---|---|---|
-| **D-A** | `45EU65AQIR49PFD6` | OPPO PEYM00 / 13 (SDK 33) | 1.1.30 (code 140) → **1.1.32 (code 142)** 含 PIN 修复 | 172.16.3.10，外网通，无代理/VPN | 跨端对拍、闭环真流量、七相位采集 |
-| **D-B** | `FEC0220115009360` | HUAWEI TAS-AN00 / 12 (SDK 31) | 未安装 → **1.1.32 (code 142)** 含 PIN 修复 | 同 Wi-Fi，外网通，无代理/VPN | 补 A12（强杀）时序、双机独立链路 |
+| **D-A** | `<SERIAL>` | OPPO PEYM00 / 13 (SDK 33) | 1.1.30 (code 140) → **1.1.32 (code 142)** 含 PIN 修复 | 172.16.3.10，外网通，无代理/VPN | 跨端对拍、闭环真流量、七相位采集 |
+| **D-B** | `<SERIAL>` | HUAWEI TAS-AN00 / 12 (SDK 31) | 未安装 → **1.1.32 (code 142)** 含 PIN 修复 | 同 Wi-Fi，外网通，无代理/VPN | 补 A12（强杀）时序、双机独立链路 |
 
 **版本前提（已于 D0 解决）**：D-A 原 1.1.30 与 D-B 未安装状态已通过 D0 覆盖安装消除；下表 D1–D10（除注明外）均在与 HEAD 对应的 `1.1.32` 上执行，D11 与 D2 复测在含 PIN 修复的重打 APK 上执行。
 
@@ -32,26 +32,26 @@
 ### D1 · 只读控制口契约（最低风险）
 - **目标**：真机 App 控制口 `/api/*` 契约与只读字段。
 - **对应缺口**：`docs/verification.md`「控制接口真机」、`tools/check_all.py` DEVICE_MANUAL。
-- **命令**：`ANDROID_SERIAL=45EU65AQIR49PFD6 "D:/python/python.exe" -m pytest -m device tests/test_device_api.py -q`（D-B 装好 APK 后同样跑一遍）。
+- **命令**：`ANDROID_SERIAL=<SERIAL> "D:/python/python.exe" -m pytest -m device tests/test_device_api.py -q`（D-B 装好 APK 后同样跑一遍）。
 - **判定**：pytest rc=0；`adb forward` 用完自动撤销。
 - **副作用**：仅探活不通时把 App 拉到前台；不安装/卸载/清数据。
 
 ### D2 · USB 接管不变量
 - **目标**：`usb_phone.connect` 在成功或失败下都不留半配置状态。
-- **命令**：`ANDROID_SERIAL=45EU65AQIR49PFD6 "D:/python/python.exe" -m pytest -m device tests/test_device_usb.py -q`
+- **命令**：`ANDROID_SERIAL=<SERIAL> "D:/python/python.exe" -m pytest -m device tests/test_device_usb.py -q`
 - **判定**：不变量断言全过；已知部分 ROM `settings put global` 返回 255（缺 `WRITE_SECURE_SETTINGS`），此时不断言 `connect()` 成功，但必须断言代理设置与记账被正确回滚。
 - **副作用**：会写 `settings put global http_proxy`；结束后核对为 `null`。
 
 ### D3 · 跨端行为语义对拍（本批核心）
 - **目标**：真实 `WeakNet.exe --headless` ↔ 真实 APK，同一动作序列逐项比对行为语义字段。
 - **对应缺口**：本批闭环 3→5 指标、规则与组合语义在真机上的跨端一致性。
-- **命令**：`ANDROID_SERIAL=45EU65AQIR49PFD6 "D:/python/python.exe" tests/_t_behavior_parity.py`
+- **命令**：`ANDROID_SERIAL=<SERIAL> "D:/python/python.exe" tests/_t_behavior_parity.py`
 - **判定**：rc=0；rc=2 为环境不满足（不算产品失败），须写明原因。
 - **副作用**：启动本地 EXE 与 `adb forward`；结束后停止 EXE 并撤 forward。
 
 ### D4 · 闭环真实流量跳段（本批核心）
 - **目标**：真实 socket 流量打上 `loss_hits` 等指标，验证组合真的提前切段（非仅控制口回读）。
-- **命令**：`ANDROID_SERIAL=45EU65AQIR49PFD6 "D:/python/python.exe" tests/_t_closed_loop_live.py`
+- **命令**：`ANDROID_SERIAL=<SERIAL> "D:/python/python.exe" tests/_t_closed_loop_live.py`
 - **判定**：rc=0；记录触发的指标与切段前后段号。
 - **副作用**：启停 EXE/APK 组合播放与本地 HTTP 服务；结束后恢复直连态。
 
@@ -69,7 +69,7 @@
 
 ### D7 · 双机专项（A12 强杀 + 多设备独立链路）
 - **目标**：补 `docs/op-matrix.md` §五第 3 条 A12（Android 12 强杀）与「多设备独立链路」未验证项。
-- **执行**：在 D-B（Android 12）上拉起弱网 VPN/组合后，用 `adb -s FEC0220115009360 shell am force-stop com.weaknet.app` 强杀，检查：VPN 接口是否撤销、`http_proxy` 是否为 `null`、再次启动能否正常恢复；随后 D-A 与 D-B 同时开不同组合，交叉验证两端流量统计与状态互不串扰。
+- **执行**：在 D-B（Android 12）上拉起弱网 VPN/组合后，用 `adb -s <SERIAL> shell am force-stop com.weaknet.app` 强杀，检查：VPN 接口是否撤销、`http_proxy` 是否为 `null`、再次启动能否正常恢复；随后 D-A 与 D-B 同时开不同组合，交叉验证两端流量统计与状态互不串扰。
 - **判定**：强杀后无 VPN/代理残留；双机状态与统计各自独立；异常可定位到 serial。
 - **副作用**：强杀 App、启停双机 VPN；结束后逐台核对还原。
 

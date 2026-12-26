@@ -615,6 +615,9 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
             # ---------- 转发请求头（吃上行延迟） ----------
             prof = ctx.prof if ctx.fixed else (getattr(ctx, "prof_override", None) or G.profile)
             hdr = _rewrite_origin_request(method, path, headers)
+            # 闭环 RTT 起点放在上行预延迟之前：让样本包含上行注入延迟，而不只是
+            # 上游建连/服务端处理耗时（此前起点在预延迟之后、终点又在下行入队前，记成 0ms）。
+            req_started = time.monotonic()
             if not ctx.fixed:
                 d = _latency_delay(prof, "up")
                 while d > 0 and await nap(d, G.gen):
@@ -629,7 +632,6 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
             head = None
             body_sent = False
             continue_sent = False
-            req_started = time.monotonic()   # 闭环触发的 RTT 观测起点
             for attempt in (0, 1):
                 try:
                     _record_stage(ctx, "up", len(hdr), "accepted")
@@ -682,10 +684,6 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
             if final is None:
                 return
             head, resp_headers, mode, length, upgrade = final
-            # 闭环触发的 RTT 样本：请求头写出到最终响应头可读的真实耗时，
-            # 含服务器处理时间 —— 这正是用户体感「点了要多久才有反应」。
-            _rtt_now = time.monotonic()
-            G.rtt_samples.append((_rtt_now, (_rtt_now - req_started) * 1000.0))
             upstream_keep, client_keep = _keepalive_resp_flags(
                 head, resp_headers, mode, headers, req_version, framing_ambiguous)
 
@@ -696,6 +694,13 @@ async def http_keepalive_relay(ctx, c_reader, c_writer, s_reader, s_writer,
                 head, force_close=not client_keep,
                 drop_content_length=bool(_hdr_tokens(resp_headers,
                                                      b"transfer-encoding"))))
+            if not ctx.fixed:
+                # dl.submit 只是入队：等队列真正排空（最终响应头及前面排队的 1xx 已
+                # 经 MeteredWriter.drain 写给客户端）再记 RTT，才含下行注入延迟。
+                while dl.pending > 0 and not dl.dead:
+                    await asyncio.sleep(0.005)
+                _rtt_now = time.monotonic()
+                G.rtt_samples.append((_rtt_now, max(0.0, (_rtt_now - req_started) * 1000.0)))
             if upgrade:
                 # 101 Switching Protocols：此后这条连接是裸流（WebSocket 等），
                 # 不能再按 HTTP 报文解析。先把已排队的响应头发完，再交给隧道。

@@ -117,6 +117,9 @@ public class TcpSession {
     /** 同一方向的到期时间单调不减，保证抖动不会把包打乱 */
     private long nextUpDue = 0;
     private long nextDownDue = 0;
+    /** 在途闭环 RTT 起点（System.nanoTime()，0 = 无在途计时）：上行投递起、下行写 tun 止 */
+    private final java.util.concurrent.atomic.AtomicLong pendingRttNanos =
+            new java.util.concurrent.atomic.AtomicLong(0L);
 
     TcpSession(VpnNetService vpn, String clientIp, int clientPort,
                String remoteIp, int remotePort, String key, long clientIsn, int mss) {
@@ -226,6 +229,9 @@ public class TcpSession {
     private void startInner() {
         Profile p = WeakNet.I.profile;
         if (p.rejectPct > 0 && Math.random() * 100 < p.rejectPct) {
+            // 必须走 log("reject", ...) 才会累加 faultCum["reject"]（闭环 fault_count 与报告都读它）；
+            // 此前漏了这行，TUN 模式 reject_pct 触发了 RST 却记 0 次故障。
+            WeakNet.I.log("reject", "模拟拒连（RST）：" + remoteIp + ":" + remotePort);
             sendRst();
             close();
             return;
@@ -366,6 +372,7 @@ public class TcpSession {
                     WeakNet.I.log("loss", "上行延迟队列已满，丢弃 " + len + " 字节");
                     return;
                 }
+                pendingRttNanos.compareAndSet(0L, System.nanoTime());
                 WeakNet.I.recordBytes(true, payloadLen, "accepted");
                 WeakNet.I.recordBytes(true, payloadLen, "scheduled");
             } catch (Exception e) {
@@ -486,6 +493,9 @@ public class TcpSession {
                                         IpUtil.PSH | IpUtil.ACK,
                                         slot, len, 65535, null), false);
                             }
+                            // 下行包已写回 tun（已过下行延迟到期点）：结算闭环 RTT 样本
+                            long st = pendingRttNanos.getAndSet(0L);
+                            if (st > 0L) WeakNet.I.recordRtt((System.nanoTime() - st) / 1000000L);
                         } finally {
                             releaseBuf(slot);
                         }

@@ -98,6 +98,9 @@ class _App:
     def _usb_state(self, text, color=None):
         self.last_usb_state = (text, color)
 
+    def _usb_sync_warn(self):
+        USB.UsbMixin._usb_sync_warn(self)
+
 
 def _share_app(sel=(0,), mine=(), combos=(), inbox=()):
     """装配一个能跑 share mixin 方法的假 App。"""

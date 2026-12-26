@@ -80,7 +80,7 @@ public class ShareNet {
         public String msg = "";
         public List<String> accepted = new ArrayList<String>();
         public List<String> pending = new ArrayList<String>();
-        /** 对方那边一段都落不下、被丢弃的组合名 */
+        /** 对方收不下或未完整收下的项目（名称 + 原因） */
         public List<String> dropped = new ArrayList<String>();
     }
 
@@ -506,8 +506,9 @@ public class ShareNet {
         addrs.add("255.255.255.255");
         try {
             String ip = WeakNet.I.lanIp();
-            if (ip != null && !"127.0.0.1".equals(ip) && ip.indexOf('.') > 0) {
-                addrs.add(ip.substring(0, ip.lastIndexOf('.')) + ".255");
+            String bcast = subnetBroadcast(ip, lanPrefixLength(ip));
+            if (bcast != null) {
+                addrs.add(bcast);
             }
         } catch (Exception e) {
             // ignore
@@ -740,10 +741,12 @@ public class ShareNet {
         try {
             JSONArray items = payload.optJSONArray("items");
             JSONArray combos = payload.optJSONArray("combos");
+            JSONArray rulesIn = payload.optJSONArray("rules");
+            boolean hasRules = rulesIn != null && rulesIn.length() > 0;
             if ((items == null || items.length() == 0)
                     && (combos == null || combos.length() == 0)) {
                 res.put("ok", false);
-                res.put("error", "没有内容");
+                res.put("error", hasRules ? ANDROID_RULES_REASON : "没有内容");
                 return res;
             }
             String from = cleanName(payload.optString("from", ""), "某人");
@@ -841,6 +844,11 @@ public class ShareNet {
                         WeakNet.I.log("share", "收到 " + from + " 推送的弱网组合：" + saved.name);
                         if (dropped.length() > 0) {
                             WeakNet.I.log("share", "组合「" + saved.name + "」丢掉 " + joinArr(dropped));
+                            // 存活段入库了，丢掉的段也要写进回执，否则推送方以为整支全落
+                            JSONObject dp = new JSONObject();
+                            dp.put("name", saved.name);
+                            dp.put("reason", partialDropReason(joinArr(dropped)));
+                            dropList.put(dp);
                         }
                     } else {
                         InboxItem ib = new InboxItem();
@@ -868,6 +876,14 @@ public class ShareNet {
                                 + (onlyInbox ? "（旧版无 PIN，只进收件箱）" : "与本地同名") + "，等你决定");
                     }
                 }
+            }
+            if (hasRules) {
+                // Android 没有按域名规则引擎：绝不静默忽略，写进 dropped 回执给推送方
+                JSONObject dr = new JSONObject();
+                dr.put("name", "按域名规则");
+                dr.put("reason", ANDROID_RULES_REASON);
+                dropList.put(dr);
+                WeakNet.I.log("share", from + " 附带了按域名规则，未收下：" + ANDROID_RULES_REASON);
             }
             res.put("ok", true);
             res.put("accepted", accepted);
@@ -927,11 +943,17 @@ public class ShareNet {
      * 环境（preset）与组合（combo）共用这三个动作；组合到这一步才把段映射到本机场景
      * —— 收件箱里的条子随时可能被「保留本地」丢掉，提前写库会白留一堆自定义场景。
      */
+    private static void removeInboxItem(String iid) {
+        synchronized (inbox) {
+            inbox.remove(iid);
+        }
+    }
+
     public static synchronized JSONObject resolveInbox(String iid, String action, String newName) {
         JSONObject res = new JSONObject();
         InboxItem item;
         synchronized (inbox) {
-            item = inbox.remove(iid);
+            item = inbox.get(iid);   // 先不删：写库失败要留在收件箱供重试
         }
         if (item == null) {
             try {
@@ -942,6 +964,11 @@ public class ShareNet {
             return res;
         }
         try {
+            if (!isValidInboxAction(action)) {
+                res.put("ok", false);
+                res.put("error", "未知操作：" + (action == null || action.length() == 0 ? "(空)" : action));
+                return res;
+            }
             boolean isCombo = "combo".equals(item.kind);
             res.put("kind", item.kind);
             if ("keep".equals(action)) {
@@ -949,6 +976,7 @@ public class ShareNet {
                 res.put("ok", true);
                 res.put("action", "keep");
                 res.put("name", item.name);
+                removeInboxItem(iid);
                 return res;
             }
             if (isCombo) {
@@ -995,6 +1023,7 @@ public class ShareNet {
                 res.put("ok", true);
                 res.put("action", "rename".equals(action) ? "rename" : "overwrite");
                 res.put("name", saved.name);
+                removeInboxItem(iid);
                 return res;
             }
             if ("rename".equals(action)) {
@@ -1003,18 +1032,30 @@ public class ShareNet {
                     nm = NameLimit.clean(item.name + "（来自 " + item.from + "）", "自定义");
                 }
                 MyPresets.Item it = MyPresets.save(null, nm, item.profile);
+                if (it == null) {
+                    res.put("ok", false);
+                    res.put("error", "环境保存失败，请重试或保留本地");
+                    return res;
+                }
                 WeakNet.I.log("share", "已把 " + item.from + " 推送的环境另存为「" + it.name + "」");
                 res.put("ok", true);
                 res.put("action", "rename");
                 res.put("name", it.name);
+                removeInboxItem(iid);
                 return res;
             }
             MyPresets.Item exists = findByName(item.name);
             MyPresets.Item it = MyPresets.save(exists == null ? null : exists.id, item.name, item.profile);
+            if (it == null) {
+                res.put("ok", false);
+                res.put("error", "环境保存失败，请重试或保留本地");
+                return res;
+            }
             WeakNet.I.log("share", "已用 " + item.from + " 推送的版本覆盖「" + it.name + "」");
             res.put("ok", true);
             res.put("action", "overwrite");
             res.put("name", it.name);
+            removeInboxItem(iid);
         } catch (Exception e) {
             try {
                 res.put("ok", false);
@@ -1131,28 +1172,24 @@ public class ShareNet {
                     r.pending.add(p == null ? "" : p.optString("name", ""));
                 }
             }
-            // 对方那边一段都落不下 → 组合被丢了，必须回执，不然用户以为推成功了
+            // 对方那边落不下的段 / 规则 → 必须带原因回执，不然用户以为推成功了
             JSONArray drop = res.optJSONArray("dropped");
             if (drop != null) {
                 for (int i = 0; i < drop.length(); i++) {
                     JSONObject d = drop.optJSONObject(i);
-                    if (d != null) r.dropped.add(d.optString("name", ""));
+                    if (d != null) {
+                        String dn = d.optString("name", "");
+                        String dr = d.optString("reason", "");
+                        r.dropped.add(dr.length() > 0 ? dn + "（" + dr + "）" : dn);
+                    } else {
+                        r.dropped.add(drop.optString(i, ""));
+                    }
                 }
             }
-            r.ok = true;
+            r.ok = pushDelivered(res.optBoolean("ok", false),
+                    r.accepted.size(), r.pending.size(), r.dropped.size());
             String to = res.optString("name", peer.name);
-            StringBuilder msg = new StringBuilder();
-            if (!r.accepted.isEmpty()) msg.append("已推送给 ").append(to).append("：").append(join(r.accepted));
-            if (!r.pending.isEmpty()) {
-                if (msg.length() > 0) msg.append("；");
-                msg.append("对方有同名内容，等他确认：").append(join(r.pending));
-            }
-            if (!r.dropped.isEmpty()) {
-                if (msg.length() > 0) msg.append("；");
-                msg.append("对方那边收不下：").append(join(r.dropped));
-            }
-            if (msg.length() == 0) msg.append("已推送给 ").append(to);
-            r.msg = msg.toString();
+            r.msg = buildPushMessage(r.ok, to, r.accepted, r.pending, r.dropped);
             WeakNet.I.log("share", r.msg);
         } catch (Exception e) {
             r.msg = "推送给 " + peer.name + " 失败：" + String.valueOf(e.getMessage());
@@ -1175,6 +1212,95 @@ public class ShareNet {
             sb.append(x);
         }
         return sb.toString();
+    }
+
+    public static final String ANDROID_RULES_REASON =
+            "Android 不支持按域名规则（仅 Windows 支持）";
+
+    /** 按真实前缀长度计算 IPv4 定向广播地址；回环、非法、/31、/32 返回 null。 */
+    static String subnetBroadcast(String ip, int prefixLen) {
+        if (ip == null || prefixLen < 0 || prefixLen > 30) return null;
+        String[] parts = ip.trim().split("\\.", -1);
+        if (parts.length != 4) return null;
+        long addr = 0L;
+        for (int i = 0; i < 4; i++) {
+            String s = parts[i];
+            if (s.length() == 0 || s.length() > 3) return null;
+            for (int j = 0; j < s.length(); j++) {
+                char c = s.charAt(j);
+                if (c < '0' || c > '9') return null;
+            }
+            int v;
+            try {
+                v = Integer.parseInt(s);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+            if (v < 0 || v > 255) return null;
+            addr = (addr << 8) | v;
+        }
+        if (((addr >>> 24) & 0xFFL) == 127L) return null;
+        long mask = (0xFFFFFFFFL << (32 - prefixLen)) & 0xFFFFFFFFL;
+        long bcast = (addr & mask) | (~mask & 0xFFFFFFFFL);
+        if (bcast == addr || bcast == 0xFFFFFFFFL) return null;
+        return ((bcast >>> 24) & 0xFFL) + "." + ((bcast >>> 16) & 0xFFL) + "."
+                + ((bcast >>> 8) & 0xFFL) + "." + (bcast & 0xFFL);
+    }
+
+    /** 从本机网络接口查 ip 对应的前缀长度；查不到退回 24（与旧行为一致兜底）。 */
+    private static int lanPrefixLength(String ip) {
+        try {
+            java.util.Enumeration<java.net.NetworkInterface> en =
+                    java.net.NetworkInterface.getNetworkInterfaces();
+            while (en != null && en.hasMoreElements()) {
+                java.net.NetworkInterface ni = en.nextElement();
+                if (ni.isLoopback() || !ni.isUp()) continue;
+                for (java.net.InterfaceAddress ia : ni.getInterfaceAddresses()) {
+                    InetAddress a = ia.getAddress();
+                    if (a instanceof java.net.Inet4Address && ip != null
+                            && ip.equals(a.getHostAddress())) {
+                        return ia.getNetworkPrefixLength();
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // 读不到接口前缀时走默认 /24 兜底
+        }
+        return 24;
+    }
+
+    static String partialDropReason(String droppedStepsJoined) {
+        return "部分段未采用：" + (droppedStepsJoined == null ? "" : droppedStepsJoined);
+    }
+
+    static boolean isValidInboxAction(String action) {
+        return "keep".equals(action) || "overwrite".equals(action) || "rename".equals(action);
+    }
+
+    static boolean pushDelivered(boolean resOk, int acceptedCount, int pendingCount, int droppedCount) {
+        return resOk && (acceptedCount > 0 || pendingCount > 0 || droppedCount == 0);
+    }
+
+    static String buildPushMessage(boolean ok, String to, List<String> accepted,
+                                   List<String> pending, List<String> dropped) {
+        if (!ok && accepted.isEmpty() && pending.isEmpty() && !dropped.isEmpty()) {
+            return "推送失败，对方那边收不下：" + join(dropped);
+        }
+        StringBuilder msg = new StringBuilder();
+        if (!accepted.isEmpty()) msg.append("已推送给 ").append(to).append("：").append(join(accepted));
+        if (!pending.isEmpty()) {
+            if (msg.length() > 0) msg.append("；");
+            msg.append("对方有同名内容，等他确认：").append(join(pending));
+        }
+        if (!dropped.isEmpty()) {
+            if (msg.length() > 0) msg.append("；");
+            msg.append("对方那边收不下：").append(join(dropped));
+        }
+        if (msg.length() == 0) {
+            if (ok) msg.append("已推送给 ").append(to);
+            else msg.append("推送未成功：").append(to);
+        }
+        return msg.toString();
     }
 
     // ---------------------------------------------------------------- 共享服务（只认 /api/hello 与 /api/share）

@@ -185,28 +185,95 @@ rec("run enable 非布尔被拒或安全忽略", st in (200, 400), "status=%s" %
 rec("最终服务存活", alive())
 
 print("== E8 自定义场景边界 ==", flush=True)
+
+
+def _upreset_ids():
+    """回读自定义场景列表，返回 (读取成功, id 列表)。"""
+    st, raw = call("/api/upresets")
+    try:
+        obj = json.loads(raw)
+    except Exception:
+        return False, []
+    if st != 200 or not isinstance(obj, dict) or not isinstance(obj.get("items"), list):
+        return False, []
+    ids = [it.get("id") for it in obj["items"]
+           if isinstance(it, dict) and it.get("id")]
+    return True, ids
+
+
+def _del_upreset(uid):
+    """删除接口是 /api/upreset/del（旧脚本误写 /api/delpreset，根本没删掉）。
+
+    服务端在 id 不存在时返回 HTTP 200 但 ok=false，所以必须同时检查 HTTP 状态与 ok。
+    """
+    st, raw = call("/api/upreset/del", {"id": uid})
+    try:
+        obj = json.loads(raw)
+    except Exception:
+        return False, "status=%s body=%r" % (st, raw[:80])
+    ok = st == 200 and isinstance(obj, dict) and obj.get("ok") is True
+    return ok, "status=%s ok=%s" % (st, obj.get("ok") if isinstance(obj, dict) else None)
+
+
+# 先快照基线 id：清理只删「本脚本新建的」，绝不按名字前缀删用户原有场景。
+# 空名场景会被服务端自动命名为「自定义」，旧写法既漏删它，又靠 startswith("自定义")
+# 把用户真实的自定义场景一并删掉，且从不检查删除结果导致 PASS 留垃圾。
+base_ok, base_ids = _upreset_ids()
+baseline_set = set(base_ids)
+created_ids = []
+
 call("/api/preset", {"key": "direct"})
 st, raw = call("/api/upreset", {"name": "", "profile": {}})
 rec("空名字保存不崩", st in (200, 400), "status=%s" % st)
+if st == 200 and raw[:1] == b"{":
+    _empty_id = json.loads(raw).get("id")
+    if _empty_id:
+        created_ids.append(_empty_id)
+
 st, raw = call("/api/upreset", {"name": "边界场景", "profile": {"down_kbps": -1, "loss_pct": 999}})
 uid = None
 if st == 200 and raw[:1] == b"{":
     uid = json.loads(raw).get("id")
+if st == 200 and uid:
+    created_ids.append(uid)
     # 必须先开启限速：/api/preset 的语义是「选中」，未开启时只记 presetKey 不施加参数
     call("/api/run", {"enable": True})
     st2, _ = call("/api/preset", {"key": "u:" + uid})
     p = prof()
     rec("越界自定义值被夹取", st2 == 200 and p.get("down_kbps") == 0 and p.get("loss_pct") == 100,
         "apply=%s down=%s loss=%s" % (st2, p.get("down_kbps"), p.get("loss_pct")))
-    call("/api/delpreset", {"id": uid})
 else:
-    rec("越界自定义值被夹取", False, "保存失败 status=%s" % st)
+    rec("越界自定义值被夹取", False, "保存失败或未返回 id status=%s" % st)
 
-# 清掉本脚本自己造的场景，避免污染后续测试的自定义列表
-st, raw = call("/api/upresets")
-for it in (json.loads(raw).get("items", []) if raw[:1] == b"{" else []):
-    if it.get("name", "").startswith("边界场景") or it.get("name", "").startswith("自定义"):
-        call("/api/delpreset", {"id": it["id"]})
+cur_ok, cur_ids = _upreset_ids()
+cur_set = set(cur_ids)
+targets = []
+for cid in list(created_ids) + ([x for x in cur_ids if x not in baseline_set] if base_ok else []):
+    if cid and cid not in targets and cid not in baseline_set:
+        targets.append(cid)
+
+del_failures = []
+for cid in targets:
+    if cur_ok and cid not in cur_set:
+        continue  # 已经不在列表里，再删只会拿到 ok=false
+    dok, dmsg = _del_upreset(cid)
+    if not dok:
+        del_failures.append("%s(%s)" % (cid, dmsg))
+
+after_ok, after_ids = _upreset_ids()
+after_set = set(after_ids)
+residual = [c for c in targets if c in after_set]
+rec("自清理：/api/upreset/del 删除请求全部成功（ok=true）",
+    not del_failures,
+    "待删 %d 个，失败：%s" % (len(targets), ";".join(del_failures) if del_failures else "无"))
+rec("自清理：本脚本新增场景已全部删除、无新增残留",
+    base_ok and cur_ok and after_ok and not residual and not (after_set - baseline_set),
+    "base_ok=%s read_ok=%s 目标残留=%s 未预期新增=%s"
+    % (base_ok, after_ok, residual, sorted(after_set - baseline_set)))
+if base_ok and after_ok:
+    missing_base = sorted(baseline_set - after_set)
+    rec("自清理：未误删基线原有的自定义场景（含名字恰为「自定义」的）",
+        not missing_base, "缺失的基线 id=%s" % missing_base)
 
 call("/api/run", {"enable": False})
 call("/api/preset", {"key": "direct"})

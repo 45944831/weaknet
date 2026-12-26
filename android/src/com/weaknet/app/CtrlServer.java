@@ -313,6 +313,9 @@ public class CtrlServer implements Runnable {
                             JSONArray pen = new JSONArray();
                             for (String s : pr.pending) pen.put(s);
                             o.put("pending", pen);
+                            JSONArray drp = new JSONArray();
+                            for (String s : pr.dropped) drp.put(s);
+                            o.put("dropped", drp);
                         } catch (Exception e) {
                             WeakNet.I.log("error", "推送失败：" + e.getMessage());
                             try {
@@ -1039,6 +1042,8 @@ public class CtrlServer implements Runnable {
             o.put("listen", listen);
             o.put("lan_ip", WeakNet.I.lanIp());
             o.put("vpn_active", VpnNetService.active);
+            // 通知是否真能在通知栏显示：isForeground 只代表前台服务身份，权限被拒时通知会被系统抑制
+            o.put("notify_enabled", NetService.notificationsEnabled(ctx));
             // MTU 三件套（复测 §3.6 就绪语义）：requested=静态档；effective=tun 实际
             // 生效档（establish 时落档，stop 清 0）；两者相等且 tun 存在才 ready——
             // rebuild 是异步的，采集脚本必须轮询到 ready 才能开测，否则产出

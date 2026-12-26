@@ -111,9 +111,21 @@ public class MyCombos {
             t.threshold = o.optDouble("threshold", -1);
             if (!validThreshold(t.threshold)) return null;
             t.windowSec = clamp(o.optInt("window_sec", t.windowSec), 1, 3600, t.windowSec);
-            t.minSamples = clamp(o.optInt("min_samples", t.minSamples), 1, 100, t.minSamples);
+            int minDef = o.has("min_samples") ? t.minSamples : defaultMinSamples(t.threshold, t.op);
+            t.minSamples = clamp(o.optInt("min_samples", minDef), 1, 100, minDef);
             t.cooldownSec = clamp(o.optInt("cooldown_sec", t.cooldownSec), 0, 600, t.cooldownSec);
             return t;
+        }
+
+        /** 未显式传 min_samples 时的默认值（与桌面 wn_preset.default_min_samples 同口径） */
+        public static int defaultMinSamples(double threshold, String op) {
+            if (">=".equals(op) && !Double.isNaN(threshold)
+                    && !Double.isInfinite(threshold) && threshold >= 0) {
+                int v = (int) Math.ceil(threshold);
+                if (v < 1) v = 1;
+                return Math.min(SpecGen.CL_MIN_SAMPLES, v);
+            }
+            return SpecGen.CL_MIN_SAMPLES;
         }
 
         /** 三个字段都要各自命中白名单；任一命中就放行会让非法规则存进去却永不触发 */

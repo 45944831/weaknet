@@ -49,7 +49,21 @@ public class NetService extends Service {
     }
 
     public int onStartCommand(Intent i, int flags, int startId) {
-        return START_STICKY;
+        // 不用 START_STICKY：进程被异常杀死（am crash）后内存 limitOn 已归零、代理若复活
+        // 只会直通转发，通知却写「弱网模拟运行中」，属于假接管；下次由用户打开 App 显式启动。
+        return TakeoverGuard.stickyRestartEnabled() ? START_STICKY : START_NOT_STICKY;
+    }
+
+    /** 本 App 的通知是否会在系统通知栏显示（minSdk 24 起 NotificationManager 即可查）。
+     *  读异常时按 true 处理：宁可不弹补偿提示，也不误报权限被拒骚扰正常用户。 */
+    public static boolean notificationsEnabled(Context ctx) {
+        if (ctx == null || Build.VERSION.SDK_INT < 24) return true;
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            return nm != null && nm.areNotificationsEnabled();
+        } catch (Exception e) {
+            return true;
+        }
     }
 
     public void onDestroy() {

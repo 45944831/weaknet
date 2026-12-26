@@ -135,7 +135,7 @@ public class WeakNet {
     // 那样 now - 0 < cooldown 会把首次触发误判成冷却期内而吞掉。
     volatile boolean comboTriggerFired = false;
 
-    /** RTT 样本：Windows 取请求→响应头，Android 无响应头解析，取上游建连耗时 */
+    /** RTT 样本：含注入延迟的实测往返耗时（上行数据进入弱网 → 下行响应写给客户端） */
     public void recordRtt(long ms) {
         if (ms < 0) ms = 0;
         rttSamples.addLast(new long[]{MonoClock.millis(), ms});
@@ -734,6 +734,12 @@ public class WeakNet {
         comboTotal = c.steps.size();
         comboStep = startStep - 1;
         comboDeadline = 0;
+        if (startStep <= 0) {
+            // 新一轮从头播放：清掉上一轮遗留的冷却计时；暂停续播（startStep>0）不清
+            comboTriggerArmed = true;
+            comboTriggerFired = false;
+            comboTriggerLastMs = 0L;
+        }
         comboThread = new Thread(new Runnable() {
             public void run() {
                 runCombo(c, key, startStep, firstRemain);
@@ -801,13 +807,17 @@ public class WeakNet {
                     lossHits.clear();
                     transfer.resetByteSamples();
                     Map<String, Integer> faultBase = faultSnapshot();
+                    // 段内回落重新武装；comboTriggerFired/LastMs 不重置，冷却跨段继续有效
                     comboTriggerArmed = true;
-                    comboTriggerFired = false;
                     int stepResult = sleepOwning(waitMs, key, c.trigger, faultBase);
                     if (stepResult == 0) return;
                     if (stepResult == 2) {
                         comboDeadline = 0;
-                        log("config", "闭环触发停止组合「" + c.name + "」，停在第 " + (i + 1) + " 段");
+                        log("config", "闭环触发停止组合「" + c.name + "」，已停止弱网回直连（原第 "
+                                + (i + 1) + " 段）");
+                        // 与手动点「停止」同口径：关总开关、撤参数回直连、封账会话。
+                        // setLimitOn 内部 stopComboLocked 只 interrupt 本线程并清句柄，随后 return 收尾。
+                        setLimitOn(false, null);
                         return;
                     }
                     if (stepResult == 1) continue;   // 闭环触发：不睡满，直接切下一段
@@ -923,8 +933,9 @@ public class WeakNet {
                 last = s;
                 n++;
             }
+            // 首尾跨度不足 1s 时首突发会折算出虚高吞吐（与桌面 _trigger_value 同口径）
             if (first == null || last == null || n < 2
-                    || last[0] <= first[0] || last[1] < first[1]) {
+                    || last[0] - first[0] < 1000L || last[1] < first[1]) {
                 comboTriggerArmed = true; return 0;
             }
             value = (last[1] - first[1]) * 8.0 / 1024.0 / ((last[0] - first[0]) / 1000.0);

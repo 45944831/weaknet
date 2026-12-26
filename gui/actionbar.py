@@ -224,7 +224,10 @@ class ActionBarMixin:
                 W.log("退出时收尾 USB 操作失败：%r" % e)
             # 手机上还挂着代理就退出 = 手机直接断网，用户根本想不到是这边造成的。
             # 还原放到后台线程并限时等待：adb 卡住时同步跑会让窗口关不掉。
-            if getattr(self, "usb_on", False):
+            # 除了正在接管（usb_on），换机没清干净（_usb_prev_failed）或槽位还在时
+            # 也要走退出还原，否则 A 没还原成功、usb_on=False 时点关闭就再没人管 A。
+            if (getattr(self, "usb_on", False) or getattr(self, "usb_conn_serial", None)
+                    or getattr(self, "_usb_prev_failed", None)):
                 try:
                     self._usb_restore_on_close("退出程序")
                 except Exception as e:

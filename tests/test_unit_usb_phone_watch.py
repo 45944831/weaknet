@@ -163,3 +163,31 @@ def test_usb_sync_warn_tracks_takeover_flag():
     f.usb_on = False
     gui_usb.UsbMixin._usb_sync_warn(f)
     assert f.usb_unplug_warn.text == ""
+
+
+def test_usb_sync_warn_config_failure_is_logged(monkeypatch):
+    """标签刷新抛错时不向外抛异常，也不静默吞掉，必须写日志。"""
+    from gui import usb as gui_usb
+
+    logged = []
+    monkeypatch.setattr(gui_usb.W, "log", lambda msg: logged.append(msg))
+
+    class _BadLab:
+        def config(self, text=None, **_kw):
+            raise RuntimeError("widget destroyed")
+
+    class _Fake:
+        usb_on = True
+        usb_unplug_warn = _BadLab()
+
+    gui_usb.UsbMixin._usb_sync_warn(_Fake())
+    assert len(logged) == 1
+    assert "拔线警告刷新失败" in logged[0] and "widget destroyed" in logged[0]
+
+    # 标签尚未创建（None）时直接返回，不报错也不刷日志
+    class _NoLab:
+        usb_on = True
+        usb_unplug_warn = None
+
+    gui_usb.UsbMixin._usb_sync_warn(_NoLab())
+    assert len(logged) == 1

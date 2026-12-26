@@ -587,6 +587,7 @@ class DelayLine:
 from wn_metrics import (  # noqa: F401
     _record_stage,
     MeteredWriter,
+    RttTracker,
     write_block,
     _count_bytes,
 )
@@ -603,7 +604,8 @@ async def pipe(reader, writer, prof, direction, ctx):
     # 于是 aclose() 根本没机会执行，DelayLine 的投递协程被整体遗弃
     # （iperf3 -P 8 收尾时成片 `Task was destroyed but it is pending!`）。
     rate_key = "up_kbps" if direction == "up" else "down_kbps"
-    dl = DelayLine(MeteredWriter(writer, ctx, direction), ctx.label).start()
+    tracker = getattr(ctx, "_rtt_tracker", None) if not getattr(ctx, "fixed", False) else None
+    dl = DelayLine(MeteredWriter(writer, ctx, direction, tracker=tracker), ctx.label).start()
     # 丢包状态按「这条连接 + 这个方向」各一份：突发是时间上相关的，
     # 共用一份会把两条无关连接的丢包串在一起，突发长度也就失真了。
     loss = LossState()
@@ -615,6 +617,9 @@ async def pipe(reader, writer, prof, direction, ctx):
                 return
             if not data:
                 return
+            if direction == "up" and tracker is not None:
+                # 在限速/丢包/上行延迟注入之前打点，RTT 才包含上行注入延迟
+                tracker.up_observed()
             n = len(data)
             ctx.touch()                     # 有数据流动：刷新空闲计时
             _record_stage(ctx, direction, n, "accepted")
@@ -696,6 +701,13 @@ async def run_tunnel(ctx, c_reader, s_writer, s_reader, c_writer, prof):
     一发完请求就半关闭（curl / nc / 带 body 的 POST 都会这样）时响应会被整条
     砍掉——实测 0 字节、2ms 内 EOF，普通 HTTP 转发完全不可用。
     """
+    # 隧道闭环 RTT 挂在 ctx 上供两条 pipe 共享（不改 pipe 签名，兼容测试替身）；
+    # 出口处恢复原属性，避免污染后续复用同一 ctx 的升级/重入流程。
+    _missing = object()
+    prev_tracker = getattr(ctx, "_rtt_tracker", _missing)
+    tracker = None if getattr(ctx, "fixed", False) else RttTracker()
+    if tracker is not None:
+        ctx._rtt_tracker = tracker
     up = asyncio.create_task(pipe(c_reader, s_writer, prof, "up", ctx))
     down = asyncio.create_task(pipe(s_reader, c_writer, prof, "down", ctx))
     # task -> 该方向结束时应当半关闭的对端 writer
@@ -739,5 +751,13 @@ async def run_tunnel(ctx, c_reader, s_writer, s_reader, c_writer, prof):
             if not t.done():
                 t.cancel()
         await asyncio.gather(up, down, return_exceptions=True)
+        if prev_tracker is _missing:
+            if hasattr(ctx, "_rtt_tracker"):
+                try:
+                    delattr(ctx, "_rtt_tracker")
+                except AttributeError as e:
+                    log_event("tun", "清理隧道 RTT 追踪属性失败：%s" % str(e)[:60])
+        else:
+            ctx._rtt_tracker = prev_tracker
 
 

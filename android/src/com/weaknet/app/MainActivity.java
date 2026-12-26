@@ -8,10 +8,12 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -53,6 +55,8 @@ public class MainActivity extends Activity {
     private TextView labScope;
     private TextView status;
     private TextView tip;
+    /** 通知权限被拒时的常驻补偿提示条（点击直达系统通知设置；正常授权时 GONE 不占空间） */
+    private TextView notifyPermBanner;
     private SettingsSheet sheet;
     private ScopeSheet scope;
     private MainPanels panels;
@@ -166,6 +170,26 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lpCard.setMargins(dp(14), dp(14), dp(14), dp(10));
         content.addView(card, lpCard);
+
+        // ---- 通知权限被拒补偿提示（常驻可点，不弹窗轰炸；授权正常时 GONE）----
+        // 前台服务 isForeground=true 不代表通知栏看得见：权限被拒时系统直接 Suppressing，
+        // 用户看不到「正在接管流量」，容易误判没生效或以为没在测。给一条看得见的入口。
+        notifyPermBanner = new TextView(this);
+        notifyPermBanner.setTextSize(12);
+        notifyPermBanner.setTextColor(0xFF8A4B00);
+        notifyPermBanner.setPadding(dp(12), dp(10), dp(12), dp(10));
+        notifyPermBanner.setBackground(box(0xFFFFF4E5, 0xFFF2C48D, 8));
+        notifyPermBanner.setContentDescription("通知权限未开启补偿提示，点击去开启通知");
+        notifyPermBanner.setVisibility(View.GONE);
+        notifyPermBanner.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                openNotificationSettings();
+            }
+        });
+        LinearLayout.LayoutParams lpNotify = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lpNotify.setMargins(dp(14), 0, dp(14), dp(8));
+        content.addView(notifyPermBanner, lpNotify);
 
         // ---- 总开关一行：[开始 / 停止弱网测试] + [指定程序…] ----
         // 接管与限速合成一个动作：开=接管并按当前场景限速；关=断开接管，网络立刻恢复。
@@ -408,8 +432,56 @@ public class MainActivity extends Activity {
         }
         syncTestBtn();
         syncScope();
+        syncNotifyPermBanner();
         if (sheet != null) sheet.sync();
         if (panels != null) panels.sync();
+    }
+
+    /** 通知权限补偿提示条显隐与文案同步（由 updateStatus 驱动：onCreate/3s 轮询/watcher/onResume 全覆盖） */
+    private void syncNotifyPermBanner() {
+        if (notifyPermBanner == null) return;
+        boolean enabled = NetService.notificationsEnabled(this);
+        if (!TakeoverGuard.shouldShowNotifPermBanner(Build.VERSION.SDK_INT, enabled)) {
+            if (notifyPermBanner.getVisibility() != View.GONE) notifyPermBanner.setVisibility(View.GONE);
+            return;
+        }
+        notifyPermBanner.setText(TakeoverGuard.notifPermBannerText(VpnNetService.active && WeakNet.I.limitOn));
+        if (notifyPermBanner.getVisibility() != View.VISIBLE) notifyPermBanner.setVisibility(View.VISIBLE);
+    }
+
+    /** 点击补偿提示条：跳到本 App 的系统通知设置页（API 26+ 专用页，24~25 走应用详情页） */
+    private void openNotificationSettings() {
+        try {
+            Intent it;
+            if (Build.VERSION.SDK_INT >= 26) {
+                it = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                it.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+            } else {
+                it = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName()));
+            }
+            startActivity(it);
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Exception e2) {
+                Toast.makeText(this, "请手动到「系统设置 → 应用 → WeakNet → 通知」开启通知权限",
+                        Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    protected void onResume() {
+        super.onResume();
+        // 从系统通知设置返回时立即刷新：用户刚把通知打开，补偿提示条应当场收起
+        updateStatus();
+    }
+
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        // 首次启动的 POST_NOTIFICATIONS 弹窗结果回来后立即决定是否显示补偿提示
+        updateStatus();
     }
 
     /** 当前「选中」的场景名（没开始时 profile 仍是直连，得按 presetKey 反查） */
