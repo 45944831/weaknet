@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""按域名/端口的差异化规则编辑面板（Windows 代理模式，opt-in）。
+"""按域名/端口的差异化规则编辑面板（Windows，opt-in）。
 
 规则层本身在 `wn_rules.py`（纯数据，默认空规则零行为变化），控制口是
 `/api/rules`，此前只能靠 CLI/curl 用。本面板把它暴露给 GUI：查看当前规则、
@@ -13,9 +13,32 @@ import tkinter as tk
 from tkinter import ttk
 
 import wn_rules as RULES
+import wn_conf as CF
 from wn_scope import log_event
 
 from gui.theme import (BG, TEXT, MUTED, ACCENT, BTN2, FONT, FONT_B, WARN, OK, center_popup)
+
+
+def rule_full_detail(rule):
+    """一条规则的完整参数只读视图：20 项参数中所有非默认值 + 故障详情。
+
+    编辑面板只放常用 4 项；完整 20 项参数可经 /api/rules 下发。这里把规则里
+    profile 的全部非默认项按 spec 顺序列出来，用户能核对「这条规则到底改了什么」，
+    不会误以为面板上看不到的参数没生效。纯函数，可脱离 Tk 单测。
+    """
+    prof = rule.get("profile") or {}
+    lines = []
+    for spec in CF.PARAM_SPECS:
+        key = spec["key"]
+        val = prof.get(key, 0)
+        if val not in (None, 0, 0.0):
+            lines.append("· %s：%s%s" % (spec["label"], val, spec.get("unit") or ""))
+    faults = rule.get("faults") or {}
+    if faults:
+        lines.append("连接级故障：")
+        for k, v in faults.items():
+            lines.append("· %s：%s" % (FAULT_LABELS.get(k, k), v))
+    return "\n".join(lines) if lines else "（默认参数，无故障）"
 
 FAULT_LABELS = {
     "": "无",
@@ -150,7 +173,7 @@ class RulesMixin:
         except Exception:
             pass
 
-        tk.Label(win, text="按目标主机/端口施加不同参数（仅代理模式，默认空规则不改行为）",
+        tk.Label(win, text="按目标主机/端口施加不同参数（整机接管按 DNS 解析生效，HTTP 级故障仅代理模式；默认空规则不改行为）",
                  font=FONT, bg=BG, fg=MUTED, wraplength=620, justify="left").pack(
                      fill="x", padx=12, pady=(10, 6))
         cols = ("match", "port", "summary")
@@ -192,6 +215,8 @@ class RulesMixin:
                   command=self._rules_delete).pack(side="left", padx=6)
         tk.Button(bar, text="保存并生效", font=FONT_B, bg=OK, fg="white", relief="flat",
                   command=self._rules_save).pack(side="left", padx=6)
+        tk.Button(bar, text="查看完整参数", font=FONT, bg=BTN2, fg=TEXT, relief="flat",
+                  command=self.show_rule_full).pack(side="left", padx=6)
         self.lab_rules_tip = tk.Label(win, text="", font=FONT, bg=BG, fg=MUTED,
                                       wraplength=600, justify="left")
         self.lab_rules_tip.pack(fill="x", padx=12, pady=(0, 10))
@@ -308,7 +333,62 @@ class RulesMixin:
             except Exception:
                 pass
 
+    def show_rule_full(self):
+        """只读查看选中规则的完整 20 项参数（当前面板只编辑常用 4 项）。"""
+        tree = getattr(self, "rules_tree", None)
+        sel = tree.selection() if tree is not None else ()
+        if not sel:
+            self._rules_tip("先选中一条规则，再看完整参数")
+            return
+        pending = getattr(self, "_rules_pending", None)
+        rules = pending if pending is not None else RULES.get_rules()
+        try:
+            rule = rules[int(sel[0])]
+        except (ValueError, IndexError, TypeError):
+            return
+        win = getattr(self, "rule_full_win", None)
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+        win = tk.Toplevel(self.root)
+        win.title("规则完整参数（只读）")
+        win.configure(bg=BG)
+        self.rule_full_win = win
+        try:
+            win.transient(self.root)
+        except Exception:
+            pass
+        tk.Label(win, text="目标：%s%s" % (rule.get("match", ""),
+                                         (" : %s" % rule["port"]) if rule.get("port") else ""),
+                 font=FONT_B, bg=BG, fg=TEXT, anchor="w").pack(fill="x", padx=12, pady=(10, 4))
+        body = tk.Text(win, font=FONT, bg="white", fg=TEXT, height=12, width=54,
+                       relief="flat", wrap="word", takefocus=0)
+        body.insert("end", rule_full_detail(rule))
+        body.configure(state="disabled")
+        body.pack(fill="both", expand=True, padx=12, pady=2)
+        tk.Label(win, text="此处只读；完整 20 项参数可通过 /api/rules 或 tools/wn_config.py 编辑。",
+                 font=FONT, bg=BG, fg=MUTED, wraplength=420, justify="left").pack(
+                     fill="x", padx=12, pady=(0, 10))
+        try:
+            win.protocol("WM_DELETE_WINDOW", self.close_rule_full)
+        except Exception:
+            pass
+        center_popup(win, self.root)
+
+    def close_rule_full(self):
+        win = getattr(self, "rule_full_win", None)
+        if win is None:
+            return
+        try:
+            win.destroy()
+        except Exception:
+            pass
+        self.rule_full_win = None
+
     def close_rules(self):
+        self.close_rule_full()
         win = getattr(self, "rules_win", None)
         if win is None:
             return

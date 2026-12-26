@@ -70,6 +70,8 @@ def status_payload():
         # 之前的历史流量算进本次样本。老快照没有这个键时，报告退回累计口径。
         "session": test_session_payload(),
         "events": ev,
+        # 闭环触发结构化记录（按发生顺序最旧→最新，最多 50 条，不受上面 60 条事件截断影响）
+        "closed_loop_events": [dict(x) for x in G.closed_loop_events],
         # 事件时间线仍是最近 60 条，但故障计数单独从全量缓冲算，
         # report_gen 优先读它，避免早期故障被后来的连接/错误事件挤出后漏报。
         "fault_counts_full": full_fault_counts(),

@@ -1,6 +1,7 @@
 package com.weaknet.app;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /** 闭环条件触发（纯 JDK）：实测指标判定 + 冷却/回落 + spec 白名单 */
@@ -31,7 +32,7 @@ public class _ClosedLoopTest {
     public static void main(String[] args) {
         boolean known = false;
         for (String m : SpecGen.CL_METRICS) if ("rtt_ms".equals(m)) known = true;
-        ck("指标白名单来自 spec", known && SpecGen.CL_METRICS.length == 3
+        ck("指标白名单来自 spec", known && SpecGen.CL_METRICS.length == 5
                 && SpecGen.CL_OPS.length == 2 && SpecGen.CL_ACTIONS.length == 2, "");
         // 三个字段必须各自命中：任一命中就放行的写法会把非法规则存成死规则
         ck("未知指标被拒", !MyCombos.Trigger.valid("unknown", ">=", "next"), "");
@@ -101,6 +102,79 @@ public class _ClosedLoopTest {
         item.trigger = null;
         ck("无规则时摘要不出现闭环字样", !WeakNet.summaryOf(item).contains("闭环"),
                 WeakNet.summaryOf(item));
+
+        // 新增指标：jitter_ms（相邻 RTT 差绝对值均值）与 throughput_kbps（窗口字节差折算）
+        MyCombos.Trigger tj = rule("jitter_ms", ">=", 50, "next");
+        w.rttSamples.clear();
+        w.rttSamples.addLast(new long[]{now, 100L});
+        w.rttSamples.addLast(new long[]{now, 200L});
+        w.rttSamples.addLast(new long[]{now, 300L});
+        w.comboTriggerArmed = true; w.comboTriggerFired = false; w.comboTriggerLastMs = 0;
+        // 相邻差 100、100 → 均值 100 ≥ 50，样本 3 ≥ minSamples
+        ck("抖动指标越阈触发", w.evalTrigger(tj, base) == 1, "");
+        w.rttSamples.clear();
+        for (int i = 0; i < 3; i++) w.rttSamples.addLast(new long[]{now, 100L});
+        w.comboTriggerArmed = true; w.comboTriggerFired = false; w.comboTriggerLastMs = 0;
+        ck("抖动为 0 不触发", w.evalTrigger(tj, base) == 0, "");
+
+        MyCombos.Trigger tp = rule("throughput_kbps", "<=", 500, "stop");
+        w.bytesSamples.clear();
+        // 1 秒内 100KB → 约 800 kbps（>500，不触发 <=）
+        w.bytesSamples.addLast(new long[]{now - 1000, 0L});
+        w.bytesSamples.addLast(new long[]{now - 500, 51200L});
+        w.bytesSamples.addLast(new long[]{now, 102400L});
+        w.comboTriggerArmed = true; w.comboTriggerFired = false; w.comboTriggerLastMs = 0;
+        ck("吞吐高于阈值不触发低阈", w.evalTrigger(tp, base) == 0, "");
+        w.bytesSamples.clear();
+        // 1 秒内 10KB → 约 80 kbps（<=500，触发 stop）
+        w.bytesSamples.addLast(new long[]{now - 1000, 0L});
+        w.bytesSamples.addLast(new long[]{now - 500, 5120L});
+        w.bytesSamples.addLast(new long[]{now, 10240L});
+        w.comboTriggerArmed = true; w.comboTriggerFired = false; w.comboTriggerLastMs = 0;
+        ck("吞吐低于阈值触发停止", w.evalTrigger(tp, base) == 2, "");
+        ck("新指标文案与桌面一致", "抖动 >= 50.0 → 下一段".equals(
+                rule("jitter_ms", ">=", 50, "next").text())
+                && "下行吞吐 <= 500.0 → 停止".equals(tp.text()), "");
+
+        // 中文标签与代码双向映射（顺序与 CL_METRICS / CL_ACTIONS 对齐）
+        String[] ml = MyCombos.metricLabels();
+        ck("指标中文标签数量与顺序对齐", ml.length == SpecGen.CL_METRICS.length
+                && "下行吞吐 (throughput_kbps)".equals(ml[4])
+                && "抖动 (jitter_ms)".equals(ml[3]), "");
+        boolean roundTrip = true;
+        for (int i = 0; i < ml.length; i++) {
+            if (!SpecGen.CL_METRICS[i].equals(MyCombos.metricLabelToCode(ml[i]))) roundTrip = false;
+            if (!SpecGen.CL_METRICS[i].equals(MyCombos.metricLabelToCode(SpecGen.CL_METRICS[i]))) roundTrip = false;
+        }
+        ck("指标标签/代码双向映射无损", roundTrip, "");
+        ck("动作标签与反向映射", "跳下一段 (next)".equals(MyCombos.actionLabels()[0])
+                && "停止 (stop)".equals(MyCombos.actionLabels()[1])
+                && "stop".equals(MyCombos.actionLabelToCode("停止 (stop)"))
+                && "next".equals(MyCombos.actionLabelToCode("next")), "");
+
+        // 结构化闭环触发记录已累积（前面用例触发过抖动与吞吐）
+        List<WeakNet.ClosedLoopRecord> clRecs = w.closedLoopEventsSnapshot();
+        boolean sawJitter = false;
+        for (WeakNet.ClosedLoopRecord r : clRecs) {
+            if ("jitter_ms".equals(r.metric) && r.value >= 50.0 && r.samples >= 3) sawJitter = true;
+        }
+        ck("触发写入结构化闭环记录", sawJitter && clRecs.size() <= 50, "");
+
+        // 字节采样固定 200ms 节拍：密集写入不刷屏、跨 200ms 必出点、复位后立即出首点
+        java.util.concurrent.atomic.AtomicLong upC = new java.util.concurrent.atomic.AtomicLong();
+        java.util.concurrent.atomic.AtomicLong downC = new java.util.concurrent.atomic.AtomicLong();
+        java.util.concurrent.ConcurrentLinkedDeque<long[]> bs =
+                new java.util.concurrent.ConcurrentLinkedDeque<long[]>();
+        TransferMetrics tm = new TransferMetrics(upC, downC, bs);
+        tm.writtenAt(false, 1000, 1000L);
+        tm.writtenAt(false, 1000, 1050L);
+        tm.writtenAt(false, 1000, 1199L);
+        tm.writtenAt(false, 1000, 1200L);
+        ck("字节采样按 200ms 节拍节流", bs.size() == 2
+                && bs.peekFirst()[1] == 1000L && bs.peekLast()[1] == 4000L, "");
+        tm.resetByteSamples();
+        tm.writtenAt(false, 500, 1230L);
+        ck("重置字节采样后立即出首点", bs.size() == 1 && bs.peekFirst()[1] == 4500L, "");
 
         System.out.println("  -- " + pass + " PASS / " + fail + " FAIL");
         if (fail > 0) System.exit(1);

@@ -139,13 +139,8 @@ class ComboEditorMixin:
         if ask and not messagebox.askyesno(
                 "删除弱网组合", "确定删除「%s」？此操作不可撤销。" % combo["name"]):
             return False
-        self._run(W.stop_combo())
-        ok, _left = W.delete_combo(cid)
-        if ok:
-            W.log_event("config", "删除弱网组合：" + combo["name"])
-            # 删除后 preset_key 指向已不存在的组合：切回直连最干净
-            self._run(W.set_profile(W.default_profile(), "direct"))
-            W.log_event("config", "删除组合后切回直连")
+        # 停播 / 复位 / 记日志统一收口到引擎侧，与控制口同一条路径
+        ok, _left = self._run(W.delete_combo_and_stop(cid))
         self.reload_combo()
         self.load_current()
         self.refresh()
@@ -240,24 +235,39 @@ class ComboEditorMixin:
         # 闭环条件触发：满足实测阈值就跳下一段 / 停下。默认关闭，不增加任何使用门槛。
         trig = (combo or {}).get("trigger") or {}
         self.combo_trigger_on = tk.BooleanVar(value=bool(trig))
-        self.combo_metric = tk.StringVar(value=str(trig.get("metric") or "rtt_ms"))
+        self.combo_metric = tk.StringVar(
+            value=W.cl_code_to_label("metric", trig.get("metric") or "rtt_ms"))
         self.combo_op = tk.StringVar(value=str(trig.get("op") or ">="))
         self.combo_threshold = tk.StringVar(value=str(trig.get("threshold", 300)))
-        self.combo_action = tk.StringVar(value=str(trig.get("action") or "next"))
+        self.combo_action = tk.StringVar(
+            value=W.cl_code_to_label("action", trig.get("action") or "next"))
+        self.combo_window_sec = tk.StringVar(value=str(trig.get("window_sec", W.CL_WINDOW_SEC)))
+        self.combo_min_samples = tk.StringVar(value=str(trig.get("min_samples", W.CL_MIN_SAMPLES)))
+        self.combo_cooldown_sec = tk.StringVar(value=str(trig.get("cooldown_sec", W.CL_COOLDOWN_SEC)))
         trow = tk.Frame(inner, bg=CARD)
         trow.pack(fill="x", pady=(8, 0))
         tk.Checkbutton(trow, text="闭环触发：", font=FONT, bg=CARD, fg=TEXT,
                        variable=self.combo_trigger_on, activebackground=CARD,
                        selectcolor=SELECT).pack(side="left")
         tk.Label(trow, text="指标", font=FONT, bg=CARD, fg=MUTED).pack(side="left", padx=(6, 2))
-        ttk.Combobox(trow, textvariable=self.combo_metric, state="readonly", width=12,
-                     values=list(W.CL_METRICS)).pack(side="left")
+        ttk.Combobox(trow, textvariable=self.combo_metric, state="readonly", width=23,
+                     values=W.cl_metric_labels()).pack(side="left")
         ttk.Combobox(trow, textvariable=self.combo_op, state="readonly", width=4,
                      values=list(W.CL_OPS)).pack(side="left", padx=4)
         tk.Entry(trow, textvariable=self.combo_threshold, width=7, relief="flat",
                  highlightthickness=1, highlightbackground=LINE, bg=FIELD, fg=TEXT).pack(side="left")
-        ttk.Combobox(trow, textvariable=self.combo_action, state="readonly", width=6,
-                     values=list(W.CL_ACTIONS)).pack(side="left", padx=(4, 0))
+        ttk.Combobox(trow, textvariable=self.combo_action, state="readonly", width=14,
+                     values=W.cl_action_labels()).pack(side="left", padx=(4, 0))
+
+        arow = tk.Frame(inner, bg=CARD)
+        arow.pack(fill="x", pady=(5, 0))
+        for label_text, var in (("判定窗口(秒)", self.combo_window_sec),
+                                ("最少样本", self.combo_min_samples),
+                                ("冷却(秒)", self.combo_cooldown_sec)):
+            tk.Label(arow, text=label_text, font=FONT, bg=CARD, fg=MUTED).pack(side="left")
+            tk.Entry(arow, textvariable=var, width=5, relief="flat",
+                     highlightthickness=1, highlightbackground=LINE, bg=FIELD,
+                     fg=TEXT).pack(side="left", padx=(3, 8))
 
         # 控件下面直接写一句人话 + 「？」入口：rtt_ms / next 这类值不解释没人看得懂。
         # 文案取自 spec 单一真值源，与说明窗、Android 同源。
@@ -447,8 +457,30 @@ class ComboEditorMixin:
                     or threshold < 0 or threshold > 1000000:
                 messagebox.showinfo("弱网组合", "闭环触发需要一个 0 到 1000000 之间的有效数字。")
                 return
-            trigger = {"metric": self.combo_metric.get(), "op": self.combo_op.get(),
-                       "threshold": threshold, "action": self.combo_action.get()}
+            # 高级判定三项：未挂接变量的旧调用方/测试桩按 spec 默认；填了就必须是合法整数。
+            adv = []
+            for attr, default, lo, hi, label in (
+                    ("combo_window_sec", W.CL_WINDOW_SEC, 1, 3600, "判定窗口(1-3600 秒)"),
+                    ("combo_min_samples", W.CL_MIN_SAMPLES, 1, 100, "最少样本(1-100)"),
+                    ("combo_cooldown_sec", W.CL_COOLDOWN_SEC, 0, 600, "冷却秒数(0-600)")):
+                var = getattr(self, attr, None)
+                if var is None:
+                    adv.append(default)
+                    continue
+                raw = str(var.get()).strip()
+                try:
+                    iv = int(raw)
+                except (TypeError, ValueError):
+                    iv = None
+                if iv is None or iv < lo or iv > hi:
+                    messagebox.showinfo("弱网组合", "%s 需要是 %d 到 %d 之间的整数。" % (label, lo, hi))
+                    return
+                adv.append(iv)
+            trigger = {"metric": W.cl_label_to_code("metric", self.combo_metric.get()),
+                       "op": self.combo_op.get(),
+                       "threshold": threshold,
+                       "action": W.cl_label_to_code("action", self.combo_action.get()),
+                       "window_sec": adv[0], "min_samples": adv[1], "cooldown_sec": adv[2]}
         combo, _combos = W.upsert_combo(name, steps, loop=self.combo_loop.get(),
                                         cid=self._combo_editing, trigger=trigger)
         if combo is None:
@@ -472,6 +504,12 @@ class ComboEditorMixin:
             self.combo_loop.set(False)
             if getattr(self, "combo_trigger_on", None) is not None:
                 self.combo_trigger_on.set(False)
+            for attr, dflt in (("combo_window_sec", W.CL_WINDOW_SEC),
+                               ("combo_min_samples", W.CL_MIN_SAMPLES),
+                               ("combo_cooldown_sec", W.CL_COOLDOWN_SEC)):
+                var = getattr(self, attr, None)
+                if var is not None:
+                    var.set(str(dflt))
         except Exception:
             pass
         for r in list(getattr(self, "_combo_rows", [])):

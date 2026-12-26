@@ -53,8 +53,10 @@ def test_three_default_combos_demo_closed_loop():
         assert t["action"] in W.CL_ACTIONS
         assert 0 <= t["threshold"] <= 1000000
         metrics.add(t["metric"])
-    # RTT / 丢包 / 故障三种指标各演示一次，别重复堆同一个指标
-    assert metrics == set(W.CL_METRICS), metrics
+    # 3 支默认示例分别演示 RTT / 丢包 / 故障三种基础指标，别重复堆同一个指标；
+    # 新增的抖动 / 吞吐指标通过 API 或 GUI 选择，不额外扩张默认组合数量
+    assert metrics == {"rtt_ms", "loss_hits", "fault_count"}, metrics
+    assert metrics.issubset(set(W.CL_METRICS))
 
 
 def test_default_scene_params_within_spec_limits():

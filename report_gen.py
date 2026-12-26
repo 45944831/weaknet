@@ -708,7 +708,34 @@ def _build_params(payload, prof, param_specs, param_notes):
     return out
 
 
-def _build_events(counts, events):
+def _cl_record_to_event(r):
+    """把结构化闭环记录转成时间线条目（消息格式与引擎日志保持一致）。"""
+    msg = "闭环触发：%s %s %s（实测 %s）→ %s" % (
+        r.get("metric", ""), r.get("op", ">="), r.get("threshold", ""),
+        r.get("value", ""), r.get("action", ""))
+    return {"t": r.get("t", ""), "type": "config", "msg": msg, "closed_loop": dict(r)}
+
+
+def closed_loop_events(events, records=None):
+    """提取闭环触发记录（按发生顺序最旧→最新）。
+
+    优先消费引擎的结构化 `closed_loop_events`（不依赖中文文案、不受事件环截断）；
+    老快照没有该字段时回退到按「闭环触发：」前缀解析事件流，兼容旧存档。
+    """
+    if records is not None:
+        return [_cl_record_to_event(r) for r in records if isinstance(r, dict)]
+    out = []
+    for e in reversed(events or []):
+        if not isinstance(e, dict):
+            continue
+        if isinstance(e.get("closed_loop"), dict):
+            out.append(_cl_record_to_event(dict(e["closed_loop"], t=e.get("t", ""))))
+        elif str(e.get("msg") or "").startswith("闭环触发："):
+            out.append(e)
+    return out
+
+
+def _build_events(counts, events, cl_records=None):
     out = []
     # 6. 事件汇总 + 时间线
     out.append("## 事件汇总")
@@ -733,6 +760,15 @@ def _build_events(counts, events):
                 out.append("- `[%s]` %s" % (_cell(e.get("t", "")), _md_text(e.get("msg", ""))))
             else:
                 out.append("- %s" % _md_text(e))
+        out.append("")
+    cl = closed_loop_events(events, cl_records)
+    if cl:
+        out.append("### 闭环触发时间线")
+        out.append("")
+        out.append("组合按实测结果自动换段 / 停止的决策（按发生顺序，共 %d 次）：" % len(cl))
+        out.append("")
+        for e in cl:
+            out.append("- `[%s]` %s" % (_cell(e.get("t", "")), _md_text(e.get("msg", ""))))
         out.append("")
     return out
 
@@ -824,6 +860,10 @@ def build(payload, param_specs=(), param_notes=None, frames=None, generated_at=N
     counts = merge_fault_counts(payload, summarize_events(events))
     scope = payload.get("scope") or {}
     scenes = scene_sequence(report_events(payload))
+    cl_records = payload.get("closed_loop_events")
+    if cl_records is not None and session is not None and "event_base" in session:
+        cl_records = [r for r in cl_records
+                      if isinstance(r, dict) and r.get("session_id") == session["seq"]]
     out = []
     out.append("# WeakNet 弱网测试报告")
     out.append("")
@@ -835,7 +875,7 @@ def build(payload, param_specs=(), param_notes=None, frames=None, generated_at=N
     out.extend(_build_traffic(stats, raw_stats, session,
                               tun=payload.get("tun")))
     out.extend(_build_params(payload, prof, param_specs, param_notes))
-    out.extend(_build_events(counts, events))
+    out.extend(_build_events(counts, events, cl_records))
     out.extend(_build_frames(frames))
     out.extend(_build_caveats(payload, redact))
     out.extend(_build_fingerprint(payload))

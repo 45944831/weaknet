@@ -18,7 +18,7 @@
 import time
 from collections import deque
 
-from wn_conf import DEFAULT_CTRL_PORT, DEFAULT_PROXY_PORT
+from wn_conf import BYTES_SAMPLE_STEP_SEC, DEFAULT_CTRL_PORT, DEFAULT_PROXY_PORT
 from wn_spec import default_profile
 
 
@@ -107,6 +107,12 @@ class G:
     # 闭环条件触发的观测量（单调钟时间戳，秒）：请求→响应头的 RTT、注入丢包命中
     rtt_samples = deque(maxlen=300)
     loss_hits = deque(maxlen=300)
+    # 下行字节采样 (单调钟秒, 累计字节)：闭环吞吐指标取窗口内首尾差折算 kbps；
+    # 按 BYTES_SAMPLE_STEP_SEC 固定节拍记录，避免高吞吐把 300 点挤成零点几秒
+    bytes_samples = deque(maxlen=300)
+    bytes_sample_last = 0.0       # 上次记录累计字节的单调钟时刻（节拍节流）
+    # 闭环触发结构化记录（跨段保留最近 50 次，供 /api/status 与报告时间线消费）
+    closed_loop_events = deque(maxlen=50)
     combo_trigger_last = 0.0    # 上次触发的单调钟时刻（冷却用）
     combo_trigger_armed = True  # 条件回落后重新允许触发
     combo_trigger_fired = False # 是否曾触发过：区分「从未触发」与「刚触发、冷却中」，
@@ -121,3 +127,22 @@ class G:
     discover_listen = False     # 是否成功监听了 UDP 广播
     share_pin = ""              # 4 位共享 PIN：推送方必须带对，否则 403
     allow_legacy = False        # 是否接受 ver=1（无 PIN）旧版推送，且只进收件箱
+
+
+def sample_down_bytes(now=None):
+    """按固定节拍（BYTES_SAMPLE_STEP_SEC）记一个累计下行字节点（闭环 throughput_kbps 用）。
+
+    每次写成功都 append 会让 maxlen=300 在高吞吐下只覆盖零点几秒，
+    「窗口吞吐」退化成末端瞬时速率；固定节拍后 300 点可覆盖 60 秒窗口。
+    """
+    now_m = time.monotonic() if now is None else now
+    last = G.bytes_sample_last
+    if last <= 0 or now_m - last >= BYTES_SAMPLE_STEP_SEC:
+        G.bytes_sample_last = now_m
+        G.bytes_samples.append((now_m, G.bytes_down))
+
+
+def reset_down_byte_samples():
+    """组合每段开始时清空字节采样并复位节流钟，让本段首次写入立即出点。"""
+    G.bytes_samples.clear()
+    G.bytes_sample_last = 0.0

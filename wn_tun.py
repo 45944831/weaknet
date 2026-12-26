@@ -12,7 +12,10 @@
 开启整机接管后，代理层不再重复注入弱网（`wn_proxy` 见 `is_active()` 即
 走直通），否则同一份流量会被代理层与 TUN 层各削弱一次。代理端口自身的
 TCP 流量不进 TUN（过滤器排除），局域网手机经代理的流量因此仍只受一层
-影响。`/api/rules`（按主机规则、HTTP 状态码/慢响应体）仍只在代理模式生效。
+影响。按主机/端口规则（`/api/rules`）在 TUN 层通过侦听 DNS 响应建立
+IP→域名缓存后对匹配流应用规则 profile；规则里的 HTTP 级故障（状态码 /
+慢响应体 / 半开）仍只在代理模式生效，包层只表达延迟/抖动/丢包/限速/
+乱序与拒连/黑洞/断连/DNS 故障。
 
 依赖与边界
 ----------
@@ -34,6 +37,7 @@ import threading
 import time
 from pathlib import Path
 
+import wn_rules
 import wn_state as S
 from wn_conf import BITS_PER_KBPS, SCOPE_WIN
 from wn_data import _latency_delay
@@ -44,7 +48,7 @@ G = S.G
 
 TUN_SCOPE_NOTE = (
     "Windows 整机接管（TUN）已开启：IPv4 的 TCP/UDP/ICMP 按包损伤（含 QUIC）；"
-    "IPv6 与回环流量不经过隧道，不受弱网影响。")
+    "IPv6 与回环流量不经过隧道，不受弱网影响；按域名规则依据 DNS 解析结果生效。")
 
 # WinDivert 2.2 常量（include/windivert.h）
 WIN_DIVERT_LAYER_NETWORK = 0
@@ -61,11 +65,16 @@ MAX_QUEUE_PACKETS = 4096
 MAX_QUEUE_BYTES = 8 * 1024 * 1024
 MAX_HELD = 256
 HOLD_SEC = 0.04                  # 乱序押住的兜底等待，与 DelayLine.HOLD_SEC 同口径
+DNS_CACHE_MAX = 2048             # IP→域名缓存上限（避免长期运行内存无界增长）
+DNS_TTL_MIN = 5.0                # DNS A 记录 TTL 下限（秒）
+DNS_TTL_MAX = 600.0              # DNS A 记录 TTL 上限（秒）
+DNS_NAME_MAX = 255               # 合法域名长度上限
 
 _STAT_KEYS = (
     "packets_up", "packets_down", "bytes_up", "bytes_down", "packets_sent",
     "delayed", "reordered", "held_released", "dropped_gate", "dropped_loss",
     "dropped_fault", "dropped_queue", "malformed", "resets", "flows",
+    "dns_learned", "rule_hits",
 )
 
 
@@ -345,6 +354,137 @@ class TunBucket:
         return -self.tokens / self.rate
 
 
+def _dns_name(data, offset, end, hops=0):
+    """读取 DNS 域名（支持压缩指针），返回 (名称, 结束偏移)；非法返回 (None, None)。"""
+    if hops > 8 or offset < 0 or offset >= end:
+        return None, None
+    parts = []
+    cur = offset
+    jumped = False
+    total = 0
+    while True:
+        if cur >= end or total > DNS_NAME_MAX:
+            return None, None
+        length = data[cur]
+        if length == 0:
+            cur += 1
+            break
+        if length & 0xC0 == 0xC0:
+            if cur + 1 >= end or jumped:
+                return None, None
+            ptr = ((length & 0x3F) << 8) | data[cur + 1]
+            if not jumped:
+                end = cur + 2
+                jumped = True
+            if ptr >= end:
+                return None, None
+            cur = ptr
+            hops += 1
+            if hops > 8:
+                return None, None
+            continue
+        if length & 0xC0 or cur + 1 + length > end:
+            return None, None
+        part = data[cur + 1:cur + 1 + length]
+        if b"\x00" in part:
+            return None, None
+        parts.append(part.decode("ascii", "replace"))
+        total += length + 1
+        cur += 1 + length
+    name = ".".join(parts).lower().rstrip(".")
+    if not name or len(name) > DNS_NAME_MAX:
+        return None, None
+    return name, (end if jumped else cur)
+
+
+def parse_dns_a_records(payload):
+    """从 DNS 响应体解析 (问题域名, [(IPv4 字节, TTL), ...])；非响应/非法返回 ('', [])。"""
+    if not payload or len(payload) < 12:
+        return "", []
+    if not (payload[2] & 0x80) or (payload[3] & 0x0F):
+        return "", []            # 只认无错误码的响应
+    qd = (payload[4] << 8) | payload[5]
+    an = (payload[6] << 8) | payload[7]
+    cur = 12
+    host = ""
+    for _ in range(min(qd, 32)):
+        name, cur = _dns_name(payload, cur, len(payload))
+        if cur is None or cur + 4 > len(payload):
+            return "", []
+        if not host:
+            host = name or ""
+        cur += 4                 # QTYPE + QCLASS
+    records = []
+    for _ in range(min(an, 128)):
+        _name, cur = _dns_name(payload, cur, len(payload))
+        if cur is None or cur + 10 > len(payload):
+            break
+        rtype = (payload[cur] << 8) | payload[cur + 1]
+        rclass = (payload[cur + 2] << 8) | payload[cur + 3]
+        ttl = int.from_bytes(payload[cur + 4:cur + 8], "big")
+        rdlen = (payload[cur + 8] << 8) | payload[cur + 9]
+        cur += 10
+        if cur + rdlen > len(payload):
+            break
+        if rtype == 1 and rclass == 1 and rdlen == 4:
+            records.append((payload[cur:cur + 4], ttl))
+        cur += rdlen
+    return (host, records) if host else ("", [])
+
+
+class DnsHostCache:
+    """DNS 响应侦听得到的 IP→域名 TTL 缓存（仅内存、有界、纯逻辑）。"""
+
+    def __init__(self, clock=None, max_entries=DNS_CACHE_MAX):
+        self._clock = clock or time.monotonic
+        self._max = max_entries
+        self._map = {}           # IPv4 字节 -> (域名, 到期时刻)
+        self._learned = 0
+
+    def _purge(self, now):
+        for ip in [k for k, v in self._map.items() if v[1] <= now]:
+            self._map.pop(ip, None)
+
+    def learn(self, ip, host, ttl, now=None):
+        now = self._clock() if now is None else now
+        host = str(host or "").strip().lower().rstrip(".")
+        if not ip or len(ip) != 4 or not host or len(host) > DNS_NAME_MAX or self._max <= 0:
+            return False
+        self._purge(now)
+        if len(self._map) >= self._max and ip not in self._map:
+            oldest = min(self._map, key=lambda k: self._map[k][1])
+            self._map.pop(oldest, None)
+        if len(self._map) >= self._max and ip not in self._map:
+            return False
+        ttl = max(DNS_TTL_MIN, min(DNS_TTL_MAX, float(ttl)))
+        self._map[bytes(ip)] = (host, now + ttl)
+        self._learned += 1
+        return True
+
+    def lookup(self, ip, now=None):
+        now = self._clock() if now is None else now
+        entry = self._map.get(bytes(ip))
+        if entry is None:
+            return ""
+        host, expires = entry
+        if expires <= now:
+            self._map.pop(bytes(ip), None)
+            return ""
+        return host
+
+    def clear(self):
+        self._map.clear()
+        self._learned = 0
+
+    def size(self, now=None):
+        self._purge(self._clock() if now is None else now)
+        return len(self._map)
+
+    @property
+    def learned(self):
+        return self._learned
+
+
 _FAULT_EVENT = {"reject": "reject", "timeout": "timeout",
                 "disconnect": "disconnect", "dns_drop": "dns"}
 _FAULT_MSG = {"reject": "TUN 模拟拒连（RST/丢包）：",
@@ -373,10 +513,47 @@ class TunEngine:
         self._queued_bytes = 0
         self._held = {}                 # flow_key -> (due, seq, data, addr, plen, dir, deadline)
         self._flows = {}                # flow_key -> {"action": str|None, "rst": bool, "last": float}
+        # 命中规则的流绑定 profile（flow_key -> [last, profile]）：避免改规则或 DNS
+        # 缓存刷新导致在途连接中途变参（与代理模式首包选定 prof_override 同口径）。
+        self._rule_flows = {}
         self._loss = {"up": LossState(), "down": LossState()}
         self._bucket_up = TunBucket()
         self._bucket_down = TunBucket()
+        self._dns = DnsHostCache(clock=self._clock)
+        self._rule_enabled = None       # 注入点：默认看 wn_rules.RULES
+        self._rule_match = None         # 注入点：默认 wn_rules.match_profile
         self._stats = _zero_stats()
+
+    # ---- 按域名/端口规则（DNS 侦听） ---------------------------------
+    def _rules_active(self):
+        if self._rule_enabled is not None:
+            return bool(self._rule_enabled())
+        return bool(wn_rules.RULES)
+
+    def _snoop_dns(self, pkt, direction, now):
+        """从下行 UDP 53 的 DNS 响应侦听 A 记录，建立 IP→域名映射。"""
+        if direction != "down" or pkt.proto != 17 or pkt.sport != 53:
+            return
+        ihl = (pkt.raw[0] & 0x0F) * 4
+        payload = pkt.raw[ihl + 8:pkt.total_len]
+        host, answers = parse_dns_a_records(payload)
+        if not host:
+            return
+        for ip, ttl in answers:
+            if self._dns.learn(ip, host, ttl, now):
+                self._stats["dns_learned"] += 1
+
+    def _rule_profile(self, pkt, direction, now):
+        """按侦听得到的域名 + 端口查规则 profile；未命中返回 None。"""
+        if not self._rules_active():
+            return None
+        ip, port = ((pkt.dst, pkt.dport) if direction == "up"
+                    else (pkt.src, pkt.sport))
+        host = self._dns.lookup(ip, now)
+        if not host:
+            return None
+        match = self._rule_match or wn_rules.match_profile
+        return match(host, port)
 
     # ---- 入站 ----------------------------------------------------------
     def feed(self, data, outbound, addr=b"", now=None):
@@ -393,11 +570,29 @@ class TunEngine:
             if not G.gate_open:
                 self._stats["dropped_gate"] += 1
                 return
-            prof = G.profile
+            if self._rules_active():
+                self._snoop_dns(pkt, direction, now)
+            key = pkt.flow_key()
+            rule_prof = None
+            if key is not None:
+                bound = self._rule_flows.get(key)
+                if bound is not None and now - bound[0] <= FLOW_IDLE_SEC:
+                    bound[0] = now
+                    rule_prof = bound[1]
+                elif self._rules_active():
+                    rp = self._rule_profile(pkt, direction, now)
+                    if rp is not None:
+                        rule_prof = dict(rp)
+                        self._rule_flows[key] = [now, rule_prof]
+                        self._expire_rule_flows(now)
+            elif self._rules_active():
+                rule_prof = self._rule_profile(pkt, direction, now)
+            prof = rule_prof if rule_prof is not None else G.profile
+            if rule_prof is not None:
+                self._stats["rule_hits"] += 1
             if not has_limits(prof):
                 self._push(now, data, addr, pkt.payload_len, direction)
                 return
-            key = pkt.flow_key()
             action = None
             if key is not None:
                 action = self._flow_action(key, pkt, prof, now)
@@ -481,6 +676,15 @@ class TunEngine:
             return "dns_drop"
         return None
 
+    def _expire_rule_flows(self, now):
+        old = [k for k, v in self._rule_flows.items()
+               if now - v[0] > FLOW_IDLE_SEC]
+        for k in old:
+            self._rule_flows.pop(k, None)
+        while len(self._rule_flows) >= MAX_FLOWS:
+            oldest = min(self._rule_flows, key=lambda k: self._rule_flows[k][0])
+            self._rule_flows.pop(oldest, None)
+
     def _expire_flows(self, now):
         old = [k for k, v in self._flows.items()
                if now - v["last"] > FLOW_IDLE_SEC]
@@ -489,6 +693,7 @@ class TunEngine:
         while len(self._flows) >= MAX_FLOWS:
             k = min(self._flows, key=lambda x: self._flows[x]["last"])
             self._flows.pop(k, None)
+        self._expire_rule_flows(now)
 
     # ---- 到期队列 ------------------------------------------------------
     def _push(self, due, data, addr, payload_len, direction):
@@ -534,6 +739,7 @@ class TunEngine:
                         G.bytes_up += plen
                     else:
                         G.bytes_down += plen
+                        S.sample_down_bytes()
                 out.append((data, addr))
             return out
 

@@ -235,7 +235,8 @@ def receive_share(payload, only_inbox=False):
     """
     items = payload.get("items") if isinstance(payload.get("items"), list) else []
     combos = payload.get("combos") if isinstance(payload.get("combos"), list) else []
-    if not items and not combos:
+    rules_in = payload.get("rules") if isinstance(payload.get("rules"), list) else []
+    if not items and not combos and not rules_in:
         return {"ok": False, "error": "没有内容"}
     from_name = clean_name(payload.get("from"), "某人")
     from_id = str(payload.get("from_id") or "")[:32]
@@ -308,6 +309,31 @@ def receive_share(payload, only_inbox=False):
             pending.append({"id": iid, "name": name, "kind": "combo"})
             why = "（旧版无 PIN，只进收件箱）" if only_inbox else "与本地同名"
             log_event("share", "%s 推送的组合「%s」%s，等你决定" % (from_name, name, why))
+    if rules_in:
+        # 规则包是全局表、没有「同名」概念：无论本地有没有规则都只进收件箱，
+        # 绝不静默覆盖对方规则的既有防线（Android 接收方直接忽略此字段）。
+        import wn_rules as R
+        clean_rules, bad = [], ""
+        for i, r in enumerate(rules_in[:50], 1):
+            norm, err = R.normalize_rule(r)
+            if err:
+                bad = "第 %d 条：%s" % (i, err)
+                break
+            clean_rules.append(norm)
+        if bad:
+            dropped.append({"name": "按域名规则", "reason": bad})
+            log_event("share", "%s 推送的规则包非法，已丢弃：%s" % (from_name, bad))
+        else:
+            rname = "按域名规则（%d 条）" % len(clean_rules)
+            iid = _inbox_put({"from": from_name, "from_id": from_id,
+                              "kind": "rules", "name": rname, "rules": clean_rules,
+                              "at": time.time()})
+            if iid is None:
+                dropped.append({"name": rname, "reason": "收件箱已满"})
+                log_event("share", "收件箱已满，丢弃 %s 推送的规则包" % from_name)
+            else:
+                pending.append({"id": iid, "name": rname, "kind": "rules"})
+                log_event("share", "%s 推送了 %s，等你确认是否覆盖本机规则" % (from_name, rname))
     return {"ok": True, "accepted": accepted, "pending": pending,
             "dropped": dropped, "name": G.user_name}
 
@@ -330,6 +356,18 @@ def resolve_inbox(iid, action, new_name=None):
         G.inbox.pop(iid, None)
         log_event("share", "保留本地的「%s」，丢弃 %s 推送的版本" % (name, item["from"]))
         return {"ok": True, "action": "keep", "name": name, "kind": kind}
+    if kind == "rules":
+        if action == "rename":
+            return {"ok": False, "error": "规则包不支持另存为，请选择覆盖本机规则或保留本地"}
+        import wn_rules as R
+        try:
+            R.set_rules(item.get("rules") or [])
+        except ValueError as e:
+            return {"ok": False, "error": str(e)[:160]}
+        G.inbox.pop(iid, None)
+        log_event("share", "已用 %s 推送的规则包覆盖本机按域名规则（%d 条）"
+                  % (item["from"], len(R.get_rules())))
+        return {"ok": True, "action": "overwrite", "name": name, "kind": kind}
     if kind == "combo":
         raw = item.get("combo") or {}
         steps, dropped = P._resolve_shared_steps(raw.get("steps"))
@@ -401,7 +439,7 @@ def _post_share(ip, port, payload, timeout=6):
         return d
 
 
-async def push_to_peer(peer, item_ids, combo_ids=None):
+async def push_to_peer(peer, item_ids, combo_ids=None, include_rules=False):
     """把选中的自定义环境 / 弱网组合推给一个 peer。同步 HTTP 放线程池，别卡住事件循环。
 
     组合随环境在同一次请求里过去：同类内容在对方那边各自判同名，但整体只是一次
@@ -444,6 +482,12 @@ async def push_to_peer(peer, item_ids, combo_ids=None):
                "platform": "windows" if IS_WIN else os.name,
                "ver": SHARE_VER, "pin": normalize_pin(peer.get("pin")),
                "items": items, "combos": combos}
+    rule_count = 0
+    if include_rules:
+        import wn_rules as R
+        rules_out = R.get_rules()
+        payload["rules"] = rules_out
+        rule_count = len(rules_out)
     who = peer.get("name") or ip
     if not ip:
         return {"ok": False, "error": "对方地址为空"}
@@ -473,7 +517,8 @@ async def push_to_peer(peer, item_ids, combo_ids=None):
                       % (res.get("name") or who, d.get("name") or "",
                          d.get("reason") or "没有可用的段"))
     return {"ok": True, "to": res.get("name") or who,
-            "accepted": accepted, "pending": pending, "dropped": dropped}
+            "accepted": accepted, "pending": pending, "dropped": dropped,
+            "rules": rule_count}
 
 
 async def handle_share(reader, writer):

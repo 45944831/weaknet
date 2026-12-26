@@ -117,7 +117,7 @@ def run(ctx):
         # 一种组合 —— 三种情况都得出现在同一句提示里。
         real_push = W.push_to_peer
 
-        async def fake_push(peer, ids, cids):
+        async def fake_push(peer, ids, cids, include_rules=False):
             # 必须是协程：`push_share` 把它交给 `_run` 丢进事件循环，
             # 直接返回 dict 会得到「A coroutine object is required」
             return {"ok": True, "to": peer.get("name"), "pending": True,

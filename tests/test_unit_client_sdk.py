@@ -124,3 +124,59 @@ def test_custom_host_port(monkeypatch):
     c = CL.WeakNetClient(host="127.0.0.1", port=9999)
     c.status()
     assert op.calls[0]["url"] == "http://127.0.0.1:9999/api/status"
+
+
+def test_extended_api_methods_and_bool_guards(monkeypatch):
+    """组合/自定义场景/范围/系统代理/共享/模板方法都走正确路径与请求体。"""
+    c = CL.WeakNetClient()
+    op = _Opener()
+    monkeypatch.setattr(CL.urllib.request, "urlopen", op.urlopen)
+    assert c.combos() == {"ok": True}
+    assert c.upresets() == {"ok": True}
+    assert c.scope() == {"ok": True}
+    assert c.peers() == {"ok": True}
+    assert c.inbox() == {"ok": True}
+    assert c.share_status() == {"ok": True}
+    assert c.play_combo("cid1") == {"ok": True}
+    assert json.loads(op.calls[-1]["body"]) == {"key": "c:cid1"}
+    assert c.save_combo("x", [{"key": "4g", "seconds": 10}],
+                        trigger={"metric": "rtt_ms", "op": ">=", "threshold": 100, "action": "next"},
+                        cid="cid1") == {"ok": True}
+    sent = json.loads(op.calls[-1]["body"])
+    assert sent["id"] == "cid1" and sent["trigger"]["metric"] == "rtt_ms"
+    assert c.delete_combo("cid1") == {"ok": True}
+    assert json.loads(op.calls[-1]["body"]) == {"id": "cid1"}
+    assert c.save_user_preset("p", {"down_kbps": 100}, pid="p1") == {"ok": True}
+    assert c.delete_user_preset("p1") == {"ok": True}
+    assert c.set_scope("only", ["chrome.exe"]) == {"ok": True}
+    assert json.loads(op.calls[-1]["body"]) == {"mode": "only", "list": ["chrome.exe"]}
+    for bad in ("false", 1, None):
+        with pytest.raises(ValueError):
+            c.set_sysproxy(bad)
+    assert c.set_sysproxy(True) == {"ok": True}
+    assert c.push_share({"ip": "127.0.0.1", "pin": "1234"}, ["p1"], include_rules=True) == {"ok": True}
+    assert json.loads(op.calls[-1]["body"])["include_rules"] is True
+
+
+def test_limited_context_always_stops(monkeypatch):
+    """异常路径也必定恢复直连，不留限速给后续用例。"""
+    c = CL.WeakNetClient()
+    calls = []
+    monkeypatch.setattr(c, "set_profile", lambda p: calls.append(("profile", p)))
+    monkeypatch.setattr(c, "set_limit", lambda v: calls.append(("limit", v)))
+    monkeypatch.setattr(c, "stop", lambda: calls.append(("stop",)))
+    with pytest.raises(RuntimeError):
+        with c.limited({"down_kbps": 300}):
+            raise RuntimeError("boom")
+    assert calls == [("profile", {"down_kbps": 300}), ("limit", True), ("stop",)]
+
+
+def test_config_template_methods_share_root_truth(monkeypatch):
+    import wn_config_tpl as TPL
+    bundle = {"schema": 1, "spec_hash": TPL.CF.SPEC_HASH, "version": "x",
+              "presets": [], "combos": []}
+    c = CL.WeakNetClient()
+    monkeypatch.setattr(TPL, "export_config", lambda *_a, **_k: bundle)
+    assert c.export_config_template() == bundle
+    monkeypatch.setattr(TPL, "apply_plan", lambda plan, _url, **_k: len(plan))
+    assert c.import_config_template(bundle) == 0

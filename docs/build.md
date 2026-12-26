@@ -94,7 +94,10 @@ Android 脚本自动生成清单；其签名仍使用原有本地 keystore。
 
 本地构建不代表发布。未经授权不得提交、推送或上传包；重建前可把旧包复制到 `_tmp/` 保留恢复副本。
 
-### onedir 形态（冷启动专项）
+### onedir 形态（实验性冷启动专项，非发版形态）
+
+仅用于性能对照测量；正式发版仍是 `--onefile` 的 `WeakNet.exe`，须以
+`tools/build_manifest.py` 与 `_t_version.py` 的产物真值为准，勿把 onedir 目录当发布资产。
 
 `--onefile` 每次启动都要把 `_MEIxxxx` 解包到 `%TEMP%`，这是冷启动
 中位 2.15 s、够不到 `≤2.0 s` 目标的主因（2026-11 的 v1.1.16 实测，`tools/perf_coldstart.py` 的归因：

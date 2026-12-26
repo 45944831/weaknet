@@ -57,12 +57,12 @@ WIN_ONLY = [
 ANDROID_ONLY = [
     ("系统代理在 Android 501", "POST", "/api/sysproxy", {"enable": False}, 501, ("error",)),
     ("悬浮窗读取", "GET", "/api/float", None, 200, None),
-    ("旧路径 GET /api/share 是只读别名", "GET", "/api/share", None, 200,
-     ("share_ver", "peers")),
-    ("旧路径 POST /api/share 明确 405", "POST", "/api/share", {}, 405, None),
-    ("旧路径 /api/share/push", "POST", "/api/share/push", {"peer": "", "ids": []},
-     400, ("error",)),
-    ("旧路径 /api/share/inbox", "GET", "/api/share/inbox", None, 200, ("items",)),
+    # 控制口旧别名已下线：与共享端口 8900 的 POST /api/share 同名不同义，容易误用
+    ("旧路径 GET /api/share 已下线", "GET", "/api/share", None, 404, None),
+    ("旧路径 POST /api/share 已下线", "POST", "/api/share", {}, 404, None),
+    ("旧路径 /api/share/push 已下线", "POST", "/api/share/push", {"peer": "", "ids": []},
+     404, None),
+    ("旧路径 /api/share/inbox 已下线", "GET", "/api/share/inbox", None, 404, None),
 ]
 
 

@@ -125,6 +125,10 @@ class ShareMixin:
                                   fg="white", relief="flat", padx=14, pady=5,
                                   cursor="hand2", command=self.push_share)
         self.btn_push.pack(side="left")
+        self.share_include_rules = tk.BooleanVar(value=False)
+        tk.Checkbutton(bar2, text="附带按域名规则（仅 Windows 接收方，需其确认）",
+                       font=FONT, bg=BG, fg=MUTED, selectcolor=BG,
+                       variable=self.share_include_rules).pack(side="left", padx=(10, 0))
 
         self.share_inbox = self._share_group(win, "收到的内容（同名待处理）", 4)
         bar3 = tk.Frame(win, bg=BG)
@@ -242,7 +246,8 @@ class ShareMixin:
         self.share_inbox_list = sorted(W.G.inbox.values(), key=lambda x: x["at"])
         self.share_inbox.delete(0, "end")
         for it in self.share_inbox_list:
-            kind = "组合" if (it.get("kind") or "preset") == "combo" else "环境"
+            k = it.get("kind") or "preset"
+            kind = "规则" if k == "rules" else ("组合" if k == "combo" else "环境")
             self.share_inbox.insert(
                 "end", "[%s] %-12s 推送「%s」 · %ds前"
                 % (kind, it["from"][:12], it["name"], int(now - it["at"])))
@@ -273,6 +278,12 @@ class ShareMixin:
                   getattr(self, "btn_in_save", None)):
             if b is not None:
                 b.config(state="normal" if inbox else "disabled")
+        if inbox and getattr(self, "btn_in_over", None) is not None:
+            cur = self.share_inbox_list[inbox[0]]
+            is_rules = cur.get("kind") == "rules"
+            self.btn_in_over.config(text="覆盖本机规则" if is_rules else "覆盖本地")
+            if getattr(self, "btn_in_save", None) is not None:
+                self.btn_in_save.config(state="disabled" if is_rules else "normal")
 
     def save_share_name(self):
         nm = W.set_user_name(self.share_name.get() or "")
@@ -317,7 +328,8 @@ class ShareMixin:
                ["🔀 " + self.share_combo_list[i]["name"] for i in selc]
         self.btn_push.config(state="disabled", text="推送中…")
         try:
-            res = self._run(W.push_to_peer(peer, ids, cids))
+            res = self._run(W.push_to_peer(peer, ids, cids,
+                                           include_rules=bool(self.share_include_rules.get())))
         except Exception as e:
             res = {"ok": False, "error": str(e)[:120]}
         self.btn_push.config(text="→ 推送所选内容")
@@ -327,6 +339,8 @@ class ShareMixin:
                                        "、".join(what))
             if res.get("pending"):
                 tip += "（对方有同名内容，等他确认）"
+            if res.get("rules"):
+                tip += "（含 %d 条按域名规则，进对方收件箱）" % res["rules"]
             if res.get("dropped"):
                 names = "、".join(str(d.get("name") or "") for d in res["dropped"])
                 tip += "（对方那边收不下：%s）" % names
@@ -344,7 +358,8 @@ class ShareMixin:
         if not sel:
             return
         it = self.share_inbox_list[sel[0]]
-        kind = (it.get("kind") or "preset") == "combo"
+        ikind = it.get("kind") or "preset"
+        kind = ikind in ("combo", "rules")
         new_name = None
         if action == "rename":
             try:
@@ -365,8 +380,8 @@ class ShareMixin:
         res = W.resolve_inbox(it["id"], action, new_name)
         if res.get("ok"):
             acts = {"keep": "保留本地版本",
-                    "rename": "另存为新组合" if kind else "另存为新环境",
-                    "overwrite": "覆盖本地版本"}
+                    "rename": "另存为新组合" if ikind == "combo" else "另存为新环境",
+                    "overwrite": "覆盖本机规则" if ikind == "rules" else "覆盖本地版本"}
             self.lab_share_tip.config(text="已处理「%s%s」→ %s"
                                       % ("🔀 " if kind else "",
                                          res.get("name") or it["name"],

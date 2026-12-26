@@ -43,6 +43,7 @@ class _Widget:
         self.bindings = {}
         self.lines = []
         self.texts = []
+        self.rects = []
         self.rows = {}
         self.headings = {}
         self.columns = {}
@@ -97,12 +98,16 @@ class _Widget:
     def delete(self, *_a):
         self.lines = []
         self.texts = []
+        self.rects = []
 
     def create_line(self, *_a, **kw):
         self.lines.append(kw)
 
     def create_text(self, *_a, **kw):
         self.texts.append(kw)
+
+    def create_rectangle(self, *_a, **kw):
+        self.rects.append(kw)
 
     # Treeview
     def heading(self, col, **kw):

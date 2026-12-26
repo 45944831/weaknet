@@ -143,7 +143,7 @@ def main():
     x1id2 = [p.get("id") for p in (ups.get("items", []) if isinstance(ups, dict) else ups) if p.get("name") == "xenv1"][-1]
     res = wapi("/api/push", {"peer": PHONE_SHARE, "ids": [x1id2]})
     time.sleep(1.5)
-    inbox = D.api("/api/share/inbox")
+    inbox = D.api("/api/inbox")
     entries = inbox.get("items", inbox if isinstance(inbox, list) else [])
     kinds = [(e.get("kind"), e.get("name")) for e in entries]
     hit = [e for e in entries if e.get("name") == "xenv1"]
@@ -154,7 +154,7 @@ def main():
     if hit:
         eid = hit[0].get("id")
         # 另存
-        r = D.api("/api/share/inbox", {"id": eid, "action": "copy", "name": "xenv1-另存"})
+        r = D.api("/api/inbox/resolve", {"id": eid, "action": "copy", "name": "xenv1-另存"})
         pres = D.api("/api/presets")
         _pi = pres.get("items", []) if isinstance(pres, dict) else pres
         names = [p.get("name") for p in _pi]
@@ -162,11 +162,11 @@ def main():
         # 同名再推一次 → 覆盖
         res = wapi("/api/push", {"peer": PHONE_SHARE, "ids": [x1id2]})
         time.sleep(1.2)
-        inbox = D.api("/api/share/inbox")
+        inbox = D.api("/api/inbox")
         entries = inbox.get("items", inbox if isinstance(inbox, list) else [])
         hit2 = [e for e in entries if e.get("name") == "xenv1"]
         if hit2:
-            r = D.api("/api/share/inbox", {"id": hit2[0].get("id"), "action": "overwrite"})
+            r = D.api("/api/inbox/resolve", {"id": hit2[0].get("id"), "action": "overwrite"})
             pres = D.api("/api/presets")
             for p in (pres.get("items", []) if isinstance(pres, dict) else pres):
                 if p.get("name") == "xenv1":
@@ -178,11 +178,11 @@ def main():
         # 保留本地
         res = wapi("/api/push", {"peer": PHONE_SHARE, "ids": [x1id2]})
         time.sleep(1.2)
-        inbox = D.api("/api/share/inbox")
+        inbox = D.api("/api/inbox")
         entries = inbox.get("items", inbox if isinstance(inbox, list) else [])
         hit3 = [e for e in entries if e.get("name") == "xenv1"]
         if hit3:
-            r = D.api("/api/share/inbox", {"id": hit3[0].get("id"), "action": "keep"})
+            r = D.api("/api/inbox/resolve", {"id": hit3[0].get("id"), "action": "keep"})
             pres = D.api("/api/presets")
             for p in (pres.get("items", []) if isinstance(pres, dict) else pres):
                 if p.get("name") == "xenv1":
@@ -203,7 +203,7 @@ def main():
     combos = D.api("/api/combos")
     phone_cids = [c.get("id") for c in combos.get("items", []) if c.get("name") == "组合引自定义"]
     print("    手机端 ids=%s cids=%s" % (phone_ids, phone_cids))
-    res = D.api("/api/share/push", {"peer": PC_ID, "ids": phone_ids, "combo_ids": phone_cids}, timeout=25)
+    res = D.api("/api/push", {"peer": PC_ID, "ids": phone_ids, "combo_ids": phone_cids}, timeout=25)
     print("    手机推送回执:", json.dumps(res, ensure_ascii=False)[:220])
     time.sleep(1.0)
     inbox = wapi("/api/inbox")

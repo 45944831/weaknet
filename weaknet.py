@@ -182,7 +182,8 @@ from wn_preset import (  # noqa: F401
     delete_user_preset, find_combo, find_user_preset, get_combos,  # noqa: F401
     get_user_presets, load_combos, load_user_presets, norm_combo_steps,  # noqa: F401
     scene_name, scene_profile, share_steps, split_param_note,  # noqa: F401
-    step_seconds, step_text, upsert_combo, upsert_user_preset)  # noqa: F401
+    step_seconds, step_text, upsert_combo, upsert_user_preset,  # noqa: F401
+    cl_action_labels, cl_code_to_label, cl_label_to_code, cl_metric_labels)  # noqa: F401
 
 
 # ---- 说明文案排版（text_layout.py）的门面 re-export ----
@@ -342,8 +343,8 @@ from wn_loops import (  # noqa: F401
 # set_profile 有两类打桩需求：GUI 走 `W.set_profile`（模块属性，打 W 有效）；
 # wn_ctrl 内部的组合播放走自己的全局（打 wn_ctrl）。见 PATCHED 的归属说明。
 from wn_ctrl import (  # noqa: F401
-    _combo_runner, _sleep_step, combo_state, restart_proxy, select_combo,
-    select_scene, set_limit, set_profile, start_combo, stop_combo)
+    _combo_runner, _sleep_step, combo_state, delete_combo_and_stop, restart_proxy,
+    select_combo, select_scene, set_limit, set_profile, start_combo, stop_combo)
 
 # --------------------------------------------------------------------------
 # Web 控制台 / API

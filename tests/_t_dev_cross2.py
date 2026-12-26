@@ -93,7 +93,7 @@ def main():
     if not phone_ids or not phone_cids:
         D.rec("X-004 前置：手机端有待推内容", False, "ids=%s cids=%s" % (phone_ids, phone_cids))
     else:
-        res = D.api("/api/share/push", {"peer": PC_ID, "ids": phone_ids,
+        res = D.api("/api/push", {"peer": PC_ID, "ids": phone_ids,
                                         "combo_ids": phone_cids}, timeout=25)
         print("    推送回执:", json.dumps(res, ensure_ascii=False)[:220])
         time.sleep(1.0)

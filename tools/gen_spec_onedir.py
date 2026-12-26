@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-"""生成 onedir 形态的 PyInstaller spec（冷启动优化专项）。
+"""生成 onedir 形态的 PyInstaller spec（实验性冷启动专项，非发版形态）。
+
+状态：实验性工具，仅供性能对照测量；当前正式发版产物仍是 `--onefile` 的
+`WeakNet.exe`（见 `docs/build.md` 与 `tools/build_manifest.py`），不要拿本脚本
+生成的 onedir 目录替换发版资产，也不要把它计入发布真值。
 
 背景：`--onefile` 每次启动都要把 21.4 MB 的 `_MEIxxxx` 解包到 %TEMP%，实测冷启动
 中位 2.15 s，`≤2.0 s` 的目标只差这一步。onedir 把文件常驻在目录里，启动时不再解包。

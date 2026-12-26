@@ -612,3 +612,206 @@ def test_fetch_unpacks_only_selected_arch_and_writes_source(tmp_path, monkeypatc
     bad, why = FW.fetch(dest=out, arch="x64", sha256="0" * 64)
     assert bad is False and "sha256 不匹配" in why
     assert (out / "WinDivert.dll").read_bytes() == b"dll64"
+
+
+# ---------------------------------------------------------------- DNS 侦听与按域名规则
+
+def _qname(host):
+    out = bytearray()
+    for label in host.split("."):
+        out.append(len(label))
+        out.extend(label.encode("ascii"))
+    out.append(0)
+    return bytes(out)
+
+
+def _dns_response(host, ips, ttl=60, flags=0x8180):
+    """构造一个 DNS A 响应体（问题 + 若干 A 记录，答案名用压缩指针）。"""
+    body = bytearray(struct.pack("!HHHHHH", 0x1234, flags, 1, len(ips), 0, 0))
+    body += _qname(host) + struct.pack("!HH", 1, 1)
+    for ip in ips:
+        body += struct.pack("!HHHIH", 0xC00C, 1, 1, ttl, 4) + bytes(ip)
+    return bytes(body)
+
+
+def test_dns_parser_reads_a_records_and_compressed_names():
+    host, recs = Tun.parse_dns_a_records(_dns_response("api.example.com", [DST], ttl=120))
+    assert host == "api.example.com"
+    assert recs == [(DST, 120)]
+    # 非响应 / 带错误码 / 截断 均安全返回空
+    assert Tun.parse_dns_a_records(_dns_response("a.com", [DST], flags=0x0100)) == ("", [])
+    assert Tun.parse_dns_a_records(_dns_response("a.com", [DST], flags=0x8183)) == ("", [])
+    assert Tun.parse_dns_a_records(b"\x81\x80\x00") == ("", [])
+
+
+def test_dns_cache_ttl_and_bounds():
+    cache = Tun.DnsHostCache(clock=lambda: 10.0, max_entries=2)
+    assert cache.learn(DST, "API.Example.COM.", 1, now=10.0) is True
+    assert cache.lookup(DST, now=10.0) == "api.example.com"   # TTL 下限 5s
+    assert cache.lookup(DST, now=14.9) == "api.example.com"
+    assert cache.lookup(DST, now=15.0) == ""
+    assert cache.learn(DST, "a.com", 60, now=10.0) is True
+    assert cache.learn(bytes((1, 2, 3, 4)), "b.com", 60, now=10.0) is True
+    assert cache.learn(bytes((5, 6, 7, 8)), "c.com", 60, now=10.0) is True
+    assert cache.size(now=10.0) == 2
+    assert cache.learn(bytes((1, 2, 3, 4)), "x.com", 60, now=10.0) is True
+    assert cache.lookup(bytes((1, 2, 3, 4)), now=10.0) == "x.com"
+    assert cache.learn(b"short", "d.com", 60, now=10.0) is False
+    cache.clear()
+    assert cache.size(now=10.0) == 0 and cache.learned == 0
+
+
+def test_engine_snoops_dns_and_applies_rule_profile(monkeypatch):
+    import wn_rules
+    monkeypatch.setattr(wn_rules, "RULES", [
+        {"match": "*.example.com", "port": None,
+         "profile": dict(wn_rules.PARAM_DEFAULTS, latency_up_ms=250), "faults": {}},
+    ])
+    _set_profile(latency_up_ms=5)        # 全局 5ms，规则 250ms
+    eng = Tun.TunEngine()
+    dns = _pkt(17, _udp(sport=53, dport=54321,
+                        payload=_dns_response("api.example.com", [DST], ttl=60)),
+               src=bytes((8, 8, 8, 8)), dst=SRC)
+    eng.feed(dns, False, _addr(), now=0.0)
+    assert eng.pop_due(0.0) == [(dns, _addr())]     # DNS 响应下行无延迟
+    assert eng.stats()["dns_learned"] == 1
+
+    # 命中规则的出站包：按规则 250ms 延迟，而非全局 5ms
+    out_pkt = _pkt(6, _tcp(sport=54321, dport=443, payload=b"hello"), src=SRC, dst=DST)
+    eng.feed(out_pkt, True, _addr(True), now=1.0)
+    assert eng.pop_due(1.0) == []
+    assert len(eng.pop_due(1.251)) == 1
+    assert eng.stats()["rule_hits"] == 1
+
+    # 未命中的目标 IP 仍走全局 5ms
+    other = bytes((198, 51, 100, 7))
+    p2 = _pkt(6, _tcp(sport=54322, dport=443, payload=b"hi"), src=SRC, dst=other)
+    eng.feed(p2, True, _addr(True), now=2.0)
+    assert eng.pop_due(2.0) == []
+    assert len(eng.pop_due(2.006)) == 1
+
+
+def test_engine_rule_applies_to_udp_quic_and_faults(monkeypatch):
+    import wn_rules
+    monkeypatch.setattr(wn_rules, "RULES", [
+        {"match": "quic.example.com", "port": 443,
+         "profile": dict(wn_rules.PARAM_DEFAULTS, reject_pct=100), "faults": {}},
+    ])
+    _set_profile()
+    eng = Tun.TunEngine(rng=_Rng(0.0))
+    dns = _pkt(17, _udp(sport=53, dport=54000,
+                        payload=_dns_response("quic.example.com", [DST], ttl=60)),
+               src=bytes((8, 8, 8, 8)), dst=SRC)
+    eng.feed(dns, False, _addr(), now=0.0)
+    assert eng.pop_due(0.0) == [(dns, _addr())]
+    # UDP/QUIC 443 命中规则的拒连故障（包层无 TCP RST，直接丢包并计数）
+    quic = _pkt(17, _udp(sport=54000, dport=443, payload=b"quic"), src=SRC, dst=DST)
+    eng.feed(quic, True, _addr(True), now=1.0)
+    assert eng.pop_due(1.0) == [] and eng.stats()["dropped_fault"] == 1
+
+
+def test_engine_without_rules_keeps_global_behavior(monkeypatch):
+    import wn_rules
+    monkeypatch.setattr(wn_rules, "RULES", [])
+    _set_profile(latency_down_ms=50)
+    eng = Tun.TunEngine()
+    dns = _pkt(17, _udp(sport=53, dport=54321,
+                        payload=_dns_response("api.example.com", [DST], ttl=60)),
+               src=bytes((8, 8, 8, 8)), dst=SRC)
+    eng.feed(dns, False, _addr(), now=0.0)
+    assert eng.stats()["dns_learned"] == 0 and eng.stats()["rule_hits"] == 0
+    assert len(eng.pop_due(0.05)) == 1
+
+
+def test_dns_parser_defensive_branches():
+    """畸形 DNS 报文（越界指针 / 环路 / 空标签 / 截断）一律安全返回。"""
+    assert Tun._dns_name(b"\x00", 1, 1) == (None, None)
+    assert Tun._dns_name(b"\xc0\x00", 0, 2) == (None, None)       # 指向自身成环
+    assert Tun._dns_name(b"\xc0\x0c", 0, 2) == (None, None)       # 指针越界
+    assert Tun._dns_name(b"\x03a\x00b", 0, 5) == (None, None)     # 标签内含 NUL
+    assert Tun._dns_name(b"\x40", 0, 1) == (None, None)           # 非法标签类型
+    assert Tun._dns_name(b"\x00", 0, 1) == (None, None)           # 空域名拒绝
+    # 问题段截断 / 答案段截断 / 非 A 记录均可安全解析
+    assert Tun.parse_dns_a_records(b"\x81\x80\x00\x01\x00\x01" + b"\x00" * 10) == ("", [])
+    cname = (struct.pack("!HHHHHH", 1, 0x8180, 1, 1, 0, 0)
+             + _qname("a.com") + struct.pack("!HH", 1, 1)
+             + struct.pack("!HHHIH", 0xC00C, 5, 1, 60, 2) + b"\x00\x00")
+    assert Tun.parse_dns_a_records(cname) == ("a.com", [])
+    assert Tun.DnsHostCache(max_entries=0).learn(DST, "a.com", 60, now=0.0) is False
+
+
+def test_engine_rule_matches_inbound_and_injected_toggle(monkeypatch):
+    import wn_rules
+    monkeypatch.setattr(wn_rules, "RULES", [])
+    _set_profile()
+    eng = Tun.TunEngine()
+    eng._rule_enabled = lambda: True
+    eng._rule_match = lambda host, port: (
+        dict(wn_rules.PARAM_DEFAULTS, latency_down_ms=100)
+        if host == "in.example.com" and port == 443 else None)
+    eng._dns.learn(bytes((8, 8, 8, 8)), "in.example.com", 60, now=0.0)
+    # 下行入站包按 pkt.src 匹配规则域名
+    p = _pkt(6, _tcp(sport=443, dport=50000, payload=b"resp"),
+             src=bytes((8, 8, 8, 8)), dst=SRC)
+    eng.feed(p, False, _addr(), now=1.0)
+    assert eng.pop_due(1.0) == []
+    assert len(eng.pop_due(1.101)) == 1
+    assert eng.stats()["rule_hits"] == 1
+    # 未命中的域名不套用规则
+    q = _pkt(6, _tcp(sport=443, dport=50001, payload=b"other"),
+             src=DST, dst=SRC)
+    eng.feed(q, False, _addr(), now=2.0)
+    assert eng.pop_due(2.0) == [(q, _addr())]
+
+
+def test_engine_rule_profile_bound_per_flow_not_recomputed_mid_flow(monkeypatch):
+    """命中规则后在途流绑定首包 profile：中途改规则/删规则不影响该流，新流才用新规则。"""
+    import wn_rules
+    monkeypatch.setattr(wn_rules, "RULES", [])
+    _set_profile()                      # 全局 0 延迟
+    eng = Tun.TunEngine()
+    eng._rule_enabled = lambda: True
+    state = {"lat": 250, "on": True}
+
+    def match(host, port):
+        if state["on"] and host == "bind.example.com" and port == 443:
+            return dict(wn_rules.PARAM_DEFAULTS,
+                        latency_up_ms=state["lat"], latency_down_ms=state["lat"])
+        return None
+
+    eng._rule_match = match
+    eng._dns.learn(DST, "bind.example.com", 60, now=0.0)
+
+    # 首包命中规则 250ms → 绑定整条五元组（双向）
+    p1 = _pkt(6, _tcp(sport=50000, dport=443, payload=b"1"), src=SRC, dst=DST)
+    eng.feed(p1, True, _addr(True), now=1.0)
+    assert eng.pop_due(1.20) == []
+    assert len(eng.pop_due(1.26)) == 1
+
+    # 中途规则改成 0 且随后整条删除；同一条流后续包仍按 250ms（含反向包）
+    state["lat"] = 0
+    p2 = _pkt(6, _tcp(sport=50000, dport=443, payload=b"2"), src=SRC, dst=DST)
+    eng.feed(p2, True, _addr(True), now=2.0)
+    assert eng.pop_due(2.10) == []
+    assert len(eng.pop_due(2.251)) == 1
+
+    state["on"] = False
+    down_pkt = _pkt(6, _tcp(sport=443, dport=50000, payload=b"3"), src=DST, dst=SRC)
+    eng.feed(down_pkt, False, _addr(), now=3.0)
+    assert eng.pop_due(3.10) == []          # 反向包同样吃绑定的 250ms
+    assert len(eng.pop_due(3.251)) == 1
+
+    # 新流（新 sport）在规则删除后立即走全局直连
+    p_new = _pkt(6, _tcp(sport=50001, dport=443, payload=b"4"), src=SRC, dst=DST)
+    eng.feed(p_new, True, _addr(True), now=4.0)
+    assert eng.pop_due(4.0) == [(p_new, _addr(True))]
+
+    # 规则恢复新延迟 80ms：已绑定流不动、空闲过期后的流按新值
+    state["on"], state["lat"] = True, 80
+    p5 = _pkt(6, _tcp(sport=50000, dport=443, payload=b"5"), src=SRC, dst=DST)
+    eng.feed(p5, True, _addr(True), now=5.0)
+    assert eng.pop_due(5.05) == [] and len(eng.pop_due(5.251)) == 1
+    p6 = _pkt(6, _tcp(sport=50000, dport=443, payload=b"6"), src=SRC, dst=DST)
+    later = 10.0 + Tun.FLOW_IDLE_SEC
+    eng.feed(p6, True, _addr(True), now=later)
+    assert eng.pop_due(later + 0.08) != [] or eng.next_due() <= later + 0.081

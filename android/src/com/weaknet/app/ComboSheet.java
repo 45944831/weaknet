@@ -68,6 +68,9 @@ public class ComboSheet {
     private Spinner spTriggerOp;
     private Spinner spTriggerAction;
     private EditText etTriggerThreshold;
+    private EditText etTriggerWindow;
+    private EditText etTriggerMinSamples;
+    private EditText etTriggerCooldown;
     private LinearLayout stepBox;
     private SwipeDeleteRow openRow;   // 当前滑开着的行（同时只留一行）
     private Button btnAdd;
@@ -530,7 +533,7 @@ public class ComboSheet {
         card.addView(cbTrigger, full(0, 0, 0, 4));
         spTriggerMetric = new Spinner(a);
         spTriggerMetric.setAdapter(new ArrayAdapter<String>(a,
-                android.R.layout.simple_spinner_dropdown_item, SpecGen.CL_METRICS));
+                android.R.layout.simple_spinner_dropdown_item, MyCombos.metricLabels()));
         spTriggerMetric.setSelection(java.util.Arrays.asList(SpecGen.CL_METRICS)
                 .indexOf(oldTrig == null ? "rtt_ms" : oldTrig.metric));
         card.addView(spTriggerMetric, full(0, 0, 0, 4));
@@ -543,7 +546,7 @@ public class ComboSheet {
         card.addView(spTriggerOp, full(0, 0, 0, 4));
         spTriggerAction = new Spinner(a);
         spTriggerAction.setAdapter(new ArrayAdapter<String>(a,
-                android.R.layout.simple_spinner_dropdown_item, SpecGen.CL_ACTIONS));
+                android.R.layout.simple_spinner_dropdown_item, MyCombos.actionLabels()));
         spTriggerAction.setSelection(java.util.Arrays.asList(SpecGen.CL_ACTIONS)
                 .indexOf(oldTrig == null ? "next" : oldTrig.action));
         card.addView(spTriggerAction, full(0, 0, 0, 4));
@@ -552,6 +555,24 @@ public class ComboSheet {
         etTriggerThreshold.setHint("阈值（如 RTT 300ms）");
         etTriggerThreshold.setText(oldTrig == null ? "300" : String.valueOf(oldTrig.threshold));
         card.addView(etTriggerThreshold, full(0, 0, 0, 4));
+
+        etTriggerWindow = new EditText(a);
+        etTriggerWindow.setInputType(InputType.TYPE_CLASS_NUMBER);
+        etTriggerWindow.setHint("判定窗口(秒，1-3600)");
+        etTriggerWindow.setText(String.valueOf(oldTrig == null ? SpecGen.CL_WINDOW_SEC : oldTrig.windowSec));
+        card.addView(etTriggerWindow, full(0, 0, 0, 4));
+
+        etTriggerMinSamples = new EditText(a);
+        etTriggerMinSamples.setInputType(InputType.TYPE_CLASS_NUMBER);
+        etTriggerMinSamples.setHint("最少样本数(1-100)");
+        etTriggerMinSamples.setText(String.valueOf(oldTrig == null ? SpecGen.CL_MIN_SAMPLES : oldTrig.minSamples));
+        card.addView(etTriggerMinSamples, full(0, 0, 0, 4));
+
+        etTriggerCooldown = new EditText(a);
+        etTriggerCooldown.setInputType(InputType.TYPE_CLASS_NUMBER);
+        etTriggerCooldown.setHint("冷却秒数(0-600)");
+        etTriggerCooldown.setText(String.valueOf(oldTrig == null ? SpecGen.CL_COOLDOWN_SEC : oldTrig.cooldownSec));
+        card.addView(etTriggerCooldown, full(0, 0, 0, 4));
 
         // 控件下面直接写一句人话 + 点开细说：rtt_ms / next 这类值不解释没人看得懂。
         // 文案与组合说明窗共用 SpecGen 真值源，改 spec 即两端同步。
@@ -961,14 +982,27 @@ public class ComboSheet {
         MyCombos.Trigger trig = null;
         if (cbTrigger.isChecked()) {
             trig = new MyCombos.Trigger();
-            trig.metric = (String) spTriggerMetric.getSelectedItem();
+            trig.metric = MyCombos.metricLabelToCode((String) spTriggerMetric.getSelectedItem());
             trig.op = (String) spTriggerOp.getSelectedItem();
-            trig.action = (String) spTriggerAction.getSelectedItem();
+            trig.action = MyCombos.actionLabelToCode((String) spTriggerAction.getSelectedItem());
             trig.threshold = doubleOf(etTriggerThreshold);
             if (!MyCombos.Trigger.validThreshold(trig.threshold)) {
                 Toast.makeText(a, "闭环阈值需要是 0 到 1000000 之间的数字。", Toast.LENGTH_SHORT).show();
                 return;
             }
+            Integer win = clIntOf(etTriggerWindow);
+            Integer minS = clIntOf(etTriggerMinSamples);
+            Integer cool = clIntOf(etTriggerCooldown);
+            if (win == null || win.intValue() < 1 || win.intValue() > 3600
+                    || minS == null || minS.intValue() < 1 || minS.intValue() > 100
+                    || cool == null || cool.intValue() < 0 || cool.intValue() > 600) {
+                Toast.makeText(a, "闭环窗口需 1-3600 秒、最少样本 1-100、冷却 0-600 秒。",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            trig.windowSec = win.intValue();
+            trig.minSamples = minS.intValue();
+            trig.cooldownSec = cool.intValue();
         }
         // 编辑器是闭环规则的权威快照：replaceTrigger=true 保证取消勾选保存时
         // 真的清掉旧规则（trig=null 在老入口 save(..., null) 里是「保留已有」）。
@@ -996,6 +1030,13 @@ public class ComboSheet {
             edName.setText("");
             cbLoop.setChecked(false);
             if (cbTrigger != null) cbTrigger.setChecked(false);
+            if (etTriggerWindow != null) etTriggerWindow.setText(String.valueOf(SpecGen.CL_WINDOW_SEC));
+            if (etTriggerMinSamples != null) {
+                etTriggerMinSamples.setText(String.valueOf(SpecGen.CL_MIN_SAMPLES));
+            }
+            if (etTriggerCooldown != null) {
+                etTriggerCooldown.setText(String.valueOf(SpecGen.CL_COOLDOWN_SEC));
+            }
         } catch (Exception e) {
             // ignore
         }
@@ -1025,6 +1066,16 @@ public class ComboSheet {
             return c == null ? -1 : Double.parseDouble(c.toString().trim());
         } catch (Exception e) {
             return -1;
+        }
+    }
+
+    private Integer clIntOf(EditText e) {
+        try {
+            String s = e.getText() == null ? "" : e.getText().toString().trim();
+            if (s.length() == 0) return null;
+            return Integer.valueOf(Integer.parseInt(s));
+        } catch (Exception ex) {
+            return null;
         }
     }
 

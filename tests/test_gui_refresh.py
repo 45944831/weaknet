@@ -271,6 +271,32 @@ def test_secondary_windows_center_on_main(app):
     a.open_combo_editor()
     _assert_centered(a, a.combo_win)
     a.close_combo_editor()
+    a.open_config_tpl()
+    _assert_centered(a, a.tpl_win)
+    a.close_config_tpl()
+
+
+def test_all_secondary_windows_use_center_popup():
+    """源码契约：每个二级弹窗（含新增入口）都必须经过 center_popup 居中。
+
+    真实 Tk 用例逐条点开会随弹窗数量线性增长；这条守卫保证任何新增 Toplevel
+    要么调用 center_popup，要么显式登记为已知例外（如全屏/拖拽浮层），不会静默漏掉。
+    """
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parent.parent
+    files = list((root / "gui").glob("*.py")) + [root / "weaknet_gui.py"]
+    # 已知不走 center_popup 的 Toplevel（若有，在此登记并说明）
+    known_exempt = set()
+    found = []
+    for p in files:
+        src = p.read_text(encoding="utf-8")
+        if "tk.Toplevel(" not in src:
+            continue
+        assert "center_popup(" in src, "%s 建了 Toplevel 却没居中" % p.name
+        found.append(p.name)
+    assert {"chart.py", "comboeditor.py", "configtpl.py", "notes.py",
+            "rules.py", "scope.py", "share.py", "usb.py", "weaknet_gui.py"} <= set(found)
+    assert not known_exempt
 
 
 def test_combo_notes_centers_on_editor(app):

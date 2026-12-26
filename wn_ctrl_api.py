@@ -30,7 +30,6 @@ from wn_base import IS_WIN
 from wn_conf import (PARAM_SPECS, PIN_LEN, PRESETS,
                      SHARE_PORT, SHARE_VER, SPEC_HASH)
 from wn_scope import log_event, set_scope
-from wn_spec import default_profile
 
 G = S.G
 
@@ -206,20 +205,8 @@ async def _h_combo_delete(writer, method, body):
     if not cid:
         CH._json_err(writer, 400, "bad request")
         return
-    combo = P.find_combo(cid)
-    # 删的这支是不是「当前这支」：正在播放（combo_id）或被选中（preset_key）
-    # 都要在删除后复位，否则 preset_key 悬挂指向已删除的组合、弱网参数无限期残留。
-    active = (str(G.combo_id) == str(cid)
-              or G.preset_key == P.COMBO_KEY_PREFIX + str(cid))
-    ok = bool(combo) and P.delete_combo(cid)[0]
-    if ok:
-        if active:
-            # 与界面删除同一条路径：停播放 + 回直连（CT.set_profile 会同时把
-            # preset_key 置 direct、limit_on 置 False）
-            await CT.stop_combo()
-            await CT.set_profile(default_profile(), "direct")
-            log_event("config", "删除组合后切回直连")
-        log_event("config", "删除弱网组合：" + combo["name"])
+    # 停播 / 复位 / 记日志统一收口到 CT.delete_combo_and_stop，与 GUI 同一条路径
+    ok, _left = await CT.delete_combo_and_stop(cid)
     CH._json_ok(writer, {"ok": ok})
 
 
@@ -517,7 +504,8 @@ async def _h_push(writer, method, body):
     if not isinstance(peer, dict) or not peer.get("ip"):
         CH._json_err(writer, 400, "bad peer")
     else:
-        res = await SH.push_to_peer(peer, ids, cids)
+        res = await SH.push_to_peer(peer, ids, cids,
+                                    include_rules=bool(d.get("include_rules")))
         CH._json_ok(writer, res)
 
 

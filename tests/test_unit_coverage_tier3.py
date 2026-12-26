@@ -118,6 +118,7 @@ def _share_app(sel=(0,), mine=(), combos=(), inbox=()):
     o.share_name = _Var()
     o.share_pin = _Var()
     o.share_legacy = _Var(False)
+    o.share_include_rules = _Var(False)
     o.lab_share_tip = _Widget()
     return o
 
@@ -209,7 +210,7 @@ def test_push_share_ignores_missing_selection():
 
 
 def test_push_share_reports_pending_and_dropped(monkeypatch):
-    monkeypatch.setattr(W, "push_to_peer", lambda *a: object())
+    monkeypatch.setattr(W, "push_to_peer", lambda *a, **kw: object())
     o = _share_app(sel=(0,), mine=(0,), combos=(0,))
     o._run = lambda coro: {"ok": True, "to": "书房", "pending": True,
                            "dropped": [{"name": "收不下"}]}
@@ -220,7 +221,7 @@ def test_push_share_reports_pending_and_dropped(monkeypatch):
 
 
 def test_push_share_survives_engine_exception(monkeypatch):
-    def boom(*a):
+    def boom(*a, **kw):
         raise RuntimeError("网络炸了")
 
     monkeypatch.setattr(W, "push_to_peer", boom)

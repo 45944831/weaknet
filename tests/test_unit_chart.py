@@ -91,3 +91,64 @@ def test_chart_draw_closed_window_is_noop():
     o = C.ChartMixin.__new__(C.ChartMixin)
     o._chart_canvas = None
     o.chart_draw()  # 不应抛异常
+
+
+def test_render_svg_is_well_formed_and_escapes():
+    samples = [(100.0, 50.0), (200.0, 80.0), (150.0, 60.0)]
+    svg = C.render_svg(samples)
+    assert svg.startswith('<svg xmlns="http://www.w3.org/2000/svg"')
+    assert svg.rstrip().endswith("</svg>")
+    assert svg.count("<path") == 2
+    assert "100%" in svg  # 背景矩形象限写法，与 wn_plot 一致
+    assert "&" not in svg.replace("&amp;", "").replace("&lt;", "").replace("&gt;", "").replace("&quot;", "")
+    # 空样本不产生曲线，但仍是合法 SVG
+    empty = C.render_svg([])
+    assert "<path" not in empty and empty.endswith("</svg>")
+
+
+def test_series_marks_and_overlay_plan():
+    s = C.Series(cap=4)
+    s.push(10, 5, marks=[("step", "段1")])
+    s.push(20, 6)
+    s.push(30, 7, marks=[("trigger", "⚡ 闭环触发")])
+    s.push(40, 8)
+    assert len(s.marks) == 2
+    s.push(50, 9)
+    assert len(s.marks) == 1 and s.base_serial == 1      # 最旧 step 标记随样本裁剪
+    # 裁剪前（step 位于窗口起点、trigger 在窗内）同时产出 1 段色带与 1 条竖线
+    before = C.Series(cap=4)
+    for i, (d, u, mk) in enumerate(((10, 5, [("step", "段1")]), (20, 6, None),
+                                    (30, 7, [("trigger", "⚡ 闭环触发")]), (40, 8, None))):
+        before.push(d, u, marks=mk)
+    plan = C.overlay_plan(before.marks, before.base_serial, len(before), 640, pad=6)
+    assert len(plan["bands"]) == 1 and len(plan["markers"]) == 1
+    assert 6 <= plan["markers"][0][0] <= 634
+
+
+def test_render_svg_and_chart_sample_with_marks(monkeypatch):
+    import weaknet as W
+    samples = [(100, 50), (200, 80), (150, 60)]
+    marks = [(1, "step", "段2"), (2, "trigger", "⚡")]
+    svg = C.render_svg(samples, marks=marks, base_serial=0)
+    assert svg.count("<rect") >= 3 and "stroke-dasharray" in svg and "段2" in svg
+
+    o = C.ChartMixin.__new__(C.ChartMixin)
+    W.G.combo_id, W.G.combo_step = None, -1
+    o.chart_sample((10, 5))            # 首点只记基线
+    W.G.combo_id, W.G.combo_step = "c1", 0
+    cl_n = len(W.G.closed_loop_events)
+    o.chart_sample((20, 6))
+    W.G.combo_step = 1
+    W.G.closed_loop_events.append({"metric": "rtt_ms"})
+    o.chart_sample((30, 7))
+    kinds = [m[1] for m in o._chart_series.marks]
+    assert kinds == ["step", "step", "trigger"]   # 进入组合 + 换段 + 闭环触发
+    plan = C.overlay_plan(o._chart_series.marks, o._chart_series.base_serial,
+                          len(o._chart_series), 640)
+    assert len(plan["bands"]) == 2 and len(plan["markers"]) == 1
+    # 裸桩对象（无 _chart_last_step 属性）不因缺 G 状态而崩
+    bare = C.ChartMixin.__new__(C.ChartMixin)
+    bare.chart_sample((1, 1))
+    W.G.combo_id, W.G.combo_step = None, -1
+    while len(W.G.closed_loop_events) > cl_n:
+        W.G.closed_loop_events.pop()

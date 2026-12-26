@@ -204,6 +204,7 @@ PATCHED = [
     ("scene_profile", "build_preset_profile", "按 key 取场景参数（wn_preset）"),
     ("get_combos", "build_preset_profile", "组合列表（wn_preset）"),
     ("upsert_combo", "build_preset_profile", "新增/更新组合（wn_preset）"),
+    ("delete_combo", "build_preset_profile", "删除组合存储（wn_preset）；停播收口用例打桩验证只删存储"),
     # ---- L1 全局状态 G + 接管范围 + 事件 ----
     ("log_event", "scope_hit", "事件环写入；报告与 GUI 都读它"),
     # ---- L2 系统代理 sysproxy ----
@@ -216,6 +217,8 @@ PATCHED = [
     ("_sysproxy_takeover", "SYSPROXY_STATE_NAME", "执行接管"),
     ("_sysproxy_disable_only", "SYSPROXY_STATE_NAME", "只关不还原"),
     ("set_sysproxy", "SYSPROXY_STATE_NAME", "接管/释放入口"),
+    # ---- L3 按目标规则 ----
+    ("RULES", "normalize_rule", "规则表单例（wn_rules）；TUN 域名规则单测注入命中规则"),
     # ---- L3 数据面 ----
     ("DelayLine", "Bucket", "延迟线类；打桩替换整个类"),
     ("pipe", "Bucket", "双向转发管道"),
@@ -225,6 +228,7 @@ PATCHED = [
     ("IDLE_REAP_INTERVAL", "flap_loop", "空闲回收间隔"),
     # ---- L4 运行时控制 ----
     ("set_profile", "set_profile", "切参数档"),
+    ("stop_combo", "set_profile", "停掉组合播放（wn_ctrl）；删组合收口用例打桩验证停播顺序"),
     ("_sleep_step", "set_profile", "组合每段等待（wn_ctrl）；组合会话用例替换成立刻返回"),
     # ---- L4 设置与身份 ----
     ("_settings_file", "_settings_file", "设置文件路径"),

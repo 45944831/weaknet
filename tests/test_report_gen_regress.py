@@ -168,3 +168,47 @@ def test_summary_only_lists_types_that_happened():
     assert "| 模拟断连 | 3 |" in section
     assert "DNS 故障" not in section
     assert "| 0 |" not in section
+
+
+def test_closed_loop_timeline_not_truncated_by_recent_30():
+    """闭环触发单独成节、按发生顺序呈现，不受「最近事件 30 条」上限截断。"""
+    import report_gen as RG
+    evs = [{"t": "10:00:0%d" % i, "type": "config", "msg": "配置变更 %d" % i}
+           for i in range(40)]
+    evs.append({"t": "10:01:00", "type": "config",
+                "msg": "闭环触发：rtt_ms >= 300（实测 412）→ next"})
+    # payload 的 events 是「最新在前」；这里手动倒序模拟 status_payload 输出
+    evs = list(reversed(evs))
+    cl = RG.closed_loop_events(evs)
+    assert len(cl) == 1 and "rtt_ms" in cl[0]["msg"]
+    payload = {"events": evs, "stats": {"total": 0}}
+    text = RG.build(payload)
+    assert "### 闭环触发时间线" in text
+    assert "闭环触发：rtt_ms \\>= 300（实测 412）→ next" in text
+    # 这条闭环触发在 events 里排第 41 位（最新在前），不会出现在「最近事件（最多 30 条）」
+    recent = text.split("最近事件（最多 30 条，最新在上）：", 1)[1].split("### 闭环触发时间线", 1)[0]
+    assert "rtt_ms >= 300" not in recent
+
+
+def test_closed_loop_timeline_prefers_structured_records_and_session_filter():
+    """报告优先用快照 closed_loop_events 结构化字段（不靠中文文案），且按会话过滤。"""
+    import report_gen as RG
+    recs = [
+        {"t": "10:00:01", "session_id": 7, "metric": "jitter_ms", "op": ">=",
+         "threshold": 50, "value": 88.5, "action": "next", "samples": 4},
+        {"t": "10:00:05", "session_id": 99, "metric": "rtt_ms", "op": ">=",
+         "threshold": 300, "value": 500, "action": "stop", "samples": 6},
+        {"t": "10:00:09", "session_id": 7, "metric": "throughput_kbps", "op": "<=",
+         "threshold": 100, "value": 42, "action": "stop", "samples": 8},
+    ]
+    # 文案改掉也不影响结构化时间线（记录自带字段而非 msg）
+    payload = {"events": [], "closed_loop_events": recs, "stats": {"total": 0}}
+    text = RG.build(payload)
+    sec = text.split("### 闭环触发时间线", 1)[1]
+    assert "共 3 次" in sec and "jitter_ms" in sec and "42" in sec
+
+    # 带会话 event_base 的快照只展示本次会话触发
+    payload2 = dict(payload, session={"seq": 7, "event_base": True})
+    text2 = RG.build(payload2)
+    sec2 = text2.split("### 闭环触发时间线", 1)[1]
+    assert "jitter_ms" in sec2 and "共 2 次" in sec2 and "rtt_ms" not in sec2

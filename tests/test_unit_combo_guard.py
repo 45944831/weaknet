@@ -492,3 +492,228 @@ def test_desktop_editor_rejects_non_finite_threshold(monkeypatch):
     ed.save_combo()
     assert seen and "0 到 1000000" in seen[0][1]
     assert ed._combo_editing is None
+
+
+def test_delete_combo_and_stop_resets_active_and_direct(monkeypatch):
+    """删当前播放的组合必须停播 + 切回直连（统一收口，GUI/API 共用）。"""
+    import wn_ctrl as C
+    import wn_state as S
+    import wn_preset as P
+    cid = "del_test_combo"
+    combo = {"id": cid, "name": "待删组合", "loop": False,
+             "steps": [{"key": "4g", "minutes": 0, "seconds": 5}]}
+    monkeypatch.setattr(P, "get_combos", lambda: [combo])
+    monkeypatch.setattr(P, "find_combo", lambda c: combo if str(c) == cid else None)
+    monkeypatch.setattr(P, "delete_combo", lambda c: (True, []))
+    G = S.G
+    old_id, old_key, old_task = G.combo_id, G.preset_key, G.combo_task
+    old_stop, old_setp = C.stop_combo, C.set_profile
+    calls = []
+
+    async def fake_stop():
+        calls.append("stop")
+        G.combo_id = None
+
+    async def fake_setp(prof, key):
+        calls.append(("set", key))
+        G.preset_key = key
+
+    monkeypatch.setattr(C, "stop_combo", fake_stop)
+    monkeypatch.setattr(C, "set_profile", fake_setp)
+    try:
+        G.combo_id = cid
+        G.preset_key = P.COMBO_KEY_PREFIX + cid
+        ok, left = asyncio.run(C.delete_combo_and_stop(cid))
+        assert ok is True and left == []
+        assert calls == ["stop", ("set", "direct")]
+        # 删非当前组合不触发停播
+        calls.clear()
+        G.combo_id = "other"
+        G.preset_key = "4g"
+        ok, _ = asyncio.run(C.delete_combo_and_stop(cid))
+        assert ok is True and calls == []
+    finally:
+        G.combo_id, G.preset_key, G.combo_task = old_id, old_key, old_task
+        monkeypatch.setattr(C, "stop_combo", old_stop)
+        monkeypatch.setattr(C, "set_profile", old_setp)
+
+
+def test_trigger_new_metrics_jitter_and_throughput(monkeypatch):
+    """新增 jitter_ms / throughput_kbps 两指标：同口径、样本门槛、异常防御。"""
+    import wn_ctrl as C
+    import wn_state as S
+    import wn_conf as CF
+    assert "jitter_ms" in CF.CL_METRICS and "throughput_kbps" in CF.CL_METRICS
+    import time
+    G = S.G
+    now = time.monotonic()
+    combo = {"trigger": {"metric": "jitter_ms", "op": ">=", "threshold": 50,
+                         "action": "next", "min_samples": 3, "window_sec": 10,
+                         "cooldown_sec": 2}}
+    G.rtt_samples.clear()
+    G.rtt_samples.extend([(now, 100.0), (now, 200.0), (now, 300.0)])
+    G.combo_trigger_armed = True
+    G.combo_trigger_fired = False
+    assert C._trigger_action(combo, {}) == "next"
+    G.rtt_samples.clear()
+    G.rtt_samples.extend([(now, 100.0)] * 3)
+    G.combo_trigger_armed = True
+    G.combo_trigger_fired = False
+    assert C._trigger_action(combo, {}) is None
+
+    combo["trigger"] = {"metric": "throughput_kbps", "op": "<=", "threshold": 500,
+                        "action": "stop", "min_samples": 3, "window_sec": 10,
+                        "cooldown_sec": 2}
+    # 1s 内 10KB → 80 kbps <= 500 → stop
+    G.bytes_samples.clear()
+    G.bytes_samples.extend([(now - 1, 0), (now - 0.5, 5120), (now, 10240)])
+    G.combo_trigger_armed = True
+    G.combo_trigger_fired = False
+    assert C._trigger_action(combo, {}) == "stop"
+    # 1s 内 100KB → 800 kbps > 500 → 不触发
+    G.bytes_samples.clear()
+    G.bytes_samples.extend([(now - 1, 0), (now - 0.5, 51200), (now, 102400)])
+    G.combo_trigger_armed = True
+    G.combo_trigger_fired = False
+    assert C._trigger_action(combo, {}) is None
+    G.rtt_samples.clear()
+    G.bytes_samples.clear()
+
+
+def test_trigger_label_mapping_and_gui_advanced_fields(tmp_store, monkeypatch):
+    """中文下拉标签与代码双向映射；双端编辑器高级三项保留且可改、非法拒绝。"""
+    import wn_conf
+    import gui.comboeditor as CE
+
+    for m in wn_conf.CL_METRICS:
+        lab = W.cl_code_to_label("metric", m)
+        assert lab != m and W.cl_label_to_code("metric", lab) == m
+        assert W.cl_label_to_code("metric", m) == m      # 传原始代码兼容
+    assert W.cl_metric_labels()[0].startswith("RTT")
+    assert W.cl_action_labels()[1] == "停止 (stop)"
+    assert W.cl_label_to_code("action", "跳下一段 (next)") == "next"
+
+    class _Var:
+        def __init__(self, v):
+            self.v = v
+
+        def get(self):
+            return self.v
+
+        def set(self, v):
+            self.v = v
+
+    class _Idx:
+        def current(self):
+            return 0
+
+    class _Ed(CE.ComboEditorMixin):
+        def __init__(self):
+            self.reload_combo = lambda: None
+            self.refresh = lambda: None
+            self._combo_reset_to_new = lambda tip="": None
+
+        def scene_name(self, k):
+            return k
+
+    steps = [{"key": "4g", "minutes": 0, "seconds": 10}]
+    combo, _ = W.upsert_combo("高级闭环组合", steps, trigger={
+        "metric": "throughput_kbps", "op": "<=", "threshold": 500, "action": "stop",
+        "window_sec": 30, "min_samples": 5, "cooldown_sec": 15})
+    trig = combo["trigger"]
+    assert (trig["window_sec"], trig["min_samples"], trig["cooldown_sec"]) == (30, 5, 15)
+
+    ed = _Ed()
+    ed.combo_name = _Var(combo["name"])
+    ed.combo_loop = _Var(False)
+    ed.combo_trigger_on = _Var(True)
+    ed.combo_metric = _Var(W.cl_code_to_label("metric", trig["metric"]))
+    ed.combo_op = _Var("<=")
+    ed.combo_threshold = _Var("480")
+    ed.combo_action = _Var(W.cl_code_to_label("action", trig["action"]))
+    # 模拟编辑器界面装载高级三项（而非新建空字典丢字段）
+    ed.combo_window_sec = _Var(str(trig["window_sec"]))
+    ed.combo_min_samples = _Var(str(trig["min_samples"]))
+    ed.combo_cooldown_sec = _Var(str(trig["cooldown_sec"]))
+    ed._combo_rows = [{"keys": ["4g"], "cb": _Idx(), "mv": _Var("0"), "sv": _Var("10")}]
+    ed._combo_editing = combo["id"]
+    ed.save_combo()
+    got = P.find_combo(combo["id"])["trigger"]
+    assert (got["window_sec"], got["min_samples"], got["cooldown_sec"]) == (30, 5, 15)
+    assert got["threshold"] == 480 and got["metric"] == "throughput_kbps"
+
+    # 改高级三项 → 生效；中文标签选择映射回代码
+    ed.combo_metric.set("抖动 (jitter_ms)")
+    ed.combo_action.set("跳下一段 (next)")
+    ed.combo_window_sec.set("20")
+    ed.combo_min_samples.set("4")
+    ed.combo_cooldown_sec.set("8")
+    ed.save_combo()
+    got2 = P.find_combo(combo["id"])["trigger"]
+    assert got2["metric"] == "jitter_ms" and got2["action"] == "next"
+    assert (got2["window_sec"], got2["min_samples"], got2["cooldown_sec"]) == (20, 4, 8)
+
+    # 非法高级值拒绝保存，原规则不动
+    infos = []
+    monkeypatch.setattr(CE.messagebox, "showinfo", lambda *a, **k: infos.append(a))
+    for bad in ("3.5", "0", "9999"):
+        ed.combo_window_sec.set(bad)
+        ed.save_combo()
+    assert len(infos) == 3
+    assert P.find_combo(combo["id"])["trigger"]["window_sec"] == 20
+
+
+def test_structured_closed_loop_events_recorded_and_in_status(monkeypatch):
+    """触发写结构化环形记录并进入 status_payload；文案 msg 保持兼容旧脚本。"""
+    import time
+    import wn_ctrl as C
+    import wn_snapshot as SN
+    from wn_state import G
+    G.closed_loop_events.clear()
+    now = time.monotonic()
+    G.rtt_samples.clear()
+    G.rtt_samples.extend([(now - 0.1, 200.0), (now, 400.0), (now + 0.01, 250.0)])
+    G.combo_trigger_armed = True
+    G.combo_trigger_fired = False
+    monkeypatch.setattr("time.time", lambda: 1700000000.0)
+    combo = {"trigger": {"metric": "rtt_ms", "op": ">=", "threshold": 250, "action": "stop"}}
+    assert C._trigger_action(combo, {}) == "stop"
+    assert len(G.closed_loop_events) == 1
+    rec = G.closed_loop_events[-1]
+    assert rec["metric"] == "rtt_ms" and rec["action"] == "stop" and rec["samples"] == 3
+    snap = SN.status_payload()
+    assert snap["closed_loop_events"][-1]["metric"] == "rtt_ms"
+    # 事件流仍保留「闭环触发：」前缀供旧脚本/在线验收计数
+    assert any("闭环触发：" in e["msg"] for e in snap["events"])
+    G.closed_loop_events.clear()
+
+
+def test_down_byte_samples_fixed_cadence_throttle():
+    """字节快照按固定 200ms 节拍节流，300 点可覆盖 60s，而不是被高频写刷成零点几秒。"""
+    import wn_state as WS
+    from wn_state import G
+    G.bytes_samples.clear()
+    G.bytes_sample_last = 0.0
+    G.bytes_down = 0
+    # 模拟 1 秒内 1000 次高频写：若每次 append 会挤满 300 点且 dt 只覆盖 1s 的尾部
+    for i in range(1000):
+        G.bytes_down += 1024
+        WS.sample_down_bytes(now=10.0 + i * 0.001)
+    # 1 秒跨度、200ms 节拍 → 首点 10.0 + 5 个间隔点（10.2..11.0 在 11.0 边界上）
+    assert 4 <= len(G.bytes_samples) <= 6
+    span = G.bytes_samples[-1][0] - G.bytes_samples[0][0]
+    assert 0.8 <= span <= 1.01
+
+    # 模拟 100KB/s 恒定写 60s：首尾差 / dt ≈ 100KB/s（按 kbps = B*8/1024/s = 800 kbps）
+    G.bytes_samples.clear()
+    WS.reset_down_byte_samples()
+    G.bytes_down = 0
+    for step in range(300):
+        t = 100.0 + step * 0.2
+        G.bytes_down += 20480        # 每 0.2s 下行 20KB = 100 KB/s = 800 kbps
+        WS.sample_down_bytes(now=t)
+    pts = list(G.bytes_samples)
+    bps = (pts[-1][1] - pts[0][1]) * 8.0 / (pts[-1][0] - pts[0][0])
+    assert abs(bps - 800.0 * 1024) < 1.0      # 恒速 800 kbps，不被瞬时脉冲带偏
+    WS.reset_down_byte_samples()
+    assert len(G.bytes_samples) == 0 and G.bytes_sample_last == 0.0

@@ -236,10 +236,9 @@ public class CtrlServer implements Runnable {
                 return;
             }
             // ---- 环境共享：只读状态，便于脚本验证「手机也能被 PC 发现 / 收到推送」----
-            // 正式路径是 /api/share/status：旧版这里任意方法都回 200，而共享端口 8900 上的
-            // POST /api/share 是「提交推送」，同名不同义 —— 脚本照文档写会静默成功却什么也没推过去。
-            // GET /api/share 保留一个版本作为别名，POST 明确 405 并指向 /api/push。
-            if ("/api/share/status".equals(path) || "/api/share".equals(path)) {
+            // 控制口只认 /api/share/status；共享端口 8900 上的 POST /api/share 是
+            // 「提交推送」，同名不同义。旧别名 GET /api/share 已下线，避免脚本混淆两个端口。
+            if ("/api/share/status".equals(path)) {
                 if ("POST".equals(method)) {
                     respond(405, JSON_CT,
                             "{\"error\":\"method not allowed, use POST /api/push\"}"
@@ -279,9 +278,9 @@ public class CtrlServer implements Runnable {
                 }
                 return;
             }
-            if ("POST".equals(method) && ("/api/share/push".equals(path) || "/api/push".equals(path))) {
+            if ("POST".equals(method) && "/api/push".equals(path)) {
                 // 给脚本用：{peer: "<id>" | {ip, share} | "ip:port", ids: [...], combo_ids: [...]}
-                // /api/push 与 Windows 同名同义；/api/share/push 是旧路径，保留一个版本
+                // /api/push 与 Windows 同名同义；旧路径 /api/share/push 已下线
                 final ShareNet.Peer fp;
                 final List<String> flist;
                 final List<String> fclist;
@@ -333,7 +332,7 @@ public class CtrlServer implements Runnable {
                 });
                 return;
             }
-            if ("GET".equals(method) && ("/api/share/inbox".equals(path) || "/api/inbox".equals(path))) {
+            if ("GET".equals(method) && "/api/inbox".equals(path)) {
                 // 收件箱列表：kind 区分「环境」和「组合」，与桌面端 /api/inbox 同构
                 try {
                     JSONArray arr = new JSONArray();
@@ -360,8 +359,7 @@ public class CtrlServer implements Runnable {
                 }
                 return;
             }
-            if ("POST".equals(method) && ("/api/share/inbox".equals(path)
-                    || "/api/inbox/resolve".equals(path))) {
+            if ("POST".equals(method) && "/api/inbox/resolve".equals(path)) {
                 try {
                     JSONObject d = new JSONObject(body);
                     JSONObject r = ShareNet.resolveInbox(d.optString("id", ""),
@@ -757,7 +755,7 @@ public class CtrlServer implements Runnable {
                         .getBytes("UTF-8"));
                 return;
             }
-            // 本机身份（与 Windows /api/me 同构）：Android 端用 /api/share 也能拿到同样信息
+            // 本机身份（与 Windows /api/me 同构；共享只读状态另见 /api/share/status）
             if ("/api/me".equals(path)) {
                 if (method.equals("POST") && body != null && body.length() > 0) {
                     try {
@@ -1021,6 +1019,18 @@ public class CtrlServer implements Runnable {
             o.put("preset_key", WeakNet.I.presetKey);
             o.put("limit_on", WeakNet.I.limitOn);
             o.put("gate_open", WeakNet.I.gateOpen);
+            JSONArray clArr = new JSONArray();
+            for (WeakNet.ClosedLoopRecord r : WeakNet.I.closedLoopEventsSnapshot()) {
+                JSONObject ro = new JSONObject();
+                ro.put("t", r.t);
+                ro.put("session_id", r.sessionId > 0 ? (Object) Long.valueOf(r.sessionId)
+                        : (Object) JSONObject.NULL);
+                ro.put("metric", r.metric); ro.put("op", r.op);
+                ro.put("threshold", r.threshold); ro.put("value", r.value);
+                ro.put("action", r.action); ro.put("samples", r.samples);
+                clArr.put(ro);
+            }
+            o.put("closed_loop_events", clArr);
             JSONObject listen = new JSONObject();
             listen.put("host", proxy.host());
             listen.put("port", proxy.port());

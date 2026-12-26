@@ -24,6 +24,7 @@
 import json
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 
 from wn_conf import DEFAULT_CTRL_PORT
 
@@ -119,3 +120,101 @@ class WeakNetClient:
         if not isinstance(enable, bool):
             raise ValueError("enable 必须是 bool")
         return self._request("/api/tun", "POST", {"enable": enable})
+
+    # 组合 / 自定义场景 / 范围 / 共享（与 wn_ctrl_api 路由一一对应，不复制判定逻辑）
+    def combos(self):
+        return self._request("/api/combos")
+
+    def upresets(self):
+        return self._request("/api/upresets")
+
+    def scope(self):
+        return self._request("/api/scope")
+
+    def targets(self):
+        return self._request("/api/targets")
+
+    def peers(self):
+        return self._request("/api/peers")
+
+    def inbox(self):
+        return self._request("/api/inbox")
+
+    def share_status(self):
+        return self._request("/api/share/status")
+
+    def save_user_preset(self, name, profile, pid=None):
+        if not isinstance(profile, dict):
+            raise ValueError("profile 必须是参数字典")
+        body = {"name": str(name), "profile": dict(profile)}
+        if pid is not None:
+            body["id"] = str(pid)
+        return self._request("/api/upreset", "POST", body)
+
+    def delete_user_preset(self, pid):
+        return self._request("/api/upreset/del", "POST", {"id": str(pid)})
+
+    def save_combo(self, name, steps, loop=False, trigger=None, cid=None):
+        """保存组合；trigger=None 保留已有规则（老入口语义），显式 {} 清空规则。"""
+        if not isinstance(steps, list):
+            raise ValueError("steps 必须是数组")
+        body = {"name": str(name), "loop": bool(loop), "steps": steps}
+        if trigger is not None:
+            body["trigger"] = trigger
+        if cid is not None:
+            body["id"] = str(cid)
+        return self._request("/api/combo", "POST", body)
+
+    def delete_combo(self, cid):
+        return self._request("/api/combo/delete", "POST", {"id": str(cid)})
+
+    def play_combo(self, cid):
+        """选中并播放一支弱网组合；删当前组合会由引擎统一收口停播并回直连。"""
+        key = str(cid)
+        if not key.startswith("c:"):
+            key = "c:" + key
+        return self.select_preset(key)
+
+    def set_scope(self, mode, items=None):
+        return self._request("/api/scope", "POST",
+                             {"mode": str(mode), "list": list(items or [])})
+
+    def set_sysproxy(self, enable):
+        if not isinstance(enable, bool):
+            raise ValueError("enable 必须是 bool")
+        return self._request("/api/sysproxy", "POST", {"enable": enable})
+
+    def export_config_template(self, include_rules=False):
+        """从控制口导出配置模板（与 GUI 配置模板、CLI tools/wn_config.py 共用真源）。"""
+        import wn_config_tpl as TPL
+        return TPL.export_config(self.base, timeout=self.timeout,
+                                 include_rules=bool(include_rules))
+
+    def import_config_template(self, bundle, allow_other_spec=False):
+        """校验并下发模板；与 GUI/CLI 同一套白名单与 spec_hash 校验。"""
+        import wn_config_tpl as TPL
+        TPL.validate(bundle, allow_other_spec=bool(allow_other_spec))
+        plan = TPL.import_plan(bundle, include_rules=bool(bundle.get("rules")))
+        return TPL.apply_plan(plan, self.base, timeout=self.timeout,
+                              poster=lambda path, body: self._request(path, "POST", body))
+
+    def push_share(self, peer, item_ids=None, combo_ids=None, include_rules=False):
+        """向局域网对端推送场景/组合；include_rules 默认 False，不静默覆盖对方规则。"""
+        body = {"peer": peer, "ids": list(item_ids or []),
+                "combo_ids": list(combo_ids or [])}
+        if include_rules:
+            body["include_rules"] = True
+        return self._request("/api/push", "POST", body)
+
+    @contextmanager
+    def limited(self, profile=None, preset_key=None):
+        """上下文内开启弱网，退出（含异常）必定 stop() 恢复直连，避免 CI 遗留限速。"""
+        if preset_key is not None:
+            self.select_preset(preset_key)
+        elif profile is not None:
+            self.set_profile(profile)
+        self.set_limit(True)
+        try:
+            yield self
+        finally:
+            self.stop()

@@ -106,3 +106,31 @@ def test_push_unknown_id_is_rejected_locally(tmp_store):
                     timeout=5)
     assert res["ok"] is False
     assert "没找到" in res["error"]
+
+
+def test_share_rules_package_only_via_inbox_confirmation(tmp_store):
+    """规则包随推送进对方收件箱，必须显式覆盖才改本机规则，另存为被拒。"""
+    import wn_rules as R
+    import wn_share as SH
+    W.G.user_name = "发送方"
+    W.G.share_pin = "1234"
+    rule = {"match": "shared.example.com", "profile": {"latency_down_ms": 80}}
+    R.set_rules([rule])
+    assert len(R.get_rules()) == 1
+    # 直接以共享载荷形式接收（Android 端会忽略 rules 字段，Windows 端只进收件箱）
+    res = SH.receive_share({"from": "对端", "from_id": "peer1", "ver": 1,
+                            "items": [], "combos": [], "rules": [rule]}, only_inbox=True)
+    assert res["ok"] and len(res["pending"]) == 1
+    iid = res["pending"][0]["id"]
+    assert W.G.inbox[iid]["kind"] == "rules" and len(R.get_rules()) == 1
+    # 「另存为」拒绝，避免误当成覆盖
+    assert SH.resolve_inbox(iid, "rename", "x")["ok"] is False
+    assert iid in W.G.inbox
+    # 显式覆盖才生效
+    assert SH.resolve_inbox(iid, "overwrite")["ok"] is True
+    assert iid not in W.G.inbox and len(R.get_rules()) == 1
+    # 非法规则包进 dropped，不动本机规则
+    bad = SH.receive_share({"from": "对端", "ver": 1, "rules": [{"match": ""}]},
+                           only_inbox=True)
+    assert bad["dropped"] and not bad["pending"]
+    R.set_rules([])

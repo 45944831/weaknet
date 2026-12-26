@@ -1,5 +1,5 @@
 """Transfer stages: local write success, failure and bypass accounting."""
-from wn_state import G
+from wn_state import G, sample_down_bytes
 
 def _record_stage(ctx, direction, n, stage):
     if not n:
@@ -76,5 +76,7 @@ def _count_bytes(ctx, direction, n):
         G.bytes_up += n
     else:
         G.bytes_down += n
+        # 闭环吞吐指标：按固定节拍记带单调钟时间戳的下行累计字节点（每段开始清空）
+        sample_down_bytes()
 
 

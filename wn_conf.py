@@ -93,6 +93,8 @@ CL_COOLDOWN_SEC = int(CLOSED_LOOP_SPEC["cooldown_sec"])
 CL_METRICS = tuple(CLOSED_LOOP_SPEC["metrics"])
 CL_OPS = tuple(CLOSED_LOOP_SPEC["ops"])
 CL_ACTIONS = tuple(CLOSED_LOOP_SPEC["actions"])
+# 下行吞吐字节采样节拍（秒）：固定间隔记累计字节，防止高吞吐把 300 点挤成零点几秒
+BYTES_SAMPLE_STEP_SEC = 0.2
 
 SHARE_SPEC = SPEC["share"]
 SHARE_VER = int(SHARE_SPEC["ver"])

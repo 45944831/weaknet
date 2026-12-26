@@ -45,6 +45,44 @@ public class MyCombos {
         }
     }
 
+    /** 下拉显示标签（与桌面 wn_preset.CL_METRIC_LABELS 同文案、同 CL_METRICS 顺序） */
+    public static String[] metricLabels() {
+        String[] out = new String[SpecGen.CL_METRICS.length];
+        for (int i = 0; i < out.length; i++) out[i] = metricLabel(SpecGen.CL_METRICS[i]);
+        return out;
+    }
+
+    public static String metricLabel(String metric) {
+        if ("rtt_ms".equals(metric)) return "RTT 耗时 (rtt_ms)";
+        if ("loss_hits".equals(metric)) return "丢包次数 (loss_hits)";
+        if ("fault_count".equals(metric)) return "故障次数 (fault_count)";
+        if ("jitter_ms".equals(metric)) return "抖动 (jitter_ms)";
+        if ("throughput_kbps".equals(metric)) return "下行吞吐 (throughput_kbps)";
+        return String.valueOf(metric);
+    }
+
+    public static String metricLabelToCode(String label) {
+        for (String m : SpecGen.CL_METRICS) if (metricLabel(m).equals(label)) return m;
+        return label == null ? "" : label;   // 兼容直接传代码
+    }
+
+    public static String[] actionLabels() {
+        String[] out = new String[SpecGen.CL_ACTIONS.length];
+        for (int i = 0; i < out.length; i++) out[i] = actionLabel(SpecGen.CL_ACTIONS[i]);
+        return out;
+    }
+
+    public static String actionLabel(String action) {
+        if ("next".equals(action)) return "跳下一段 (next)";
+        if ("stop".equals(action)) return "停止 (stop)";
+        return String.valueOf(action);
+    }
+
+    public static String actionLabelToCode(String label) {
+        for (String a : SpecGen.CL_ACTIONS) if (actionLabel(a).equals(label)) return a;
+        return label == null ? "" : label;
+    }
+
     /** 闭环条件触发：满足实测阈值就跳下一段 / 停下（字段与 spec.json 的 closed_loop 对齐） */
     public static final class Trigger {
         public String metric = "rtt_ms";
@@ -118,7 +156,9 @@ public class MyCombos {
         public String text() {
             String m = "rtt_ms".equals(metric) ? "RTT"
                     : ("loss_hits".equals(metric) ? "丢包次数"
-                    : ("fault_count".equals(metric) ? "故障次数" : metric));
+                    : ("fault_count".equals(metric) ? "故障次数"
+                    : ("jitter_ms".equals(metric) ? "抖动"
+                    : ("throughput_kbps".equals(metric) ? "下行吞吐" : metric))));
             return m + " " + op + " " + threshold + " → "
                     + ("next".equals(action) ? "下一段" : "停止");
         }

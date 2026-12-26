@@ -209,3 +209,114 @@ def test_delete_all_pending_then_add_keeps_only_new(monkeypatch):
     o.rule_vars["match"].set("new.com")
     o._rules_upsert()
     assert [r["match"] for r in o._rules_pending] == ["new.com"]
+
+
+def test_rule_full_detail_lists_nondefault_params_and_faults():
+    """完整参数只读视图列全部非默认项与故障，不被面板的常用 4 项误导。"""
+    r = _rule("x.com")
+    r["profile"]["jitter_ms"] = 90
+    r["profile"]["reorder_depth"] = 3
+    r["faults"] = {"status": {"code": 503, "pct": 30}}
+    txt = RG.rule_full_detail(r)
+    assert "抖动" in txt and "90" in txt
+    assert "乱序深度" in txt and "3" in txt
+    assert "指定状态码" in txt and "503" in txt
+    # 无故障的规则不出现「连接级故障」段
+    assert "连接级故障" not in RG.rule_full_detail(_rule("y.com"))
+
+
+def test_rule_full_window_and_close_paths(monkeypatch):
+    """「查看完整参数」只读窗：选中校验、重复打开先销毁、关闭幂等。"""
+    class _W:
+        def __init__(self):
+            self.destroyed = 0
+
+        def title(self, _t):
+            pass
+
+        def configure(self, **_kw):
+            pass
+
+        def transient(self, _r):
+            pass
+
+        def protocol(self, *_a):
+            pass
+
+        def destroy(self):
+            self.destroyed += 1
+
+    class _T:
+        def __init__(self):
+            self.text = ""
+
+        def insert(self, _where, text):
+            self.text += text
+
+        def configure(self, **_kw):
+            pass
+
+        def pack(self, **_kw):
+            pass
+
+    class _L:
+        def pack(self, **_kw):
+            pass
+
+    o = _app()
+    o.root = object()
+    o.rule_full_win = None
+    o.rules_win = _W()
+    tips = []
+    o._rules_tip = lambda text, error=False: tips.append(text)
+    monkeypatch.setattr(RG.tk, "Toplevel", lambda _root: _W())
+    monkeypatch.setattr(RG.tk, "Text", lambda *_a, **_k: _T())
+    monkeypatch.setattr(RG.tk, "Label", lambda *_a, **_k: _L())
+    monkeypatch.setattr(RG, "center_popup", lambda *_a, **_k: None)
+
+    o.show_rule_full()                       # 未选中：提示后返回
+    assert tips == ["先选中一条规则，再看完整参数"]
+    o.rules_tree.selection = lambda: ("0",)
+    o._rules_pending = [_rule("x.com", down_kbps=300)]
+    o.show_rule_full()
+    assert isinstance(o.rule_full_win, _W)
+    old = o.rule_full_win
+    o.show_rule_full()                       # 重复打开先销毁旧窗
+    assert old.destroyed == 1 and o.rule_full_win is not old
+    o.close_rule_full()
+    assert o.rule_full_win is None
+    o.close_rule_full()                      # 幂等
+    win = o.rules_win
+    o.close_rules()
+    assert win.destroyed == 1 and o.rules_win is None
+
+
+def test_rules_gui_defensive_paths(monkeypatch):
+    """保存失败、坏选中项、窗口销毁异常均有提示且不影响主流程。"""
+    o = _app()
+    o.root = object()
+    o._rules_tip = lambda text, error=False: None
+    o._rules_save()                          # 无待保存改动
+    o._rules_pending = [_rule("x.com", down_kbps=100)]
+    monkeypatch.setattr(RULES, "set_rules", lambda _r: (_ for _ in ()).throw(ValueError("坏规则")))
+    o._rules_save()                          # 保存失败不清待提交列表
+    assert len(o._rules_pending) == 1
+    o.rules_tree.selection = lambda: ("bad",)
+    o._rules_delete()                        # 非法行号被忽略
+    assert len(o._rules_pending) == 1
+    o.rules_tree = None
+    o._show_pending([])                      # 无树时安全返回
+    o.rules_tree = _FakeTree()
+    o.rules_tree.selection = lambda: ("bad",)
+    o.show_rule_full()                       # 非法选中不弹窗
+    assert getattr(o, "rule_full_win", None) is None
+
+    class _BadWin:
+        def destroy(self):
+            raise RuntimeError("gone")
+    for attr in ("rule_full_win", "rules_win"):
+        setattr(o, attr, _BadWin())
+    o.close_rule_full()
+    assert o.rule_full_win is None
+    o.close_rules()
+    assert o.rules_win is None

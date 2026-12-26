@@ -59,8 +59,34 @@ public class WeakNet {
     public final AtomicLong udpDropped = new AtomicLong();
     /** 超出 MTU 收缓冲被整包丢弃的 UDP 报文数（旧实现是静默截断后照常写回） */
     public final AtomicLong udpTruncated = new AtomicLong();
+    // 下行字节采样 {单调毫秒, 累计字节}：闭环吞吐指标取窗口内首尾差折算 kbps
+    public final java.util.concurrent.ConcurrentLinkedDeque<long[]> bytesSamples =
+            new java.util.concurrent.ConcurrentLinkedDeque<long[]>();
 
     public final List<String[]> events = Collections.synchronizedList(new ArrayList<String[]>());
+    /** 闭环触发结构化记录（纯 Java 值对象，不引 org.json，CtrlServer 负责转 JSON）。 */
+    public static final class ClosedLoopRecord {
+        public final String t;
+        public final long sessionId;      // 0 表示未开启测试会话
+        public final String metric, op, action;
+        public final double threshold, value;
+        public final int samples;
+
+        ClosedLoopRecord(String t, long sessionId, String metric, String op,
+                         double threshold, double value, String action, int samples) {
+            this.t = t; this.sessionId = sessionId; this.metric = metric; this.op = op;
+            this.threshold = threshold; this.value = value; this.action = action; this.samples = samples;
+        }
+    }
+
+    public final List<ClosedLoopRecord> closedLoopEvents =
+            Collections.synchronizedList(new ArrayList<ClosedLoopRecord>());
+
+    public List<ClosedLoopRecord> closedLoopEventsSnapshot() {
+        synchronized (closedLoopEvents) {
+            return new ArrayList<ClosedLoopRecord>(closedLoopEvents);
+        }
+    }
     public final Set<Object> active = Collections.synchronizedSet(new HashSet<Object>());
 
     public long startedAt = System.currentTimeMillis();
@@ -74,7 +100,7 @@ public class WeakNet {
     // 「开启」时打一份基线，报告只读增量；同一次测试内切场景不重置。
     public volatile int testSeq = 0;          // 会话号，0 = 还没开始过测试
     public volatile long testStartedAt = 0L;   // 会话开始的墙上时间（毫秒）
-    private final TransferMetrics transfer = new TransferMetrics(bytesUp, bytesDown);
+    private final TransferMetrics transfer = new TransferMetrics(bytesUp, bytesDown, bytesSamples);
     private final SessionTracker session = new SessionTracker();
 
     public void recordBytes(boolean up, long n, String stage) { transfer.record(up, n, stage); }
@@ -101,6 +127,7 @@ public class WeakNet {
             new java.util.concurrent.ConcurrentLinkedDeque<long[]>();
     public final java.util.concurrent.ConcurrentLinkedDeque<Long> lossHits =
             new java.util.concurrent.ConcurrentLinkedDeque<Long>();
+    // 下行字节采样 {单调毫秒, 累计字节}：闭环吞吐指标取窗口内首尾差折算 kbps
     volatile long comboTriggerLastMs = 0;   // 上次触发的单调毫秒（包内可见供单测复位）
     volatile boolean comboTriggerArmed = true;
     // 显式区分「从未触发」与「刚触发、冷却中」：不能用 lastMs==0 当哨兵，
@@ -772,6 +799,7 @@ public class WeakNet {
                     // 第 1 秒就误判越阈（与桌面 _combo_runner 同口径）
                     rttSamples.clear();
                     lossHits.clear();
+                    transfer.resetByteSamples();
                     Map<String, Integer> faultBase = faultSnapshot();
                     comboTriggerArmed = true;
                     comboTriggerFired = false;
@@ -876,6 +904,31 @@ public class WeakNet {
             samples = 0;
             for (Long at : lossHits) if (at.longValue() >= since) samples++;
             value = samples;
+        } else if ("jitter_ms".equals(t.metric)) {
+            // 窗口内相邻 RTT 样本差的绝对值均值（与桌面 _trigger_value 同口径）
+            List<Long> vals = new ArrayList<Long>();
+            for (long[] s : rttSamples) if (s[0] >= since) vals.add(Long.valueOf(s[1]));
+            if (vals.size() < 2) { comboTriggerArmed = true; return 0; }
+            double sum = 0;
+            for (int i = 1; i < vals.size(); i++)
+                sum += Math.abs(vals.get(i).longValue() - vals.get(i - 1).longValue());
+            value = sum / (vals.size() - 1);
+            samples = vals.size();
+        } else if ("throughput_kbps".equals(t.metric)) {
+            // 窗口内下行字节差 / 时间差 × 8 / 1024，只在经过引擎的流量上算
+            long[] first = null, last = null;
+            int n = 0;
+            for (long[] s : bytesSamples) if (s[0] >= since) {
+                if (first == null) first = s;
+                last = s;
+                n++;
+            }
+            if (first == null || last == null || n < 2
+                    || last[0] <= first[0] || last[1] < first[1]) {
+                comboTriggerArmed = true; return 0;
+            }
+            value = (last[1] - first[1]) * 8.0 / 1024.0 / ((last[0] - first[0]) / 1000.0);
+            samples = n;
         } else {
             Map<String, Integer> nowCum = faultSnapshot();
             samples = 0;
@@ -894,6 +947,14 @@ public class WeakNet {
         comboTriggerArmed = false;
         comboTriggerFired = true;
         comboTriggerLastMs = now;
+        double rounded = Math.round(value * 10000.0) / 10000.0;
+        synchronized (closedLoopEvents) {
+            closedLoopEvents.add(new ClosedLoopRecord(
+                    new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date()),
+                    session.open ? testSeq : 0L,
+                    t.metric, t.op, t.threshold, rounded, t.action, samples));
+            while (closedLoopEvents.size() > 50) closedLoopEvents.remove(0);
+        }
         log("config", "闭环触发：" + t.metric + " " + t.op + " " + t.threshold
                 + "（实测 " + value + "）→ " + t.action);
         return "stop".equals(t.action) ? 2 : 1;

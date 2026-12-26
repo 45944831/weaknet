@@ -47,15 +47,15 @@ adb reverse tcp:8899 tcp:8899
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `*` | `/api/status` | 当前参数、开关、会话与统计快照（与 GUI 同源） |
+| `*` | `/api/status` | 当前参数、开关、会话与统计快照（与 GUI 同源）；含结构化 `closed_loop_events`（最多 50 条，字段 `t` / `mono` / `session_id` / `metric` / `op` / `threshold` / `value` / `action` / `samples`） |
 | `*` | `/api/params` | `spec.json` 派生参数规格与 `spec_hash` |
 | `*` | `/api/presets` | 内置场景列表（取 `key` 给 `/api/preset`） |
 | `*` | `/api/upresets` | 用户自定义场景 |
 | `*` | `/api/combos` | 时间轴组合列表（每项含 `steps` 与可选 `trigger`；`summary` 末尾带 `｜闭环：<规则>` 说明，与桌面同格式） |
-| `*` | `/api/share/status` | 局域网共享状态；Android 也接受旧路径 `/api/share` |
+| `*` | `/api/share/status` | 局域网共享状态（只读；共享端口 8900 的 `POST /api/share` 是提交推送，两者同名不同义） |
 | `*` | `/api/share/pin` | 局域网分享 PIN 状态（用于共享，不是控制口鉴权） |
 | `*` | `/api/peers` | 已发现的对端 |
-| `*` | `/api/inbox` | 收件箱；Android 也接受 `/api/share/inbox` |
+| `*` | `/api/inbox` | 收件箱（条目 `kind` 为 `env` / `combo` / `rules`） |
 | `*` | `/api/me` | 本机身份名 |
 | `*` | `/api/targets` | 当前接管范围 |
 | `*` | `/api/scope` | GET 查询范围，POST 更新 |
@@ -68,7 +68,7 @@ adb reverse tcp:8899 tcp:8899
 |---|---|---|
 | POST | `/api/preset` | `{"key": "<内置场景 key 或 c:<组合 id>>"}`；只选中，不替用户偷偷开启限速 |
 | POST | `/api/profile` | 自定义参数 JSON；按规格夹上限、忽略未知键，返回 `{"ok":true}` |
-| POST | `/api/combo` | `{"name","loop","steps":[{"key","minutes","seconds"}],"trigger?":{"metric":"rtt_ms|loss_hits|fault_count","op":">=|<=","threshold":300,"action":"next|stop"}}`；引用不存在的场景会 400。省略 `trigger`（或传 `null`）保留该组合已有规则；显式传入 `{}` 或非法值则清空规则（不报错），与双端编辑器「取消勾选即清空」一致 |
+| POST | `/api/combo` | `{"name","loop","steps":[{"key","minutes","seconds"}],"trigger?":{"metric":"rtt_ms|loss_hits|fault_count|jitter_ms|throughput_kbps","op":">=|<=","threshold":300,"action":"next|stop","window_sec":10,"min_samples":3,"cooldown_sec":5}}`；后三项为可选高级参数（窗口秒数 1–3600 / 最少样本 1–100 / 冷却秒数 0–600，缺省取 spec 值），GUI 编辑会原样保留。引用不存在的场景会 400。省略 `trigger`（或传 `null`）保留该组合已有规则；显式传入 `{}` 或非法值则清空规则（不报错），与双端编辑器「取消勾选即清空」一致 |
 | POST | `/api/combo/delete` | `{"id":"..."}`；删当前组合会一起停播并回直连 |
 | POST | `/api/upreset` | `{"name","profile","id?"}`；带 id 为更新，否则新建 |
 | POST | `/api/upreset/del` | `{"id":"..."}` |
@@ -77,10 +77,10 @@ adb reverse tcp:8899 tcp:8899
 | GET | `/api/tun` | Windows-only：查询整机接管状态（`ok` / `active` / `available` / `reason` / `backend` / `filter` / `stats` / `scope_note`） |
 | POST | `/api/tun` | Windows-only：`{"enable": true/false}` 开关整机接管（WinDivert 按 IP 包接管 IPv4 TCP/UDP/ICMP）。非管理员 / 缺驱动时回 `200 + ok=false` 与可执行原因，代理模式不受影响；无需任何令牌 |
 | POST | `/api/listen` | 共享监听开关参数（字段以当前端实现为准） |
-| POST | `/api/push` | 向对端推送共享载荷；Android 也接受 `/api/share/push` |
-| POST | `/api/inbox/resolve` | 处理收件箱条目；Android 也接受 `/api/share/inbox` 的 POST |
+| POST | `/api/push` | 向对端推送共享载荷：`{"peer","ids","combo_ids","include_rules?"}`；`include_rules: true` 时附带本机按域名规则，接收端**永远只进收件箱**（`kind="rules"`），须确认覆盖才会生效；Android 忽略 `include_rules` |
+| POST | `/api/inbox/resolve` | 处理收件箱条目：`{"id","action":"overwrite|keep|rename","name?"}`；`kind="rules"` 只允许 `overwrite` / `keep`，`rename` 返回 `{"ok":false,"error":...}` |
 | POST | `/api/share/name` | Android-only：修改共享身份名 |
-| POST | `/api/rules` | Windows-only：`{"rules":[{"match":"api.example.com","port":443,"profile":{"down_kbps":200},"faults":{"status":503,"rst":10,"half_open":{"pct":5,"hang_ms":60000},"slow_body":{"ms":800,"pct":50}}}]}`；任一条非法整批 400。`faults` 为连接级故障（状态码 / RST / 半开 / 慢响应体），`profile` 以全零参数为基底覆盖。规则只影响新建立的连接 |
+| POST | `/api/rules` | Windows-only：`{"rules":[{"match":"api.example.com","port":443,"profile":{"down_kbps":200},"faults":{"status":503,"rst":10,"half_open":{"pct":5,"hang_ms":60000},"slow_body":{"ms":800,"pct":50}}}]}`；任一条非法整批 400。`faults` 为连接级故障（状态码 / RST / 半开 / 慢响应体），`profile` 以全零参数为基底覆盖。代理模式规则只影响新建连接；整机接管（TUN）模式按侦听 DNS 响应得到的 IP→域名匹配，包层参数与拒连/黑洞/断连/DNS 故障生效，HTTP 级故障仍只在代理模式生效 |
 
 ### 平台差异
 
@@ -91,6 +91,7 @@ adb reverse tcp:8899 tcp:8899
 | `/api/float`、`/api/float/show` | 501 | 悬浮窗状态 / 显示 |
 | `/api/sysproxy` | 接管系统代理 | 兼容入口，具体行为以设备实现为准 |
 | `/api/rules` | 按目标主机/端口规则与连接级故障 | 无此路由（404） |
+| `/api/share`、`/api/share/push`、`/api/share/inbox` | 控制口 404（共享端口 8900 的 `POST /api/share` 另算） | 控制口 404（旧别名已下线，统一用 `/api/share/status`、`/api/push`、`/api/inbox`） |
 | `/`、`/index.html` | 返回纯文本说明（网页控制台已下线） | 无此路径 |
 
 控制口是「本机管理面」，不是公网服务。把端口映射到局域网或公网不会自动加上鉴权，反而会绕过 Host 校验的语义；不要这样做。

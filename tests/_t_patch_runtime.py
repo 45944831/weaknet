@@ -62,11 +62,32 @@ def import_aliases(tree):
     return out
 
 
+def state_aliases(tree):
+    """{本地名: 状态单例所属模块}，如 `G = S.G`（S 是 wn_state 的导入别名）。
+
+    这类局部名指向的是 `wn_state.G` 实例而不是模块，`G.combo_id = ...` 改的是
+    状态字段（合法），不能当成「给 wn_state 模块打全局补丁」误报。
+    """
+    aliases = import_aliases(tree)
+    engine = {rel[:-3] for rel in E.ENGINE_MODULES} | {"weaknet", "wn"}
+    out = {}
+    for n in ast.walk(tree):
+        if (isinstance(n, ast.Assign) and len(n.targets) == 1
+                and isinstance(n.targets[0], ast.Name)
+                and isinstance(n.value, ast.Attribute) and n.value.attr == 'G'
+                and isinstance(n.value.value, ast.Name)):
+            mod = aliases.get(n.value.value.id, n.value.value.id).replace('.py', '')
+            if mod in engine:
+                out[n.targets[0].id] = mod
+    return out
+
+
 def scan_patched():
     """测试里打桩的目标：{符号: {打桩目标模块, ...}}。
 
     符号搬到哪里，补丁就得打到哪里。这里把 `setattr(B, "IS_WIN", ...)` 里的
     `B` 经该测试文件的 import 别名解析成 `wn_base`，才能判断补丁打对没有。
+    状态单例字段以 `G.<字段>` 记名，与模块全局符号区分开。
 
     打桩目标集合从 `ENGINE_MODULES` **动态**取，不写死模块名：拆分新增
     `wn_scope.py` 时，硬编码白名单会把 `setattr(S, ...)` 静默跳过 —— 门禁照样
@@ -80,6 +101,7 @@ def scan_patched():
         except Exception:
             continue
         aliases = import_aliases(tree)
+        states = state_aliases(tree)
         for n in ast.walk(tree):
             # 直接赋值形式：`W.can_bind = lambda ...`。探针脚本大量用这种写法，
             # 只认 setattr 会把这些补丁当成「不存在」，打错模块也照样 PASS。
@@ -88,6 +110,9 @@ def scan_patched():
                 for t in tgts:
                     if not (isinstance(t, ast.Attribute)
                             and isinstance(t.value, ast.Name)):
+                        continue
+                    if t.value.id in states:
+                        found.setdefault('G.' + t.attr, set()).add(states[t.value.id])
                         continue
                     mod = aliases.get(t.value.id, t.value.id).replace('.py', '')
                     if mod in engine:
@@ -101,6 +126,9 @@ def scan_patched():
                 continue
             key = n.args[1]
             if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
+                continue
+            if owner.id in states:
+                found.setdefault('G.' + key.value, set()).add(states[owner.id])
                 continue
             mod = aliases.get(owner.id, owner.id).replace('.py', '')
             if mod not in engine:
@@ -155,6 +183,15 @@ def main():
     per_mod = {rel: eval_sources(ROOT / rel, syms) for rel in E.ENGINE_MODULES}
 
     for sym in sorted(syms):
+        if sym.startswith('G.'):
+            import wn_state as ST
+            field = sym[2:]
+            if not hasattr(ST.G, field):
+                risks.append('%s: wn_state.G 没有该字段' % sym)
+            elif 'wn_state' not in patched[sym]:
+                risks.append('%s: 状态字段打桩目标是 %s，应为 wn_state'
+                             % (sym, '、'.join(sorted(patched[sym]))))
+            continue
         home = homes.get(sym)
         targets = patched[sym]
         # 各模块里的求值点，以及它们实际查的是谁的 __dict__
@@ -167,7 +204,7 @@ def main():
         #    或者任一模块里该符号的求值来源。打到别处（比如符号在 wn_base，
         #    却去打 wn_state）一定无效，这是硬错误。
         sources = {src for srcs in sites.values() for src in srcs}
-        allowed = ({home, facade} | sources) - {''}
+        allowed = ({home, facade} | sources) - {'', None}
         stray = targets - allowed
         if stray:
             risks.append('%s: 打桩目标是 %s，但它的归属/求值来源只有 %s —— 补丁必然无效'

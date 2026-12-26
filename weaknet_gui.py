@@ -148,6 +148,7 @@ from gui.header import HeaderMixin
 from gui.presets import PresetsMixin
 from gui.comboeditor import ComboEditorMixin
 from gui.actionbar import ActionBarMixin
+from gui.configtpl import ConfigTplMixin
 # ---------------------------------------------------------------- 纯文本层已拆出
 # 说明小窗排版常量 / 参数摘要 / 格式化函数在 gui/text.py：它们不依赖 App 状态，
 # 单独成模块后可以直接跑单测（tests/test_gui_text.py），也把主文件从 3,616 行
@@ -165,7 +166,8 @@ from gui import perf as P
 import report_gen as R
 
 class App(LeftColMixin, HeaderMixin, PresetsMixin, ComboEditorMixin, ActionBarMixin,
-          NotesMixin, ScopeMixin, ShareMixin, UsbMixin, RulesMixin, ChartMixin):
+          NotesMixin, ScopeMixin, ShareMixin, UsbMixin, RulesMixin, ChartMixin,
+          ConfigTplMixin):
 
 
     def __init__(self, root, loop, ctrl_port):

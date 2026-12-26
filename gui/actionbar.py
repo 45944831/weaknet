@@ -203,6 +203,10 @@ class ActionBarMixin:
             self.close_param_note()     # 单个参数的「！」小窗同理
             self.close_combo_editor()   # 组合编辑器可能还开着（没保存的内容随之丢弃）
             self.close_shortcuts()      # 快捷键说明窗
+            # 配置模板窗（测试替身未必带这个 mixin，缺方法就跳过）
+            _close_tpl = getattr(self, "close_config_tpl", None)
+            if _close_tpl is not None:
+                _close_tpl()
             # 规则/曲线窗（测试替身未必带这两个 mixin，缺方法就跳过）
             for _closer in ("close_rules", "close_chart"):
                 _fn = getattr(self, _closer, None)

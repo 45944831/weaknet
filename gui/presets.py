@@ -174,6 +174,11 @@ class PresetsMixin:
         tk.Label(head, text="⭐ 我的场景与组合", font=FONT_B, bg=CARD,
                  fg=TEXT).pack(side="left")
 
+        # 配置模板：自定义场景与组合的导出/导入入口，跟「我的场景与组合」在一起
+        self.btn_tpl = tk.Button(head, text="📦 配置模板", font=FONT, bg=BTN2,
+                                 fg=TEXT, relief="flat", padx=10, pady=3,
+                                 cursor="hand2", command=self.open_config_tpl)
+        self.btn_tpl.pack(side="right", padx=(6, 0))
         # 环境共享：自定义场景与弱网组合在同一个窗口里共享，入口跟着这张卡片走
         self.btn_share = tk.Button(head, text="🔗 环境共享", font=FONT, bg=BTN2,
                                    fg=TEXT, relief="flat", padx=10, pady=3,

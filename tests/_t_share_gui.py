@@ -49,7 +49,7 @@ def fake_run(self, coro, *a, **k):
     return asyncio.run_coroutine_threadsafe(coro, self.loop).result(5)
 
 
-async def fake_push_to_peer(peer, item_ids, combo_ids=None):
+async def fake_push_to_peer(peer, item_ids, combo_ids=None, include_rules=False):
     PUSHED.append((list(item_ids or []), list(combo_ids or [])))
     return {"ok": True, "to": "对面小张", "accepted": ["a"], "pending": [],
             "dropped": list(DROPPED)}

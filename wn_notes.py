@@ -1,5 +1,5 @@
 """Pure scene/combo note formatting; no runtime state or persistence."""
-from wn_conf import CLOSED_LOOP_SPEC, STEP_MAX_MINUTES, STEP_MAX_SECONDS
+from wn_conf import CL_ACTIONS, CL_METRICS, CLOSED_LOOP_SPEC, STEP_MAX_MINUTES, STEP_MAX_SECONDS
 from wn_spec import COMBO_DOC, COMBO_DOC_SEP, COMBO_EXAMPLES
 
 
@@ -93,4 +93,44 @@ def step_text(st):
     if mi:
         return "%d 分" % mi
     return "%d 秒" % se
+
+
+# 闭环编辑器下拉标签：双端同一组中文文案，括号里保留代码方便对照文档。
+CL_METRIC_LABELS = {
+    "rtt_ms": "RTT 耗时 (rtt_ms)",
+    "loss_hits": "丢包次数 (loss_hits)",
+    "fault_count": "故障次数 (fault_count)",
+    "jitter_ms": "抖动 (jitter_ms)",
+    "throughput_kbps": "下行吞吐 (throughput_kbps)",
+}
+CL_ACTION_LABELS = {"next": "跳下一段 (next)", "stop": "停止 (stop)"}
+
+
+def cl_metric_labels():
+    """按 CL_METRICS 顺序返回下拉显示标签（与 Android MyCombos.metricLabels 同序）。"""
+    return [CL_METRIC_LABELS.get(m, m) for m in CL_METRICS]
+
+
+def cl_action_labels():
+    """按 CL_ACTIONS 顺序返回动作下拉显示标签。"""
+    return [CL_ACTION_LABELS.get(a, a) for a in CL_ACTIONS]
+
+
+def cl_label_to_code(kind, text):
+    """下拉标签 → 内部代码；传入原始代码（脚本/旧测试）时原样保留。"""
+    mapping = CL_METRIC_LABELS if kind == "metric" else CL_ACTION_LABELS
+    s = str(text or "")
+    if s in mapping:
+        return s
+    for code, label in mapping.items():
+        if label == s:
+            return code
+    return s
+
+
+def cl_code_to_label(kind, code):
+    """内部代码 → 下拉标签；未知值原样返回方便排查脏存档。"""
+    mapping = CL_METRIC_LABELS if kind == "metric" else CL_ACTION_LABELS
+    s = str(code or "")
+    return mapping.get(s, s)
 

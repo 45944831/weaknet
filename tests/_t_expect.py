@@ -276,6 +276,9 @@ SOURCES = {
     # API 导出真值是 wn_ctrl_api 的路由表——三者都不复制引擎判定逻辑。
     "test_unit_client_sdk.py": ["产品决策", "wn_ctrl_api.py"],
     "test_unit_api_contract_export.py": ["wn_ctrl_api.py", "现状契约"],
+    # 路由一致性门禁：平台差异（WIN_ONLY / ANDROID_ONLY）是产品决策并写入 docs/api.md，
+    # 两端路由集合由 Windows 路由表与 Android CtrlServer.java 两个独立实现互相对拍。
+    "test_unit_api_routes.py": ["跨端对拍", "产品决策", "docs/api.md"],
     # 报告 HTML/CSV：与 Markdown 同源（build 真源），转义/结构/数字一致是契约
     "test_report_export_formats.py": ["实测真值", "report_gen.py"],
     # 画像反推：预设/参数范围/类型真值来自 spec（wn_conf），只断言拟合方向与可下发性
@@ -285,7 +288,8 @@ SOURCES = {
     "test_unit_wn_plot.py": ["产品决策", "实测真值"],
     "test_unit_wn_compare.py": ["产品决策", "实测真值"],
     "test_unit_wn_config.py": ["产品决策", "spec/spec.json",
-                               "tools/wn_config.py"],
+                               "tools/wn_config.py", "wn_config_tpl.py",
+                               "gui/configtpl.py"],
     "test_unit_wn_timeline.py": ["产品决策", "实测真值"],
     "test_unit_wn_i18n.py": ["产品决策", "spec/spec.json"],
     # 多语言运行时：语言解析/查表/回退是构造数据的实测，核心译文真值在 glossary.json
@@ -364,6 +368,8 @@ MIRRORS = {
         "不会因为快照恒返回空而假绿",
     ("test_unit_engine_protocol.py", "_redact_url"):
         "产品决策：用例表是手写的输入/期望对（不读实现），锁定「查询串的值一律不出现在输出里」这条不变量",
+    ("test_unit_combo_guard.py", "cl_label_to_code"):
+        "幂等不变量：传原始代码应原样返回，证明兼容分支不多做事；正向映射由同文件上一条断言与 wn_conf.CL_METRICS 锚定",
 }
 
 # 公式镜像登记：(文件, 行号) → 依据。行号变动会失效，用来提醒重新看一遍。

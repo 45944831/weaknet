@@ -26,11 +26,11 @@
 |---|---|
 | **17 支内置场景** | 常规 / 弱网 / 极端三组，覆盖 4G、5G、弱 Wi-Fi、卫星、高丢包、高延迟、断连、黑洞、DNS 故障等 |
 | **20 项参数可调** | 上下行带宽、延迟、抖动、长尾抖动、丢包、上行/下行丢包、丢包突发、丢包间隔、乱序率/深度、卡顿、断连、黑洞、DNS 故障、拒连、周期断网等，可存成自定义场景 |
-| **时间轴组合 + 闭环触发** | 把多支场景按顺序排成一条，可循环；也可设「RTT / 丢包次数 / 故障次数」阈值，达到就自动跳下一段或停下 |
+| **时间轴组合 + 闭环触发** | 把多支场景按顺序排成一条，可循环；也可设「RTT / 丢包次数 / 故障次数 / 抖动 / 下行吞吐」阈值，达到就自动跳下一段或停下 |
 | **接管范围** | 全部接管 / 仅接管指定项 / 排除指定项（Windows 按进程名，Android 按包名） |
 | **一键接管与还原** | Windows 自动改系统代理并在退出时还原；Android 一个开关接管整机，停止即刻恢复 |
 | **整机接管 TUN（Windows，可选）** | 以管理员 + WinDivert 驱动按 IPv4 IP 包接管 TCP/UDP/ICMP（含 QUIC）；`--tun` / GUI 按钮 / `/api/tun` 开关，不开也照常用代理模式，不增加鉴权步骤 |
-| **按域名规则（Windows，高级）** | 对指定主机/端口施加不同参数与连接级故障（指定状态码 / RST / 挂起 / 慢响应），默认空规则零行为变化；GUI「诊断区 → 按域名规则」或 `/api/rules` |
+| **按域名规则（Windows，高级）** | 对指定主机/端口施加不同参数与连接级故障（指定状态码 / RST / 挂起 / 慢响应），默认空规则零行为变化；整机接管按 DNS 解析生效；GUI「诊断区 → 按域名规则」或 `/api/rules` |
 | **实时速率曲线** | GUI「诊断区 → 实时曲线」看最近 30 秒上下行，与顶栏同源；条件采样、窗口关着零开销 |
 | **USB 手机弱网** | 手机不装 App，通过 `adb reverse` + 系统代理给 USB 连接的手机施加弱网 |
 | **环境共享** | 同一局域网互推场景与组合，对方不用手抄参数 |
@@ -222,6 +222,7 @@ weaknet/
 ├── wn_loops.py         后台循环（抖动 / 空闲连接回收）
 ├── wn_proxy.py         代理入口（CONNECT 隧道 + 普通 HTTP 转发）
 ├── wn_rules.py         按目标主机/端口规则与连接级故障（/api/rules，Windows-only opt-in）
+├── wn_tun.py           Windows 整机接管（WinDivert 包层损伤 / DNS 反查域名的规则匹配）
 ├── wn_netutil.py       网络工具（TCP_NODELAY / GC / 端口顺延）
 ├── wn_identity.py      设置与身份（用户名 / PIN / 分享节流）
 ├── wn_snapshot.py      状态快照（GUI /api/status 同源）
@@ -229,18 +230,23 @@ weaknet/
 ├── wn_share.py         局域网共享与发现
 ├── wn_ctrl_api.py      控制口路由（_route + _h_* 处理函数）
 ├── wn_serve.py         入口 serve / main（CLI）
+├── wn_config_tpl.py    配置模板导出/导入根模块真源（GUI 与 tools/wn_config.py 共用）
+├── wn_client.py        CI/脚本用 Python SDK（无鉴权、标准库）
 ├── weaknet_gui.py      Windows GUI 主窗口（tkinter）与 App 多继承装配
 ├── gui/                GUI 视图层包：各面板 Mixin + 主题/文本/视图模型/快捷键/帧统计
-│                       （面板 actionbar·comboeditor·header·leftcol·notes·presets·scope·share·usb；
-│                        底座 theme·text·state·keys·perf）
+│                       （面板 actionbar·chart·comboeditor·configtpl·header·leftcol·notes·
+│                        presets·rules·scope·share·usb；底座 theme·text·state·keys·perf）
 ├── usb_phone.py        USB 手机弱网（adb reverse / 系统代理 / 拔线守护）
 ├── usb_transport.py    USB 传输层（adb 定位与调用）
 ├── usb_journal.py      USB 接管记录（owner 记录）
 ├── report_gen.py       测试报告生成（纯函数：状态快照 → Markdown / HTML / CSV）
+├── text_layout.py      Android 文案排版纯函数（与 Java NoteWrapTest 双端金样对拍）
+├── i18n_runtime.py     多语言运行时（读 i18n/glossary.json，缺词回退中文）
 ├── update_check.py     GitHub 新版本检查（后台线程 + 跳转域名白名单）
 ├── version.py          版本号唯一真值（VERSION / BUILD）
 ├── product_manifest.py 产品输入清单（构建指纹）
 ├── spec/spec.json      数据规格（参数 / 场景 / 组合规则）唯一真源；界面文案不在此列
+├── i18n/glossary.json  多语言术语表（英文界面单一真源）
 ├── tests/              pytest 用例（test_*.py）+ 历史回归脚本（_t_*.py）
 ├── tools/              性能采样、iperf3 真值、冷启动、限速校验服务端等工具脚本
 ├── packaging/          正式打包用 PyInstaller spec（入库）
@@ -258,7 +264,7 @@ weaknet/
 登记后在离线环境执行。`integration` 用例起本机真实 socket，但仍在单机内。
 
 > **API 契约的覆盖范围**：`python tests/_t_api_parity.py` 默认只跑 Windows 侧（进程内隔离服务，
-> 无需设备）；Android-only 6 项（`/api/float` 读取、旧路径 `/api/share*` 别名等）只在传
+> 无需设备）；Android-only 6 项（`/api/float` 读取、旧控制口别名 404 等）只在传
 > `--android` 时执行。Android 侧契约需在真机连接后先 `adb forward tcp:18899 tcp:8899`，
 > 再本地运行 `python tests/_t_api_parity.py --android http://127.0.0.1:18899`；CI 不覆盖 Android-only 项。
 
@@ -266,16 +272,11 @@ weaknet/
 （iperf3 外部真值）、adb 写全局代理与部分 ROM 的拒绝路径。这些没有可注入替身，CI 绿灯
 不能替代真机回归，也不代表限速精度已达标。
 
-v1.1.29 实测：pytest 全量 **1460 通过 / 2 跳过 / 24 选测跳过**，覆盖率 **93%**（92.56%）；Java 纯 JDK **31 套**全过；
-版本一致性 **18/18**（含产物新鲜度）、期望来源 **111 模块 / 3178 断言 / 22 镜像**、变异 **102/112 = 91.1%**；
-真实客户端穿代理 **6/6**（curl + Edge headless）；发版后联网验收 A **25/25**、strict **26/26**。
-真机七相位参数采集 **50/50** 跑在 v1.1.28 APK（指纹 `2fa4c917…`）上，v1.1.29 APK 重打后未重跑真机。
-各历史版本的实测数字、产物指纹与已修缺陷清单见[验证记录](docs/verification.md)。
-
-v1.1.30 实测：真机七相位 **50/50**（APK 指纹 `e4126c9d…`，与磁盘包逐字节一致）、
-跨端行为语义对拍 **17/17**、双版本行为对照 **23/23**、真实客户端穿代理 **5/5**、
-产物版本真值 **18/18**；本轮修复 v1.1.29 复审的 11 项缺陷并用真实包体复测。详情见
-[验证记录 v1.1.30 段](docs/verification.md#v1130本地包体复测--2026-12-15-复审缺陷修复--测试深度补强)。
+当前工作区（领先 v1.1.32 的未发布段）实测：pytest 全量 **1885 通过 / 2 跳过 / 24 选测跳过**、覆盖率 **94%**（门槛 94）；
+Java 纯 JDK **34 套**全过；版本一致性 **18/18**（含产物新鲜度）、期望来源 **139 模块 / 4370 断言 / 23 镜像**、
+双端规格 **25/0**、API 契约 **12/0**、artifact 层 **6/6**、release 离线 **14/0**、
+变异 **104/112 = 92.9%**（2026-12-24 基线）。已发版 v1.1.32 的发布资产指纹与真机七相位 **50/50**、
+跨端行为语义对拍 **17/17**、双版本行为对照 **23/23** 等历史实测见[验证记录](docs/verification.md)。
 
 已知限制：
 
@@ -305,14 +306,14 @@ v1.1.30 实测：真机七相位 **50/50**（APK 指纹 `e4126c9d…`，与磁�
 - [更新记录](CHANGELOG.md)：当前版本与最近发行版的用户可见变化
 - [构建与测试](docs/build.md)：两端构建、版本号约束、pytest 回归
 - [精度声明](docs/precision.md)：模拟层次、各参数真实语义、已知偏差与校准方法
-- [验证记录](docs/verification.md)：v1.1.0 – v1.1.29 实测与已修缺陷
+- [验证记录](docs/verification.md)：v1.1.0 – v1.1.32 与未发布段实测、已修缺陷
 - [测试入口](docs/testing.md)：分层测试怎么跑、真机脚本选哪个、历史脚本约定
 - [引擎架构与职责地图](docs/architecture.md)：29 个引擎模块 / 31 个职责块的边界、依赖方向、模块别名，以及拆分要付的门禁与打桩成本
 - [操作序列矩阵](docs/op-matrix.md)：12 个有副作用操作的共享资源与两两组合结论
 - [资源所有权四问](docs/ownership.md)：系统代理 / ADB 映射 / TUN 路由 / 监听端口的所有权判定
 - [平台默认值清单](docs/platform-defaults.md)：Android SDK / HTTP / DNS 不显式设置时的真实默认值，以及被默认值坑到的 9 处
 - [测试期望的来源](docs/test-truth.md)：全绿 ≠ 正确 —— 哪些期望是从实现抄来的，以及每条期望由谁保证
-- [变异测试](docs/mutation.md)：把实现改坏 112 次，测试抓住 102 次；剩下 10 个为什么可以放过
+- [变异测试](docs/mutation.md)：把实现改坏 112 次，最近一次抓住 104 次；剩下 8 个为什么可以放过
 - [崩溃一致性](docs/crash.md)：进程在写注册表途中被杀，原配置会不会永久丢失
 
 问题与建议请提 [Issue](https://github.com/45944831/weaknet/issues)。

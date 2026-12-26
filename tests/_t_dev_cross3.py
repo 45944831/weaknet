@@ -88,7 +88,7 @@ def main():
              ("172.16.3.82", 18899))
     s.close()
     time.sleep(1.0)
-    res = D.api("/api/share/push", {"peer": PC_ID, "ids": phone_ids,
+    res = D.api("/api/push", {"peer": PC_ID, "ids": phone_ids,
                                     "combo_ids": phone_cids}, timeout=25)
     print("    回执:", json.dumps(res, ensure_ascii=False)[:200])
     time.sleep(1.2)

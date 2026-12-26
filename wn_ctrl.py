@@ -157,6 +157,24 @@ def _trigger_value(metric, fault_base, now, window):
         n = sum(max(0, int(G.fault_cum.get(k, 0)) - int(fault_base.get(k, 0)))
                 for k in ("disconnect", "dns", "timeout", "reject", "flap"))
         return n, n
+    if metric == "jitter_ms":
+        # 窗口内相邻 RTT 样本差的绝对值均值（与 RTT 同源，至少 2 个样本）
+        vals = [v for ts, v in G.rtt_samples if now - ts <= window]
+        if len(vals) < 2:
+            return None, 0
+        diffs = [abs(vals[i] - vals[i - 1]) for i in range(1, len(vals))]
+        return sum(diffs) / len(diffs), len(vals)
+    if metric == "throughput_kbps":
+        # 窗口内下行字节差 / 时间差 × 8 / 1024，只在经过引擎的流量上算
+        pts = [(ts, b) for ts, b in G.bytes_samples if now - ts <= window]
+        if len(pts) < 2:
+            return None, 0
+        t0, b0 = pts[0]
+        t1, b1 = pts[-1]
+        dt = t1 - t0
+        if dt <= 0 or b1 < b0:
+            return None, 0
+        return (b1 - b0) * 8.0 / 1024.0 / dt, len(pts)
     return None, 0
 
 
@@ -205,6 +223,13 @@ def _trigger_action(combo, fault_base):
     G.combo_trigger_armed = False
     G.combo_trigger_fired = True
     G.combo_trigger_last = now
+    G.closed_loop_events.append({
+        "t": time.strftime("%H:%M:%S"),
+        "mono": now,
+        "session_id": G.test_seq if G.test_open else None,
+        "metric": metric, "op": op, "threshold": threshold,
+        "value": round(value, 4), "action": action, "samples": samples,
+    })
     log_event("config", "闭环触发：%s %s %s（实测 %s）→ %s"
               % (metric, op, threshold, value, action))
     return action
@@ -242,6 +267,7 @@ async def _combo_runner(combo):
                 # 就会被判越阈（例如「4G 弱网 → 5G 正常，仍慢就停止」直接停在新段开头）
                 G.rtt_samples.clear()
                 G.loss_hits.clear()
+                S.reset_down_byte_samples()
                 fault_base = dict(G.fault_cum)
                 G.combo_trigger_armed = True
                 G.combo_trigger_fired = False
@@ -346,6 +372,29 @@ async def select_combo(cid):
         return False
     await start_combo(combo["id"])
     return True
+
+
+async def delete_combo_and_stop(cid):
+    """删除一支组合，并在它是当前播放 / 选中项时一并停播、切回直连。
+
+    把「删当前播放的组合」收口到引擎侧统一约定（docs/op-matrix.md 遗留 #1）：
+    控制口、GUI、以及未来新增的共享导入覆盖入口都走这一个函数，不再各自
+    判断 active、各自 stop_combo，避免漏停导致 preset_key 悬挂指向已删组合、
+    弱网参数无限期残留。返回 (是否删掉, 剩余列表)。
+    """
+    cid = str(cid)
+    combo = P.find_combo(cid)
+    active = (str(G.combo_id) == cid
+              or G.preset_key == P.COMBO_KEY_PREFIX + cid)
+    ok, left = P.delete_combo(cid) if combo else (False, P.get_combos())
+    if ok:
+        if active:
+            # set_profile 会把 preset_key 置 direct、limit_on 置 False
+            await stop_combo()
+            await set_profile(default_profile(), "direct")
+            log_event("config", "删除组合后切回直连")
+        log_event("config", "删除弱网组合：" + combo["name"])
+    return ok, left
 
 
 async def stop_combo():

@@ -8,7 +8,13 @@ import java.util.concurrent.atomic.AtomicLong;
 final class TransferMetrics {
     private final Map<String, Map<String, Long>> stages = new LinkedHashMap<String, Map<String, Long>>();
     private final AtomicLong up, down;
-    TransferMetrics(AtomicLong up, AtomicLong down) { this.up = up; this.down = down; }
+    private final java.util.concurrent.ConcurrentLinkedDeque<long[]> bytesSamples;
+    static final long BYTE_SAMPLE_STEP_MS = 200L;
+    private long bytesSampleLastMs = -1L;
+    TransferMetrics(AtomicLong up, AtomicLong down,
+                    java.util.concurrent.ConcurrentLinkedDeque<long[]> bytesSamples) {
+        this.up = up; this.down = down; this.bytesSamples = bytesSamples;
+    }
 
     synchronized void record(boolean upward, long n, String stage) {
         if (n <= 0) return;
@@ -19,9 +25,25 @@ final class TransferMetrics {
         counts.put(dir, Long.valueOf((old == null ? 0 : old.longValue()) + n));
     }
     synchronized void written(boolean upward, long n) {
+        writtenAt(upward, n, MonoClock.millis());
+    }
+
+    /** 固定 200ms 节拍记录累计下行字节：避免高吞吐把 300 点挤成零点几秒。 */
+    synchronized void writtenAt(boolean upward, long n, long nowMs) {
         if (n <= 0) return;
         record(upward, n, "write_succeeded");
-        (upward ? up : down).addAndGet(n);
+        long total = (upward ? up : down).addAndGet(n);
+        if (!upward && bytesSamples != null
+                && (bytesSampleLastMs < 0 || nowMs - bytesSampleLastMs >= BYTE_SAMPLE_STEP_MS)) {
+            bytesSampleLastMs = nowMs;
+            bytesSamples.addLast(new long[]{nowMs, total});
+            while (bytesSamples.size() > 300) bytesSamples.pollFirst();
+        }
+    }
+
+    synchronized void resetByteSamples() {
+        if (bytesSamples != null) bytesSamples.clear();
+        bytesSampleLastMs = -1L;
     }
     synchronized Snapshot capture() {
         Map<String, Map<String, Long>> out = new LinkedHashMap<String, Map<String, Long>>();

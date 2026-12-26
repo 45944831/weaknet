@@ -40,8 +40,9 @@ from wn_state import G
 
 
 from wn_notes import (  # noqa: F401
-    closed_loop_parts, combo_doc_parts, split_param_note, _split_sentences,
-    step_seconds, step_text)
+    CL_ACTION_LABELS, CL_METRIC_LABELS, cl_action_labels, cl_code_to_label,
+    cl_label_to_code, cl_metric_labels, closed_loop_parts, combo_doc_parts,
+    split_param_note, _split_sentences, step_seconds, step_text)
 
 
 def build_preset_profile(key):
@@ -469,7 +470,8 @@ def combo_trigger_text(combo):
     if not t:
         return ""
     metric = {"rtt_ms": "RTT", "loss_hits": "丢包次数",
-              "fault_count": "故障次数"}.get(t.get("metric"), t.get("metric"))
+              "fault_count": "故障次数", "jitter_ms": "抖动",
+              "throughput_kbps": "下行吞吐"}.get(t.get("metric"), t.get("metric"))
     return "%s %s %s → %s" % (metric, t.get("op"), t.get("threshold"),
                               "下一段" if t.get("action") == "next" else "停止")
 

@@ -686,7 +686,7 @@
     "max_shared_steps": 5
   },
   "closed_loop": {
-    "metrics": ["rtt_ms", "loss_hits", "fault_count"],
+    "metrics": ["rtt_ms", "loss_hits", "fault_count", "jitter_ms", "throughput_kbps"],
     "ops": [">=", "<="],
     "actions": ["next", "stop"],
     "window_sec": 10,
@@ -695,7 +695,8 @@
     "intro": "闭环触发让组合播放按实测结果自动反应：满足阈值就切到下一段或直接停下，不必一直盯着界面手动换场景。",
     "tips": [
       "RTT 取窗口内实测耗时的中位数（Windows = 请求头写出到响应头可读，Android = 上游建连完成）；至少 3 个样本才判定，避免单个请求把整段带偏。",
-      "丢包命中数与故障次数取当前段的实测增量；触发后有冷却时间，不会在同一段里反复跳段。"
+      "丢包命中数与故障次数取当前段的实测增量；触发后有冷却时间，不会在同一段里反复跳段。",
+      "抖动（jitter_ms）取窗口内相邻 RTT 样本差的绝对值均值，与 RTT 同源：至少 2 个 RTT 样本才能算出，且窗口内 RTT 样本数仍需达到 min_samples（默认 3 个）才判定。吞吐（throughput_kbps）按固定间隔（约 200ms 一次）记录累计下行字节，取窗口内首尾差折算 kbps，只统计经过弱网引擎的流量。"
     ]
   }
 }
