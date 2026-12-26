@@ -9,8 +9,8 @@
 ------------------
 `test_device_api.py` 验证的是**手机 App 的控制接口**（adb forward 到 8899 再发
 HTTP）；这里验证的是**电脑侧把手机流量接进代理**的那条链路（`usb_phone.py`：
-adb reverse + 写 `settings put global http_proxy` + 拔线守护）。两者失败原因
-完全不同，混在一个文件里排查时看不出是哪一头坏了。
+adb reverse + 写 `settings put global http_proxy` + 端口守护，守护不覆盖物理拔线）。
+两者失败原因完全不同，混在一个文件里排查时看不出是哪一头坏了。
 
 本机这台 ROM 的已知限制
 ----------------------
@@ -20,8 +20,10 @@ adb reverse + 写 `settings put global http_proxy` + 拔线守护）。两者失
 
     **无论成败，手机都不能被留在半配置状态。**
 
-即：失败必须说明卡在哪一阶段、为什么；这一次建的端口映射必须撤掉；
-`http_proxy` 必须与接管前语义一致（`''` / `null` / `:0` 都算「没有代理」，
+即：失败必须说明卡在哪一阶段、为什么，并把已建的端口映射撤掉；在允许写
+`global http_proxy` 的 ROM 上 `connect()` 会真正成功，此时 reverse 必须存在且代理已
+指向本机端口，`disconnect()` 后两者都须还原。`http_proxy` 必须与接管前语义一致
+（`''` / `null` / `:0` 都算「没有代理」，
 见 `_proxy_equivalent`）。这条不变量在任何 ROM 上都成立，也正好是
 「接管失败后手机上不了网」这类事故的防线。
 
@@ -110,15 +112,22 @@ def test_connect_never_leaves_half_configured_state(dev):
             # 失败必须可解释：只说「失败了」，用户既不知道原因也不知道怎么修
             assert res.get("stage"), "没说卡在哪一阶段：%r" % (res,)
             assert res.get("msg"), "没给人能看懂的原因：%r" % (res,)
-        # 无论成败，这一次建的映射都不能留
+        # 失败（如 ROM 拒写 global http_proxy）必须回滚本次 reverse；成功接管则要
+        # 保留 reverse（否则手机根本没走代理），交给 finally 的 disconnect 撤掉。
         pairs = up.reverse_pairs(adb, serial)
-        assert up._reverse_of(pairs, port) is None, \
-            "接管结束后仍留着 tcp:%d 的映射：%r" % (port, pairs)
+        if res.get("ok"):
+            assert up.read_proxy(adb, serial).get("http_proxy") == "127.0.0.1:%d" % port
+            assert up._reverse_of(pairs, port) is not None
+        else:
+            assert up._reverse_of(pairs, port) is None, \
+                "失败后仍留着 tcp:%d 的映射：%r" % (port, pairs)
     finally:
         up.disconnect(adb, serial, port)
     after = up.read_proxy(adb, serial)
     assert _proxy_equivalent(after, before), \
         "代理设置没被还原：%r → %r" % (before, after)
+    assert up._reverse_of(up.reverse_pairs(adb, serial), port) is None, \
+        "disconnect 后仍残留 tcp:%d 映射" % port
 
 
 def test_disconnect_without_takeover_is_a_noop(dev):
@@ -132,7 +141,11 @@ def test_disconnect_without_takeover_is_a_noop(dev):
 
 
 def test_watch_daemon_can_be_started_and_stopped(dev):
-    """拔线守护：装上能起、收得掉。装不上只影响「拔线后自愈」，不该报错。"""
+    """端口守护：装上能起、收得掉。装不上只影响「USB 仍连接时映射消失的自愈」，不该报错。
+
+    注意物理拔线不在守护范围内（真机实测守护随 adbd 进程组一起被结束），
+    那条边界由 `docs/device-test-plan.md` 的 D13 记录，不在这里断言。
+    """
     adb, serial = dev
     res = up.start_watch(adb, serial, _free_port(), prev="")
     try:

@@ -97,3 +97,69 @@ def test_status_swallows_adb_errors(fake):
 
 def test_status_without_device_returns_defaults(fake):
     assert up.status("adb", "", 1) == {"reverse": False, "proxy": "", "owned": False}
+
+
+def test_watch_scope_is_documented_and_gui_never_promises_unplug_self_heal():
+    """真机 D13 证明物理拔线不覆盖：源码注释、GUI 日志与用户文档必须如实写。
+
+    这是「提示文案与实现限制的一致性门禁」。以前 GUI 日志承诺「拔线后手机自动
+    恢复直连」、guide.md 写「拔 USB 线也安全」，实测都是错的（守护随 adbd 的
+    cgroup 在传输断开时被一并结束，43 秒离线期间手机代理一直没清）。
+    """
+    import inspect
+    from pathlib import Path
+
+    up_file = Path(inspect.getfile(up)).resolve()
+    root = up_file.parent
+    src = up_file.read_text(encoding="utf-8")
+    assert "物理拔线不覆盖" in src, "usb_phone 源码必须写明守护不覆盖物理拔线"
+    assert "cgroup" in src, "必须留下 adbd cgroup 这个根因说明，避免后人改回错误结论"
+
+    gui = (root / "gui" / "usb.py").read_text(encoding="utf-8")
+    assert "拔线后手机自动恢复直连" not in gui, "GUI 不得再承诺拔线自愈"
+    assert "物理拔线不在守护范围内" in gui, "接管成功后的日志必须提醒拔线风险"
+
+    guide = (root / "docs" / "guide.md").read_text(encoding="utf-8")
+    assert "物理拔线不覆盖" in guide
+    assert "拔 USB 线也安全" not in guide
+
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    assert "物理拔线不在守护范围内" in readme
+
+
+def test_gui_keeps_unplug_warning_visible_while_takeover_is_on():
+    """用户选定的缓解方案：接管期间界面常驻拔线警告（独立标签，不被状态行覆盖）。"""
+    import inspect
+    from pathlib import Path
+
+    gui_file = Path(inspect.getfile(up)).resolve().parent / "gui" / "usb.py"
+    g = gui_file.read_text(encoding="utf-8")
+    assert "UNPLUG_WARN_TEXT" in g, "警告文案必须是模块级常量，界面与测试共用一份"
+    assert "usb_unplug_warn" in g, "警告必须是独立标签，不能塞进会被刷新覆盖的状态行"
+    assert "拔线前请先点「断开」" in g
+    assert "self._usb_sync_warn()" in g, "按钮同步时必须跟着刷新警告"
+
+
+def test_usb_sync_warn_tracks_takeover_flag():
+    """警告只跟「是否接管中」走：接管就常驻，断开/失败就清空。"""
+    from gui import usb as gui_usb
+
+    class _Lab:
+        def __init__(self):
+            self.text = ""
+
+        def config(self, text=None, **_kw):
+            if text is not None:
+                self.text = text
+
+    class _Fake:
+        pass
+
+    f = _Fake()
+    f.usb_unplug_warn = _Lab()
+    f.usb_on = True
+    gui_usb.UsbMixin._usb_sync_warn(f)
+    assert f.usb_unplug_warn.text == gui_usb.UNPLUG_WARN_TEXT
+    f.usb_on = False
+    gui_usb.UsbMixin._usb_sync_warn(f)
+    assert f.usb_unplug_warn.text == ""

@@ -40,10 +40,9 @@ v1.1.31 与各批并入 v1.1.31 的完整记录；v1.1.24 – v1.1.30 及更早�
 
 ---
 
-## 未发布（工作区领先 v1.1.32 / `49249b3`，2026-12-24）
+## 未发布（已本地提交：12-25 批 `1e39e20` + 12-26 真机修复批；未升版、未推送、未发版）
 
-> 本批改动尚未升版、未提交、未发版；README / CHANGELOG / Release 仍指向已发版 v1.1.32
-> （`spec_hash=845ce9cf`）。下列 `spec_hash=7b927b1e` 与功能仅描述当前工作区与本地重打产物。
+> 本批主体改动已本地提交 `1e39e20`（未升版、未推送、未发版）；2026-12-26 真机补测带来的 Android 推送 PIN 修复、`test_device_usb.py` 断言修正、USB 守护文案如实化与界面常驻拔线警告也已随 12-26 本地提交入库（未推送、未发版）。README / CHANGELOG / Release 仍指向已发版 v1.1.32（`spec_hash=845ce9cf`）。下列 `spec_hash=7b927b1e` 与功能仅描述当前工作区与本地重打产物。
 
 **功能与优化（用户明确排除「停止态草稿落盘 / 全量英文界面」）**
 - **闭环触发指标扩展**：`spec.json` 的 `closed_loop.metrics` 从 3 项扩到 5 项，新增 `jitter_ms`（窗口内相邻 RTT 样本差绝对值均值，与 RTT 同源）与 `throughput_kbps`（窗口内下行实测字节差折算 kbps，只统计经过弱网引擎的流量）；双端 `evalTrigger` / `_trigger_value`、带时间戳的字节采样缓冲 `bytes_samples` / `bytesSamples`、说明文案与 `SpecGen.java` / `note_wrap_golden.txt` 同步。`spec_hash` `845ce9cf` → **`7b927b1e`**。
@@ -57,14 +56,37 @@ v1.1.31 与各批并入 v1.1.31 的完整记录；v1.1.24 – v1.1.30 及更早�
 - **闭环触发冷启动修复**（已随 `49249b3` 推送）：新增显式 `comboTriggerFired` / `combo_trigger_fired` 标记，修复单调时钟起点小于冷却时首次触发被吞。
 
 **本地实测（重打双端产物后）**
-- local 层：`tools/check_eol.py`（552 LF）、`tools/check_py38.py`、`ruff check .`、`bandit -c bandit.yaml -r . -q`（0 问题）、`_t_expect`（139 模块 / 4370 断言 / 23 镜像）、`_t_markers`（139 文件）、`_t_inventory`（92 脚本）、`_t_split_ready`（8/0，新增 `RULES` 打桩登记）、`_t_patch_runtime`、`_t_spec_parity`（25/0）、`_t_api_parity`（12/0）、`_probe_crash`（全部通过）、`_t_keepalive`（11/11）、`_t_close_states`（15/0）、全量 pytest **1885 passed / 2 skipped / 24 deselected、覆盖率 94%**（11120 语句 / 597 缺失 / 3514 分支 / 271 部分分支，门槛 94）、`git diff --check` 全过。
+- local 层：`tools/check_eol.py`（552 LF）、`tools/check_py38.py`、`ruff check .`、`bandit -c bandit.yaml -r . -q`（0 问题）、`_t_expect`（139 模块 / 4386 断言 / 23 镜像；2026-12-26 复跑确认，其中 13 条为新增的「守护覆盖范围 + 界面常驻拔线警告」守卫）、`_t_markers`（139 文件）、`_t_inventory`（92 脚本）、`_t_split_ready`（8/0，新增 `RULES` 打桩登记）、`_t_patch_runtime`、`_t_spec_parity`（25/0）、`_t_api_parity`（12/0）、`_probe_crash`（全部通过）、`_t_keepalive`（11/11）、`_t_close_states`（15/0）、全量 pytest **1885 passed / 2 skipped / 24 deselected、覆盖率 94%**（11120 语句 / 597 缺失 / 3514 分支 / 271 部分分支，门槛 94）、`git diff --check` 全过。
 - 2026-12-25 收尾补齐：登记新测试 `test_unit_api_routes.py` 的期望来源（`_t_expect` 由红转绿）；修 4 处随新功能滞后的假控件/打桩（`_Widget.create_rectangle`、`fake_push` 与 `_share_app.share_include_rules` 适配 `include_rules`）；因沙箱单命令批量删除守卫（50 项/次），全量 pytest 与覆盖率按 5 批追加模式跑完，各批 exit 0、合计与单次全量口径一致。
 - java 层：34 套纯 JDK 单测全过（`_ClosedLoopTest` 25/0，新增 5 条覆盖新指标）；artifact 层 **6/6**（版本门禁 18/0、EXE 行为、语义新鲜度、冒烟、退出残留、GUI 接管到数据面闭环）；mutation **104/112 = 92.9%**（门槛 85，2026-12-24 基线）；release 离线 **14/0**。
-- 本地产物（与已发版 v1.1.32 资产不同，未上传）：EXE `10,911,776 B` / `a0f6735a3e8ecfcb76b8e201d8dcb079361c8e1f7bfc62c289fd6356bb7145aa`（`source_sha256=61a13cee…`，内嵌 `spec_hash=7b927b1e`）；APK `263,277 B` / `c03488f693a4f1c3b0222650b5b5626273d8cd6fbd9171352d8af3e60436cb05`（内容指纹 `1be0e3ef…`，`source_sha256=bdc70625…`）。
+- 本地产物（与已发版 v1.1.32 资产不同，未上传）：EXE `10,911,776 B` / `a0f6735a3e8ecfcb76b8e201d8dcb079361c8e1f7bfc62c289fd6356bb7145aa`（`source_sha256=61a13cee…`，内嵌 `spec_hash=7b927b1e`）；APK `263,277 B` / `c03488f693a4f1c3b0222650b5b5626273d8cd6fbd9171352d8af3e60436cb05`（内容指纹 `1be0e3ef…`，`source_sha256=bdc70625…`）。注：APK 已于 2026-12-26 因跨端推送 PIN 缺陷修复再次重打并装到两台真机，最新指纹见下节。
 
 **边界（不得称通过）**
 - 真实 WinDivert 驱动 I/O 与 TUN 按域名规则的真实流量路径未验证（当前非管理员、缺官方签名驱动，仅做构造 IPv4 包与假后端单测）；不声称真机整机接管 / QUIC 实测已通过。
-- 24 小时浸泡、真休眠、iOS 多机型、多设备独立链路、HAR 在线录制、TUN 按进程过滤、P0-2/P0-3、画像新三项分布参数拟合、多语言全量界面仍未验证。
+- 24 小时浸泡、真休眠、iOS 多机型、HAR 在线录制、TUN 按进程过滤、P0-2/P0-3、画像新三项分布参数拟合、多语言全量界面仍未验证（多设备独立链路已于 12-26 双真机 D7 实测通过，见下节）。
+
+**2026-12-26 双真机实测与跨端修复（已本地提交，未推送、未发版；完整矩阵见 `docs/device-test-plan.md`）**
+- 设备：D-A = OPPO PEYM00 / Android 13（`45EU65AQIR49PFD6`，172.16.3.10），D-B = HUAWEI TAS-AN00 / Android 12（`FEC0220115009360`，172.16.3.24）。两机均从初态升级到本轮本地 APK（版本 `1.1.32` / build `142` / `spec_hash=7b927b1e`）。
+- 最新 APK 指纹（含推送 PIN 修复）：`263,277 B` / SHA-256 `c5d34cc3d11e282456240288527b38452ce664e7b7b1c0599c5fc4963cada9ee`，内容指纹 `content-sha256=87d154a8dfc43be389415912d76e5c04b73dff660c822bc5e4f8230e189d5792`，`source_sha256=d418b3ed944b4299046ece69eca374e39de8a833c354461e281252e6d28a7584`（`_t_version` 18/0）。
+- **发现并修复真实产品缺陷（Android → 任意对端推送丢 PIN）**：`CtrlServer.resolvePeer` 解析 JSONObject `peer` 时漏拷 `pin`；`ShareNet.push` 未像 Windows 端那样在 `peer.pin` 为空时从已发现 `peers()` 补全。修复：新增 `ShareNet.resolvePushPin`（显式合法 PIN 优先，否则按 `id`/`ip` 从 `peers()` 补，找不到返回空串不 fail-open）并在 `resolvePeer` 补拷 `pin`；`_ShareAuthTest` 新增 5 条断言（套件 19/0），Java 34 套全过，重打 APK 后两机实测通过。
+- **发现并修正测试断言与文档漂移**：① `tests/test_device_usb.py` 原断言「无论成败本次 reverse 都不能留」在允许写 `global http_proxy` 的 HUAWEI ROM 上假红（`connect()` 实际成功），改为按 `res["ok"]` 分支断言并在 `disconnect` 后统一核对代理与 reverse 还原；修正后 D-A / D-B 各 `5 passed`（`_tmp/device_1226/d2_da_retest.log`、`d2_db_retest.log`）。② `docs/api.md` 收件箱 `kind` 由错误的 `env` 修正为实际的 `preset`。
+- 真机通过项汇总：D1 设备 API 两机各 `13 passed`；D2 USB 接管两机各 `5 passed`（重测）；D3 跨端行为语义对拍两机各 `24/24`；D4 闭环真流量跳段两机各 `9/9`；D5 手机代理 E2E 两机各 `19/19`（D-A 首跑遇 OPPO `OplusHansManager` 息屏冻结，唤醒屏幕后通过）；D6 TUN 数据面 D-A `12/12`（需人工完成一次系统 VPN 授权；D-B 因设备无 `nc` 记**环境限制**，非产品通过）；D7 A12 强杀恢复 + 双机独立链路 `13/13`；D8 七相位参数采集 D-A `50/50`（D-B 同受无 `nc` 限制）；D9 双机环境分享 `9/9`（UDP 发现+PIN、场景/组合、trigger 传播、同名 keep/overwrite、异常载荷）；D10 反向分享参数一致、接收端播放分享组合生效 2500 kbps、A9 改接管范围两机 VPN 重建与恢复、A10 改 MTU 9000 经 `/api/status` 的 `effective_mtu` 两机确认 1500→9000→1500 重建生效并恢复（原探针 `ip link show tun0` 读不到接口属探针读取口径问题）、双机并发流量隔离（A congestion 3.68s vs B direct 0.014s）；D11 Windows EXE ↔ Android 跨端分享（IP 直连）`8/8`（`_tmp/device_1226/d11_pass.log`：Android→Win 首次自动直达本地库、同名冲突进 PC 收件箱并 `resolve` rename 另存、Win→Android 参数一致、错误 PIN 403、线上 8900 直连缺 PIN 403 / 旧版 `ver=1` 默认 409、`include_rules` 对 Android 忽略、无 EXE 进程残留）。
+- 收尾还原：两机 `http_proxy=null`、`limit_on=false`、无 VPN 残留、自定义场景只剩 5 条出厂默认、收件箱空、`adb forward/reverse` 全部按端口清空、本机无 `WeakNet.exe` 残留；探针期间仓库根 `weaknet_presets.json` 曾被 EXE 写入一条 `D11_Androi`，已清理并确认该文件在 `.gitignore` 中。
+- 仍未验证的双机/跨端边界（不得称通过）：PC（以太网 192.168.1.49）与手机（Wi-Fi 172.16.3.x）跨三层子网 UDP 广播互不可达，**PC ↔ Android 同子网 UDP 自动发现 + 按昵称/PIN 选择对端**未测（D11 走 `ip:port` 直连）；`resolvePushPin` 从 `peers()` 兜底补 PIN 的分支仅纯 JDK 单测覆盖，未在同子网广播发现链路做端到端复现；`allow_legacy=true` 与 W10 端口冲突已由 D12 实测通过（见下）；物理拔线自愈已由 D13 实测并**判定不成立**（见下，非通过）；Wi-Fi ↔ 移动数据切换时序、24h 浸泡、真休眠唤醒未测。
+
+**2026-12-26 追加：D12 旧版兼容降级 / D13 物理拔线（两台真机 + 1 台 PC）**
+- **D12 `allow_legacy` 与 W10 冲突，14/14 通过**（`_tmp/device_1226/d12.log`）：
+  - PC 与 D-A / D-B 打开 `allow_legacy=true` 后，线上直连共享口 8900 推送旧版 `ver=1` 无 PIN 环境，全部**只进收件箱（`pending`）不进本地库**（即使本地无同名），关闭开关后恢复 `409`；`ver=2` 携带错误 PIN 在兼容模式下仍 `403`。
+  - W10 端口冲突：两台手机端口已映射到别处时 `connect()` 干净返回 `ok=False / stage="reverse"`，不抢原映射、不改手机代理，收尾 reverse 清空。
+- **D13 物理拔线自愈：真机实测不成立（发现缺陷，已改文案与守卫，未改行为）**：
+  - 设备与前置：HUAWEI TAS-AN00（`FEC0220115009360`）真实接管成功（`http_proxy=127.0.0.1:17960`、端口守护 `watch=True`、守护 PID 29118），两轮人工拔线分别离线 **43.3 秒** 与 **23.7 秒**。
+  - 结果：**守护在物理拔线时完全没生效** —— 重插后 `http_proxy` 仍是 `127.0.0.1:<端口>`、守护日志零新增、守护 PID 已死；诊断心跳（两份独立脚本，1 秒采样，`setsid` 与 `nohup` 各一份）在拔线当秒（`listen` 由 1→0）后同时停止（`_tmp/device_1226/d13_diag_run.log`）。
+  - 根因（实测证据）：守护进程留在 **adbd 的 cgroup**（`/proc/<pid>/cgroup` = `0::/uid_0/pid_31458`，`31458` 即 adbd，shell uid 2000），USB 传输断开时 adbd 结束整组进程，`setsid`/`nohup` 都躲不过；shell 无权迁移 cgroup（`/sys/fs/cgroup` 只读），`pm grant com.weaknet.app android.permission.WRITE_SECURE_SETTINGS` 直接 `SecurityException`，因此**手机侧自愈在物理拔线场景无解**。
+  - 守护的真实覆盖范围（实测成立）：USB 仍连接但反向映射被单独移除（`adb reverse --remove`）时，**约 3.7 秒**清空 `http_proxy` 并写日志。
+  - 恢复路径可用：重插后再次 `connect()` 成功、二次 `disconnect()` 还原干净（`http_proxy=null`、reverse 空）；OPPO（`45EU65AQIR49PFD6`）因 ROM 拒绝 shell 写全局代理（`WRITE_SECURE_SETTINGS`），`connect()` 走干净失败回滚路径，无法进入真实接管态，故物理拔线自愈只能在 HUAWEI 上验证。
+  - 已做的修正（不改行为）：`usb_phone.py` 顶部说明与 `start_watch` docstring 如实写明覆盖边界与 cgroup 根因；`gui/usb.py` 接管成功日志不再承诺「拔线后手机自动恢复直连」并新增拔线风险提示；`docs/guide.md` 删除「拔 USB 线也安全」、改为「拔线前先点断开 + 插回后断开 / 手动清代理」；`docs/op-matrix.md` W10「连接 → 拔线」由 `✓` 改为 `✗ 物理拔线不覆盖（真机实测）`；`README.md`、`tests/test_device_usb.py` 文案同步；新增一致性契约守卫 `tests/test_unit_usb_phone_watch.py::test_watch_scope_is_documented_and_gui_never_promises_unplug_self_heal`（7 条断言，锁住源码/GUI/guide/README 四处文案）。相关单测 103 项全过，`_t_expect` 139/4380/23、`_t_markers`、`_t_inventory`、`check_eol`、ruff、`git diff --check` 全绿。
+  - 未决（产品决策，见 `docs/handoff-tasks.md` T10）：是否在界面常驻拔线警告、是否加 PC 侧重插自动还原轮询、是否在 WeakNet.apk 侧只读检测「全局代理指向已失效本机端口」并发通知提示（App 无权写全局代理）。
+  - **已按用户选择落地的缓解（2026-12-26）**：`gui/usb.py` 新增模块级常量 `UNPLUG_WARN_TEXT` 与独立标签 `usb_unplug_warn`，接管生效期间常驻显示「⚠ 拔线前请先点「断开」：物理拔线后手机会保留本机代理而断网，插回后再点「断开」或手动清空手机代理。」；`_usb_sync_warn()` 只跟 `usb_on` 走，连接失败路径与断开路径都会刷新（失败路径补了一次 `_usb_sync_btns()`）。守卫：`test_gui_keeps_unplug_warning_visible_while_takeover_is_on`（4 条）+ `test_usb_sync_warn_tracks_takeover_flag`（2 条）。usb_phone / GUI 相关单测全过（含 `test_gui_cb_usb.py`、`test_gui_cb_window.py`、`test_gui_refresh.py`、`test_gui_layout.py`）。PC 侧重插自动还原与 APK 侧通知**未做**（用户未选）。
 
 ---
 

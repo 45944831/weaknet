@@ -559,6 +559,24 @@ public class ShareNet {
         return null;
     }
 
+    /** 推送 PIN 补全（与 Windows wn_share.push_to_peer 同语义）：
+     *  调用方显式给了合法 PIN 就用它；只传 id / ip / ip:port 时从已知 peers 里补。
+     *  这里只做「补全」，不做放行——补不到仍发空 PIN，由对端 403/409 拒绝。 */
+    public static String resolvePushPin(String pin, String id, String ip, List<Peer> known) {
+        String p = normPin(pin);
+        if (!p.isEmpty()) return p;
+        if (known == null) return "";
+        for (Peer k : known) {
+            if (k == null) continue;
+            if ((id != null && !id.isEmpty() && id.equals(k.id))
+                    || (ip != null && !ip.isEmpty() && ip.equals(k.ip))) {
+                String kp = normPin(k.pin);
+                if (!kp.isEmpty()) return kp;
+            }
+        }
+        return "";
+    }
+
     // ---------------------------------------------------------------- 接收
 
     // ---------------------------------------------------------------- 共享契约
@@ -1066,7 +1084,7 @@ public class ShareNet {
             payload.put("from_id", getSelfId());
             payload.put("platform", "android");
             payload.put("ver", SHARE_VER);
-            payload.put("pin", peer.pin == null ? "" : peer.pin);
+            payload.put("pin", resolvePushPin(peer.pin, peer.id, peer.ip, peers()));
             payload.put("items", items);
             payload.put("combos", cs);
         } catch (Exception e) {

@@ -55,7 +55,7 @@ adb reverse tcp:8899 tcp:8899
 | `*` | `/api/share/status` | 局域网共享状态（只读；共享端口 8900 的 `POST /api/share` 是提交推送，两者同名不同义） |
 | `*` | `/api/share/pin` | 局域网分享 PIN 状态（用于共享，不是控制口鉴权） |
 | `*` | `/api/peers` | 已发现的对端 |
-| `*` | `/api/inbox` | 收件箱（条目 `kind` 为 `env` / `combo` / `rules`） |
+| `*` | `/api/inbox` | 收件箱（条目 `kind` 为 `preset` / `combo` / `rules`） |
 | `*` | `/api/me` | 本机身份名 |
 | `*` | `/api/targets` | 当前接管范围 |
 | `*` | `/api/scope` | GET 查询范围，POST 更新 |

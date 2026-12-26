@@ -58,6 +58,19 @@ PROXY_KEYS = ("http_proxy", "global_http_proxy_host", "global_http_proxy_port")
 # 而反向映射（adb reverse）只活在 adb 传输会话上，拔线即消失。两者一错位，
 # 手机就把所有 HTTP(S) 发给一个没人监听的 127.0.0.1 端口，看起来就是「还在断网」。
 # 拔线后电脑侧已经没有任何 adb 通道，清不了，只能由手机自己发现监听没了再还原。
+#
+# ⚠ 守护的覆盖范围有硬边界（真机实测，2026-12-26）：
+#   * 覆盖：USB 仍连着、但反向监听单独消失（`adb reverse --remove`、adb server 重启等）。
+#     HUAWEI TAS-AN00 实测：删映射后约 3.7 秒内 `http_proxy` 被清空并写日志。
+#   * **不覆盖物理拔线**：守护是 adb shell 起的进程，留在 adbd 的 cgroup
+#     （实测 `/proc/<pid>/cgroup` 为 `0::/uid_0/pid_<adbd>`）。传输一断，adbd 会把
+#     这一整组进程结束掉，setsid / nohup 都躲不过（实测：拔线当秒两份独立心跳日志同时
+#     停止，守护 PID 消失，43 秒离线期间 `http_proxy` 一直是 `127.0.0.1:<端口>`）。
+#     shell 也无权把进程迁到别的 cgroup，普通 App 又没有 WRITE_SECURE_SETTINGS
+#     （`pm grant` 直接 SecurityException），所以手机侧自愈在物理拔线场景做不到。
+#   * 物理拔线后的恢复路径：插回 USB 后点「断开」，或手边没电脑时
+#     `adb shell settings put global http_proxy :0` / 手机 WLAN 里把代理改回「无」。
+#     界面与文档都按这个事实写，不许再承诺「拔线后手机自动恢复直连」。
 _WATCH_SH = """#!/system/bin/sh
 # WeakNet USB 代理守护：反向监听消失（拔线 / 传输断开）后自动还原全局代理。
 # 由电脑端推送并启动，参数：<端口> <端口十六进制> <接管前的值>；勿手工修改。
@@ -384,7 +397,11 @@ def start_watch(adb, serial, port, prev="", timeout=ADB_TIMEOUT):
 
     prev 是接管前 `settings get global http_proxy` 的原始值（空/null 表示原来
     没有代理）。返回 {"ok": True, "pid": N} 或 {"ok": False, "msg": ...}。
-    装不上不影响代理本身，只是拔线后不会自愈，所以调用方按「警告」处理即可。
+
+    覆盖范围：USB 仍连接但反向监听单独消失（实测约 4 秒内还原）。
+    **物理拔线不覆盖** —— 守护随 adbd 的 cgroup 一起被结束，手机会保留代理直到
+    插回后点「断开」或手动清空（详见本文件顶部说明）。装不上只影响这条兜底，
+    所以调用方按「警告」处理即可，但文案不得声称拔线自愈。
     """
     if not serial:
         return {"ok": False, "msg": "没有设备"}
@@ -402,8 +419,9 @@ def start_watch(adb, serial, port, prev="", timeout=ADB_TIMEOUT):
         if rc != 0:
             return {"ok": False, "msg": "守护脚本不可执行：" + (err or out or "未知错误")[:200]}
 
-        # setsid 另起会话：拔线时 adb 传输断开会把命令会话里的进程带走，nohup 只挡
-        # SIGHUP，真机实测照样会死；setsid 起的新会话没有控制终端，能活到发现监听消失。
+        # setsid 另起会话：adb shell 交互会话被收掉（例如关掉终端）时，不让 SIGHUP
+        # 把守护带走。**注意它挡不住物理拔线**：守护仍在 adbd 的 cgroup 里，传输断开
+        # 时会被一并结束（实测见本文件顶部说明）。
         hexp = "%04X" % port
         safe_prev = safe_proxy_value(prev)      # 只放行 host:port 字符集，别拼进奇怪的东西
         launch = ("if command -v setsid >/dev/null 2>&1; then "

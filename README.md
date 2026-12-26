@@ -124,7 +124,7 @@ python weaknet.py         # 无界面引擎：代理 8888 / 控制接口 8899
 - **Windows**：`weaknet.py` 是一个 `asyncio` 本地 HTTP/HTTPS 代理。双向令牌桶全局共享带宽，延迟、抖动、丢包、断连、黑洞、DNS 故障与周期断网都在转发链路上注入；接管系统代理通过注册表 + `InternetSetOptionW` 完成，退出自动还原。
   - 接管时会临时摘掉「自动配置脚本（PAC）」和「自动检测设置」。Windows 的解析顺序是 PAC → WPAD → 静态代理，不摘掉这两项的话，写进去的代理地址会被直接忽略（企业网里很常见）。退出时按原值还原，且只还原仍是我们写的那部分。
 - **Android**：`VpnService` 建立 tun 接口，用户态 TCP 状态机解析并转发 IPv4 / TCP / UDP，限速统一收敛到 `vpn.write` 一个出口，保证整机共享带宽不叠加。仅接管 IPv4。
-- **USB 手机弱网**：`adb reverse` 把手机的 `localhost:8888` 映射到电脑代理端口，再 `settings put global http_proxy` 指向它；连接时在手机侧装一个拔线守护，反向端口消失后自动清掉代理。
+- **USB 手机弱网**：`adb reverse` 把手机的 `localhost:8888` 映射到电脑代理端口，再 `settings put global http_proxy` 指向它；连接时在手机侧装一个端口守护，**USB 仍连接但反向端口消失**时几秒内自动清掉代理。物理拔线不在守护范围内（真机实测守护随 adb 会话被系统结束，手机会保留代理而断网）——拔线前请先点「断开」，已拔线则插回后点「断开」或手动清空代理。
 
 ## 构建与测试
 

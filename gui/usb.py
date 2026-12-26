@@ -19,6 +19,13 @@ import usb_phone as UP
 from gui.theme import (ACCENT, BTN2, CARD, FONT, FONT_B, MUTED, OK, TEXT, WARN, center_popup)
 
 
+# 接管生效期间常驻显示的拔线警告。手机端端口守护**不覆盖物理拔线**（真机实测：
+# 守护留在 adbd 的 cgroup 里，USB 传输一断就被整组结束，手机会一直把流量发往
+# 已无人监听的本机端口），所以必须在用户最容易犯错的地方一直提醒。
+UNPLUG_WARN_TEXT = ("⚠ 拔线前请先点「断开」：物理拔线后手机会保留本机代理而断网，"
+                    "插回后再点「断开」或手动清空手机代理。")
+
+
 def wifi_manual_help(lan, port, lan_on):
     """Wi-Fi 手动代理说明：错误弹窗与卡片按钮共用同一份文案，避免两处漂移。"""
     ip = lan or "电脑的局域网 IP"
@@ -95,6 +102,11 @@ class UsbMixin:
         self.usb_state = tk.Label(box, text="未连接", font=FONT, bg=CARD, fg=MUTED,
                                   anchor="w", justify="left", wraplength=276)
         self.usb_state.pack(fill="x", pady=(8, 0))
+        # 状态行会被刷新/报错等消息覆盖，拔线警告必须另起一行常驻显示，
+        # 否则接管期间点一次「刷新设备」提醒就消失了。
+        self.usb_unplug_warn = tk.Label(box, text="", font=FONT, bg=CARD, fg=WARN,
+                                        anchor="w", justify="left", wraplength=276)
+        self.usb_unplug_warn.pack(fill="x", pady=(3, 0))
         self.usb_adb_lab = tk.Label(box, text="", font=FONT, bg=CARD, fg=MUTED,
                                     anchor="w", justify="left", wraplength=276)
         self.usb_adb_lab.pack(fill="x", pady=(3, 0))
@@ -319,6 +331,8 @@ class UsbMixin:
                 body = msg
             self._usb_state("连接失败（%s）" % (stage or "adb"), WARN)
             W.log_event("usb", "USB 手机连接失败（%s）：%s" % (stage, msg[:150]))
+            # 失败路径也要同步按钮与拔线警告：接管位已经清掉了，警告不能留在界面上
+            self._usb_sync_btns()
             # 关窗过程中不能再弹模态框：窗口马上销毁，没人点它，进程会一直挂着
             if not self._closing:
                 messagebox.showerror(title, body)
@@ -331,9 +345,13 @@ class UsbMixin:
         if res.get("warn"):
             W.log_event("usb", res["warn"])
         if res.get("watch"):
-            W.log_event("usb", "已装拔线守护：反向端口消失后手机自动恢复直连")
+            W.log_event("usb", "已装端口守护：USB 仍连接但反向端口消失时（如映射被单独移除）"
+                               "手机会在几秒内自行还原代理")
+            W.log_event("usb", "注意：物理拔线不在守护范围内 —— 守护随 adb 会话被系统结束，"
+                               "拔线后手机仍保留本机代理，会上不了网；请先点「断开」再拔线，"
+                               "若已拔线请插回后点「断开」或手动清空手机代理")
         else:
-            W.log_event("usb", "拔线守护未装上（%s）：拔线后手机可能仍指向本地代理，需插回清理"
+            W.log_event("usb", "端口守护未装上（%s）：反向端口消失或拔线后手机仍指向本地代理，需插回清理"
                         % (res.get("watch_msg") or "未知原因"))
         if not res.get("persisted", True):
             W.log_event("usb", "接管记录未能落盘：本次进程内仍可还原，重启后将退回「清空代理」")
@@ -506,6 +524,17 @@ class UsbMixin:
         if conn is not None:
             self._set(conn, text="连接中…" if busy else
                       ("重新连接" if self.usb_on else "连接手机"))
+        self._usb_sync_warn()
+
+    def _usb_sync_warn(self):
+        """拔线警告只跟「是否接管中」走：接管就常驻显示，断开/失败就清空。"""
+        lab = getattr(self, "usb_unplug_warn", None)
+        if lab is None:
+            return
+        try:
+            lab.config(text=UNPLUG_WARN_TEXT if getattr(self, "usb_on", False) else "")
+        except Exception:
+            pass
 
     def _usb_restore_on_close(self, reason="退出程序", budget=10.0):
         """退出时还原手机：后台跑、最多等 budget 秒，绝不弹模态框。

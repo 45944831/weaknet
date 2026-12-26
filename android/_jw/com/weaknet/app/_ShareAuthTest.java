@@ -54,6 +54,22 @@ public class _ShareAuthTest {
         ck("403 文案是 PIN 不正确",
                 "PIN 不正确".equals(ShareNet.authErrorText(403)), null);
 
+        System.out.println("== 推送 PIN 补全（resolvePushPin） ==");
+        java.util.List<ShareNet.Peer> known = new java.util.ArrayList<ShareNet.Peer>();
+        ShareNet.Peer kp = new ShareNet.Peer();
+        kp.id = "peer-a"; kp.ip = "10.0.0.2"; kp.pin = "5678";
+        known.add(kp);
+        ck("只传 ip 时从已知 peers 补 PIN",
+                "5678".equals(ShareNet.resolvePushPin("", "peer-a", "10.0.0.2", known)), null);
+        ck("只传 ip（id 为空）也补 PIN",
+                "5678".equals(ShareNet.resolvePushPin(null, "", "10.0.0.2", known)), null);
+        ck("显式 PIN 优先，不被 peers 里的值覆盖",
+                "1234".equals(ShareNet.resolvePushPin("1234", "peer-a", "10.0.0.2", known)), null);
+        ck("对端不在 peers 且未给 PIN → 仍返回空（不 fail-open）",
+                "".equals(ShareNet.resolvePushPin("", "nobody", "10.9.9.9", known)), null);
+        ck("畸形显式 PIN 回退 peers 补全",
+                "5678".equals(ShareNet.resolvePushPin("ab", "peer-a", "10.0.0.2", known)), null);
+
         System.out.println("\n结果: " + pass + " 通过 / " + fail + " 失败");
         if (fail > 0) System.exit(1);
     }

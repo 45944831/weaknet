@@ -887,6 +887,7 @@ public class CtrlServer implements Runnable {
                 p.ip = ip;
                 p.name = o.optString("name", ip);
                 p.share = share;
+                p.pin = o.optString("pin", "").trim();
                 return p;
             }
             String s = raw == null ? "" : String.valueOf(raw).trim();
