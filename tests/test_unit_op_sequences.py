@@ -90,38 +90,54 @@ def test_select_while_stopped_only_keeps_draft():
     assert key == "4g"
 
 
-def test_stopped_draft_is_memory_only_across_restart(tmp_store):
-    """W12 已知限制：停止态草稿只在内存，退出即丢，下次启动不恢复。
+def test_stopped_draft_survives_restart_with_version(tmp_store):
+    """W4/W12：停止态草稿带版本落 settings，冷启动恢复，开启时按草稿生效。
 
-    用户停止后把延迟调到 800、**没点开启**就关程序，下次启动是直连默认值，
-    不是 800。这是设计选择（进程内状态不跨进程），但必须在测试里钉死：
-
-    * 草稿不能偷偷混进 settings —— 否则「只在内存」这句话就是假的；
-    * 冷启动后 `pending_profile` 必须为空，避免上一条真被持久化了却没人发现。
-
-    若将来真做持久化（要进 settings 并加版本迁移），这条会红：那时应改成
-    断言「重启后草稿还在」，同时更新 docs/op-matrix.md 的 W12。
+    用户停止后把延迟调到 800、**没点开启**就关程序，下次启动仍保留这份草稿，
+    点「开启限速」应施加 800 而不是直连默认值。旧版本/坏结构的草稿一律丢弃，
+    不让坏存档进引擎（版本化迁移策略）。
     """
-    async def go():
-        await W.select_scene(_prof(latency_down_ms=800, name="未开启"), "custom")
+    async def go(profile, key):
+        await W.select_scene(profile, key)
         return dict(W.G.pending_profile or {})
 
-    assert run_async(go())["latency_down_ms"] == 800
+    assert run_async(go(_prof(latency_down_ms=800, name="未开启"), "custom"))["latency_down_ms"] == 800
 
-    # 同一次运行里别的设置照常落盘，但不能顺手把草稿一起写进去
     d = W.load_settings()
     d["user_name"] = "tester"
     assert W.save_settings(d) is True
     saved = W.load_settings()
     assert saved["user_name"] == "tester"
-    assert "pending_profile" not in saved and "pending_key" not in saved, \
-        "草稿进了 settings，W12 的「只在内存」就不再成立"
+    draft = saved.get("stopped_draft")
+    assert isinstance(draft, dict) and draft.get("version") == 1
+    assert draft["key"] == "custom" and draft["profile"]["latency_down_ms"] == 800
 
-    # 冷启动：G 回到默认（真实进程重启就是这个效果）
+    # 冷启动：G 回到默认（真实进程重启就是这个效果），再走 serve() 的启动装载
     reset_engine_state()
     assert W.G.pending_profile is None and W.G.pending_key == ""
-    assert W.G.profile["latency_down_ms"] == 0, "草稿不该跨进程活下来"
+    assert W.G.profile["latency_down_ms"] == 0
+    W.init_identity()
+    assert W.G.pending_key == "custom" and W.G.preset_key == "custom"
+    assert W.G.pending_profile["latency_down_ms"] == 800
     assert W.load_settings()["user_name"] == "tester", "设置本身仍应保留"
+
+    # 恢复后点「开启限速」按草稿落地，并清理已落地的草稿
+    assert run_async(W.set_limit(True)) is True
+    assert W.G.profile["latency_down_ms"] == 800
+    assert "stopped_draft" not in W.load_settings()
+
+
+def test_stopped_draft_bad_version_is_discarded(tmp_store):
+    """版本不符/结构损坏的草稿必须安全丢弃，不能把坏数据灌进引擎。"""
+    d = W.load_settings()
+    d["user_name"] = "keep"
+    d["stopped_draft"] = {"version": 0, "key": "custom",
+                          "profile": {"latency_down_ms": 99999}}
+    assert W.save_settings(d) is True
+    assert W.init_identity() is None
+    assert W.G.pending_profile is None and W.G.pending_key == ""
+    assert "stopped_draft" not in W.load_settings()
+    assert W.load_settings()["user_name"] == "keep"
 
 
 def test_stop_while_combo_does_not_cache_step_profile():

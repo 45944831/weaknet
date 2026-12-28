@@ -1,9 +1,9 @@
-# 双真机测试方案（2026-12-26）
+# 双真机测试方案（2026-12-26，12-28 补 D-B 复跑）
 
 ## 1. 基线与设备清单
 
-- 代码基线：HEAD `1e39e20`（本地已提交，未升版、未推送、未发版），版本 `1.1.32 / build 142`，`spec_hash=7b927b1e`。
-- 本地产物：初始 APK 263,277 B / `c03488f6…36cb05`；`WeakNet.exe` 10,911,776 B / `a0f6735a…7145aa`。12-26 修复 Android 推送 PIN 缺陷后重打 APK（两机均已覆盖安装）：SHA-256 `c5d34cc3d11e282456240288527b38452ce664e7b7b1c0599c5fc4963cada9ee`、内容指纹 `87d154a8dfc43be389415912d76e5c04b73dff660c822bc5e4f8230e189d5792`（下表「修复后 APK」）。
+- 代码基线：HEAD `4b2b4b3`（`fix: 修复双机补测暴露的闭环/分享/USB/生命周期缺陷并修正测试假绿`，本地已提交，未升版、未推送、未发版），版本 `1.1.32 / build 142`，`spec_hash=b0f99da1`（`1e39e20` 的 `7b927b1e` 经 `4b2b4b3` 更新而来）。前序：`32fd454`（12-26 早批）、`1e39e20`（12-25 批）。
+- 本地产物：`WeakNet.exe` 10,920,273 B / SHA-256 `17f3e92d481f1445b437f0b0c60b6e3667b05c0ef3d8ebd395f9cc7807e970ab`（`source_sha256=ffe013e3…`）；`android/WeakNet.apk` 263,277 B / SHA-256 `7768962c8b9e083e1869b6190fd5655363eefd09b47a89528a2e52bc5051f9e2`（内容指纹 `content-sha256=546003d980aaba81e29c178c64e746114089da078693359796d199e80e8c2796`，`source_sha256=1334da18…`）。12-26 18:45 重打，18:52–18:53 覆盖安装到 D-A / D-B（D-B 已核对 `base.apk` 哈希一致）。历史包：初版 `c03488f6…`、12-26 早批 PIN 修复版 `c5d34cc3…`。
 - 工具链：Python 用 `D:/python/python.exe`（3.10）；`adb` 1.0.41 / 36.0.2；`ANDROID_HOME=C:\Program Files (x86)\Android\android-sdk`。
 
 | 编号 | 序列号 | 机型 / Android | 已装 WeakNet（初态 → 测试后） | Wi-Fi / 外网 | 主要用途 |
@@ -131,3 +131,22 @@ Windows 真实 WinDivert 驱动 I/O、代理模式 UDP/QUIC、24h 浸泡、真�
 3. **`allow_legacy=true` 开启后的旧版无 PIN 降级**：仅实测了默认 `allow_legacy=false` 时 `ver=1` 返回 409；打开开关后「无 PIN 一律只进收件箱、不自动覆盖」未做线上实测。
 4. **D-B 的 TUN 数据面与七相位采集**：因 HUAWEI 机无 `nc` 二进制未运行，记环境限制而非通过；OPPO 息屏下 `OplusHansManager` 冻结会导致控制口超时，长时测试需保持亮屏或针对 ROM 设置白名单。
 5. **24h 浸泡与真休眠唤醒**未在双机上执行。
+
+## 8. 2026-12-28 复跑记录（`_tmp/retest_1226/`，主体 D-B；D-A 后段重新上线）
+
+D-A 在复跑主体阶段离线，只复跑 12-26 晚 `4b2b4b3` 修复后需在新 APK 上回归的 D-B 项；随后 D-A 重新上线（同为 12-26 18:45 重打 APK `7768962c…`），补跑了 D-B 的 D11 发现项与 D-A 的 D5 修正口径。D-A 侧其余 12-26 结论与双机并发项未复测。
+
+| 项 | 脚本/命令 | 结果 | 日志/结果文件 | 备注 |
+|---|---|---|---|---|
+| 官方脚本（边界+退出残留） | `step4_rerun_official.py DB` | `_t_apk_edge` **30/30** + 自清理 3 条 PASS；`_t_exit_residue_apk` **31/0** | `step4_official_rerun_result.json`、`apk_edge_DB.log`、`exit_residue_DB.log` | 预建名为「自定义」的标记场景，核对脚本不误删基线、按精确 id 删除 |
+| 闭环新语义（D1/D2/D8/D10/D12/D13） | `step3a_closed_loop.py DB` | **8/8 PASS** | `step3a_result.json`、`step3a_db_1228.log` | 代理 + TUN 两条数据面、`action=stop`、cooldown、短窗口、`reject_pct` 计 fault_count |
+| 分享 D6/D7/D9 + ShareSheet 真机 UI | `step3b_share_db.py` | **17/17** | `step3b_result_db.json`、`step3b_share_db_1228b.log`、`shots/ShareSheet_*_DB.png` | Toast 文案在 EMUI 上 dump 抓不到，由截图目视 + 机器断言状态字段；`pin_unchanged=true` |
+| D11 广播/反射 | `step3b_d11_db.py` | **6/6 PASS** | `step3b_d11_result_DB.json`、`step3b_d11_db_1228b.log` | D-A 离线首轮 5 通过 + 1 环境受限；D-A 上线后复跑 `D11_ANDROID_DISCOVERY_ALIVE` 通过（`peers=1`：`PEYM00 / 172.16.3.10`，发现包来源 172.16.3.24×2 + 172.16.3.10×2）；反射项用 DEX provenance 改判（`fix_d11_codesource.py DB`） |
+| USB 真接管（D-B） | `step3c_usb_db_takeover.py` | `USB_DB_REAL_TAKEOVER` **PASS**；合并后 `step3c_result.json` **8/8** | `step3c_db_takeover_1228b.log`、`step3c_result.json` | connect→`http_proxy=127.0.0.1:19481`+reverse，`WnHttpProbe code=200 bytes=32768`；disconnect→`null`/空/无账本；D3/D4 沿用 12-26 证据 |
+| 设备侧 pytest | `ANDROID_SERIAL=<SERIAL> pytest -m device tests/test_device_usb.py tests/test_device_api.py -v` | **18 passed**（USB 5 + API 13） | — | 15.22s |
+| D5 `am crash` 复核 | `step2_d5_db_rerun.py`（修正判据） | **5/5 PASS** | `step2_d5_db_rerun_result.json`、`d5_crash_diag_db.json`、`d5_crash_diag2_db.json`、`d5_crash_followup_db.json`、`shots/d5_crash_*_DB.png` | 详见 `docs/verification.md` 12-28 段：`svc=1,fg=1` 为 AMS `app=null` 系统记录，非假接管；EMUI 崩溃弹窗点「关闭应用」后 `svc=0` 且 60s 无残留 |
+| D5 `am crash` 复核（D-A） | `step2_d5_db_rerun.py DA` | **4/5**（唯一 FAIL：notif id=2 残留） | `step2_d5_da_rerun_result.json`、`step2_d5_da_rerun_1228.log`、`d5_da_notif_lifetime.json` | 崩溃后 `pid=0`/`tun=false`/`live_fg=0`/`stale_fg=1`；仅前台通知 id=2 在进程死亡期间残留，重拉 App 后旧 id=2 消失只剩 id=1、force-stop 后无通知；如实记录不标通过 |
+
+- 探针修正：`step3b_share.py` / `step3b_share_db.py` 的 `dlg_open` 改为按 ShareSheet 首屏固定文案/标题栏 ✕ 判定，重试必须重新 dump 取按钮坐标（首轮用「另存为…」可见性误判导致旧坐标盲点落在「随机换一个」，PIN 5377→3990，已恢复 5377 并复跑确认 `pin_unchanged=true`）；`annotate_step3b_ui.py` 与 `fix_d11_codesource.py` 支持 `DA|DB` 角色参数；`step2_d5_db_rerun.py` 把前台服务判定修正为只统计有活进程支撑的 `live_fg`（`app!=null`）。
+- 收尾干净态：D-B `http_proxy=null`、无 `pid`/无 ServiceRecord、`tun0` 不存在、`POST_NOTIFICATION: ignore`、`stay_on_while_plugged_in=7`、PIN `5377`、自定义场景 5 条出厂、组合 8 支、收件箱 0；D-A `http_proxy=null`、无 `pid`/无 ServiceRecord、`tun0` 不存在、无本 App 通知、`stay_on_while_plugged_in=0`、`POST_NOTIFICATION` 保持 `Default mode: allow`；两机 `adb forward/reverse` 空；仓库 `git status --short` 仅原有 2 个未跟踪文件 + 3 个 docs 修改。
+- 未复测边界：D-A 仅补跑 D5 与作为 D11 对端；D-A 侧其余 12-26 结论（D3 真实 ROM 拒写链、D6 TUN、D8 七相位、D9 双机发现、D13 物理拔线）与双机并发隔离/手机↔手机推送未重跑；D-A 的 `notif id=2` 残留如实记录（重拉自清），不标通过。

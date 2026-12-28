@@ -3,13 +3,14 @@
 ## 0. 基线与运行环境
 
 - 项目根：`E:/WorkBuddy1/2026-10-13-15-51-24/weaknet`
-- 基线提交：12-25 批 `1e39e20`（`feat: 闭环指标扩展、GUI 配置模板与曲线导出，收尾门禁与文档同步`，68 文件 / +3350 / -1051）；12-26 真机修复批（跨端推送 PIN、守护文案如实化、界面常驻拔线警告、测试方案与交接单）已随后续本地提交入库，用 `git log --oneline -2` 核对；未推送、未发版。
-- 版本仍 **1.1.32 / build 142**，`spec_hash=7b927b1e`；本地重打产物未上传：
-  - `WeakNet.exe` 10,911,776 B / `a0f6735a3e8ecfcb76b8e201d8dcb079361c8e1f7bfc62c289fd6356bb7145aa`
-  - `android/WeakNet.apk` 263,277 B / `c5d34cc3d11e282456240288527b38452ce664e7b7b1c0599c5fc4963cada9ee`（12-26 修复推送 PIN 后重打，内容指纹 `87d154a8…d5792`，`source_sha256=d418b3ed…`；已装到两台真机）
+- 基线提交：HEAD `4b2b4b3`（`fix: 修复双机补测暴露的闭环/分享/USB/生命周期缺陷并修正测试假绿`，12-26 晚）；前序 `32fd454`（12-26 早批：跨端推送 PIN、守护文案如实化、界面常驻拔线警告）、`1e39e20`（12-25 批）。均已本地提交，未推送、未发版；2026-12-28 授权落地批在工作区（见下）。
+- 版本仍 **1.1.32 / build 142**，`spec_hash=b0f99da1`（`4b2b4b3` 从 `7b927b1e` 更新）；本地重打产物未上传（12-26 18:45 重打，18:52–18:53 覆盖安装两机）：
+  - `WeakNet.exe` 10,920,273 B / `17f3e92d481f1445b437f0b0c60b6e3667b05c0ef3d8ebd395f9cc7807e970ab`（`source_sha256=ffe013e3…`）
+  - `android/WeakNet.apk` 263,277 B / `7768962c8b9e083e1869b6190fd5655363eefd09b47a89528a2e52bc5051f9e2`（内容指纹 `546003d9…c2796`，`source_sha256=1334da18…`；D-B 已核对 `base.apk` 哈希一致）
+- 2026-12-28 授权批本地重打产物（未上传、未覆盖安装两机）：EXE `10,924,297 B` / `5a3da88138d4eb25a71a2772d397597ff0957b7f06b0fc03ba7b8b84ca3a0b91`（`source_sha256=80b1ad27…`）；APK `275,565 B` / `be695c8d851aa0e26398692ce5a1674712b49c5aef6ea685e78f2209f602a351`（`content-sha256=37e62405…808d`、`source_sha256=8b495049…`）；`_t_version.py --require-artifacts` 18/0。
 - 工具链：Python **3.10** 用 `D:/python/python.exe`（系统 `python` 版本不同）；JDK 17 在 `E:\Java\jdk-17`；Android SDK 在 `android/sdk`；CI 编排入口 `tools/check_all.py --layer all`。
 - 沙箱说明：单条命令累计删除 ≥50 个文件会触发 safe-delete 守卫，导致全量 pytest 在 combine 与部分用例假红。跑全量测试时按 `tests/test_*.py` 拆 5 批独立命令 + `--cov-append` 到同一 `COVERAGE_FILE`，各批 rc=0 后 `coverage report --fail-under=94`。**不要为此降低覆盖率门槛或加 ignore。**
-- 最新验证基线：`1885 passed / 2 skipped / 24 deselected`、覆盖率 94%、Java 34 套、artifact 6/6、local 静态门禁全绿、release 离线 R+L 14/0。
+- 最新验证基线（2026-12-28 授权批重打后）：`tools/check_all.py --layer local` **17/17**（全量 pytest **1975 passed / 2 skipped / 0 failed**、覆盖率 **94%**、静默异常预算 178<=178）、Java **39 套**、release 离线 **14/0**、artifact **6/6**、mutation **104/112 = 92.9%**（12-28 实测）、`_t_expect` **143 模块 / 4674 断言 / 23 镜像**、`_t_version` **18/0**。`4b2b4b3` 提交时基线为 local 17/17（1953 passed / 94.50%）、Java 35 套、mutation 12-24 基线未重跑。
 
 ## 1. 红线（必须遵守）
 
@@ -21,41 +22,42 @@
 
 ## 2. 任务清单（按优先级）
 
-### T1 · 重跑变异测试并回填分数（P0，可立即做）
+### T1 · 重跑变异测试并回填分数（P0，已完成 2026-12-28）
 - **目标**：本批修改了 `wn_tun.py`、`wn_ctrl.py`、`wn_share.py`、`wn_ctrl_api.py`、`report_gen.py`、`gui/*` 等引擎代码，当前 `docs/verification.md` 仍引用 12-24 基线 `104/112 = 92.9%`，新代码未经变异检验。
 - **执行**：`"D:/python/python.exe" tools/check_all.py --layer mutation`，或 `"D:/python/python.exe" tests/_t_mutation.py --min-score 85`（约 6~7 分钟）。
-- **验收**：得分 ≥ 85，记录实际 `killed/total` 与幸存者清单；若低于门槛，先补否定用例/断言而非改分母或排除变异体；把实测数字回填 `docs/verification.md` 未发布段。
+- **验收（已达成）**：`_t_mutation.py --min-score 85` 实测 **104/112 = 92.9%**（无效 0 个），8 个幸存者与 12-24 基线一致，数字与清单已回填 `docs/verification.md` 未发布段。
 
 ### T2 · 修正验证文档过时措辞（已完成，勿重做）
 - 2026-12-26 已将 `docs/verification.md` 未发布段标题与说明改为「已本地提交（未升版、未推送、未发版）」，并同步 `_t_expect` 4386、最新 APK 指纹与双真机实测段；复跑 `_t_expect` / `_t_markers` / `git diff --check` 通过。
+- 2026-12-28 已再次同步：未发布段标题/说明补 `4b2b4b3` 与 12-26 18:45 重打指纹（EXE `17f3e92d…` / APK `7768962c…`）、local 层 1953/94.50%/Java 35 套、`_t_expect` 142/4617/23、`_t_version` 18/0，并新增「2026-12-28 华为机（D-B）补测复跑与 D5 定性」段；`docs/device-test-plan.md` 补 §8 复跑记录；`docs/handoff-tasks.md` 同步基线。复跑 `_t_expect` / `_t_markers` / `_t_inventory` / `_t_version` / `_t_spec_parity` / `_t_api_parity` / `git diff --check` 全过。
 
-### T3 · release 联网与 strict 复测（P1，可立即做）
+### T3 · release 联网与 strict 复测（P1，已完成 2026-12-28）
 - **目标**：本轮只跑离线 R+L 14/0，联网 A 25/0、strict 26/0 未复测。
 - **执行**：`"D:/python/python.exe" tests/_t_release.py --online --no-proxy` 与 `--strict --no-proxy`（`--no-proxy` 必需，避免代理改写证书；**不要关闭证书校验**）。
-- **验收**：记录实际通过数；联网失败时区分「公网/限额」与「产品问题」，不要直接判产品红。
+- **验收（已达成）**：已发版 v1.1.32 资产 `--online --no-proxy` **25/0**、`--strict --no-proxy` **26/0**；离线模式 **14/0**（文档 39 / 实际 39），数字已回填 `docs/verification.md`。
 
-### T4 · 远端 CI 实跑（P1，需用户授权 push 后才能做）
+### T4 · 远端 CI 实跑（P1，待本次提交/推送授权确认）
 - **目标**：`perf.yml` / `release-truth.yml` 尚未对本批代码运行，本地绿 ≠ 远端绿（尤其 `py312-compat`、`mutation`、`py38-syntax`）。
-- **前置**：先请用户明确授权 push `1e39e20` 到 origin master；未授权前只保留此任务，不推送。
-- **验收**：记录 workflow run ID 与各 job 状态；若失败，本地复现后再修。
+- **前置**：用户已此前表达「完整授权、落地所有、不发版」；按跨项目强制规则，执行具体 `git add` / `commit` / `push` 前仍须单独确认一次。未确认前不推送。
+- **验收**：推送后记录 workflow run ID 与各 job 状态；若失败，本地复现后再修。
 
-### T5 · 清理杂物与归档失效探针（P2，需用户确认删除）
+### T5 · 清理杂物与归档失效探针（P2，已完成 2026-12-28）
 - **目标**：
   - 根目录未跟踪 `weaknet_presets.json.bak`、`弱网测试报告_v1.1.21.docx`；
   - `tests/_t_share_gui.py` 实跑报 `AttributeError: module 'weaknet_gui' has no attribute 'simpledialog'`（`weaknet_gui.simpledialog` 已移除），属历史一次性探针。
 - **执行**：先问用户是否删除两个脏文件；探针按 `docs/testing.md` §6 约定归档为一次性探针并加 `# @probe: <原因>`，或随探针目录成组归档，不修产品代码去适配死探针。
 - **验收**：`git status --short` 只剩约定内容，`tests/_t_inventory.py` 仍全绿。
 
-### T6 · 补写 W12 使用说明（P2，可立即做）
+### T6 · 补写 W12 使用说明（P2，已完成 2026-12-28）
 - **目标**：`docs/op-matrix.md` §五第 4 条指出「退出前先停止才能导出报告」尚未写进用户文档。
 - **执行**：在 `docs/guide.md` 第 39 行（Windows「导出报告」说明）与第 120 行（Android 报告说明）附近补一句「先停止弱网再导出报告；未先停止直接退出会丢会话、报告不可导出」；README 报告能力行可按需补提示。
 - **验收**：`docs/op-matrix.md` 第 4 条可标注已闭合并指向 `docs/guide.md`；相关文档一致性门禁全过。
 
-### T7 · 产品决策类优化（P3，先问再做）
-- **Android 与 Windows 能力对齐**：`android/src/com/weaknet/app/ReportGen.java` 仅生成 Markdown（无 HTML/CSV）；Android 无配置模板、无实时曲线 SVG 导出。需先确认是否要对齐、以哪端为准。
-- **预设数值**：`4g` / `satellite` 数值来自 12-01 月度扫描，待产品决策；`direct` 预设 `stall_ms` 现为 0（已修，无需重复）。
-- **分布模型**：12-01 扫描 P2 的丢包分布模型、`reorder_pct` 分布参数、画像新三项分布参数拟合。
-- **停止态草稿落盘**：`docs/op-matrix.md` §五第 2 条，产品级取舍，需先定存储格式与迁移策略。
+### T7 · 产品决策类优化（P3，已完成 2026-12-28，未发版）
+- **Android 与 Windows 能力对齐**：已对齐三件套——`ReportGen.java` Markdown/HTML/CSV、`ConfigTpl.java` + `ConfigTplIo.java` schema=1 配置模板（含 `GET/POST /api/config/template`）、`ChartSvg.java` 实时 RTT 曲线 SVG；对应 4 个纯 JDK 测试类 `_ReportExportFormatsTest` / `_DraftStoreTest` / `_ConfigTplTest` / `_ChartSvgTest` 全过，Java 门禁 39 套。
+- **预设数值（已定，不改 spec_hash）**：`4g` 20/30（RTT 50ms）已在 12-01 批落地；`satellite` 维持 700/700（RTT 1400ms）并定性为「双跳/星间链路」极端档，文案注明留待发版随 `spec.json` 一并处理，详见 `docs/parameter_presets_provenance.md`。
+- **分布模型（已定，不改 spec_hash）**：12-01 扫描 P2 的丢包分布模型 / `reorder_pct` / 画像新三项分布参数因缺可引用实测样本，维持现有模型与范围，不做无真值拟合；详见 `docs/parameter_presets_provenance.md`。
+- **停止态草稿落盘（已落地）**：Windows `wn_identity.py` + `wn_ctrl.py` 与 Android `DraftStore.java` + `Profile.fromMap` + `MainActivity.onCreate` 两端同构，均带 `version=1` 与坏版本丢弃；回归 `test_unit_op_sequences.py` 7 passed、`_DraftStoreTest` 全过。
 
 ### T8 · 外部真值与不可本地闭环边界（仅记录，不得称通过）
 - 真实 WinDivert 驱动 I/O 与 TUN 按域名规则真实流量（当前非管理员、缺官方签名驱动，仅构造 IPv4 包 + 假后端单测）；
@@ -69,7 +71,7 @@
 - **已做（不改行为）**：源码注释 / `start_watch` docstring、`gui/usb.py` 接管日志、`docs/guide.md`、`docs/op-matrix.md`（W10「连接 → 拔线」改为 `✗`）、`README.md`、`tests/test_device_usb.py` 文案全部如实化；新增一致性契约守卫 `tests/test_unit_usb_phone_watch.py::test_watch_scope_is_documented_and_gui_never_promises_unplug_self_heal`（7 条断言）。**不要把这些文案改回去。**
 - **可选缓解（按风险从低到高，需用户选一个或组合）**：
   1. ✅ **已按用户选择落地（2026-12-26）**：界面在 USB 接管生效期间常驻显示「拔线前请先点『断开』」警告 —— `gui/usb.py` 模块级 `UNPLUG_WARN_TEXT` + 独立标签 `usb_unplug_warn` + `_usb_sync_warn()`（只跟 `usb_on` 走，连接失败路径与断开路径都会刷新），守卫 `test_gui_keeps_unplug_warning_visible_while_takeover_is_on`（4 条）与 `test_usb_sync_warn_tracks_takeover_flag`（2 条）。**不要再把警告塞回状态行**（状态行会被「刷新设备」等消息覆盖）。
-  2. ⬜ 未做（用户未选）：PC 侧后台轮询设备状态，检测到「接管记录存在 + 设备重新上线」时自动执行还原（需新增线程与并发/多实例保护，当前 GUI 只在点「刷新设备」时读设备）。
+  2. ✅ **已按用户选择落地（2026-12-28）**：PC 侧后台轮询自动还原 —— 新增 `usb_autorestore.py`（`restore_targets` 纯决策 + `AutoRestorer` 单 daemon 线程，5s/轮、adb 失败退避 15s、`stop()` 不阻塞关窗）；接入 `gui/usb.py`（`_usb_adb_for_thread` 不碰 Tk 控件、`usb_auto_q` + `_usb_pump_auto()` 在主线程落地、`_usb_on_connect` 日志与常驻警告同步、`_usb_stale_hint` 文案同步），`weaknet_gui.refresh()` 取结果、`gui/actionbar.on_close()` 先停轮询。归属铁律：绝不碰其它存活实例的记录，动手前重读账本复核，与 `usb_phone.connect/disconnect` 共享跨进程文件锁；`adb devices` 失败时绝不更新离线集合。单测 `tests/test_unit_usb_autorestore.py`（19 项，登记 `_t_expect`），USB 相关回归 90 passed。
   3. ⬜ 未做（用户未选）：WeakNet.apk 侧只读检测：读 `Settings.Global.HTTP_PROXY`，若指向 `127.0.0.1:<端口>` 且该端口无人监听则发通知提示用户手动清代理（需改 APK、重打并装两机；App 无权写全局代理）。
   4. ⬜ 现状：文档与日志如实化（已完成，见上）。
 - **红线不变**：不得给控制口加 token、不得移除 PIN 广播；不得把「物理拔线自愈」再写成已支持。
@@ -84,6 +86,7 @@
 - 此前扫描已确认闭合：日志轮转（`wn_base._LogSink` 保留 `.old`）、UDP/QUIC 界面文案（`docs/precision.md`、`docs/guide.md`）、`direct` 预设 `stall_ms=0`。
 - 12-26 双真机测试（已本地提交，未推送、未发版；详见 `docs/device-test-plan.md`）：D0–D11 已跑完，两机均装至含 PIN 修复的 1.1.32/142 APK；发现并修复 Android `CtrlServer.resolvePeer` 漏拷 `pin` 与 `ShareNet.push` 缺 `peers()` PIN 补全的真实产品缺陷（`_ShareAuthTest` 19/0，Java 34 套全过）；修正 `test_device_usb.py` 对可写代理 ROM 的假红断言（两机各 5 passed）与 `docs/api.md` 收件箱 `kind` 文档错误；D9/D10/D11 探针残留已从两机和本地 `weaknet_presets.json` 清理，两机 `http_proxy=null`、VPN/forward/reverse 均无残留。
 - 12-26 追加 D12 / D13：D12 `allow_legacy` 降级与 W10 端口冲突 **14/14** 通过；D13 物理拔线两轮（43.3s / 23.7s）实测证明**端口守护在物理拔线时不生效**（根因 adbd cgroup），已把源码注释、GUI 日志、`docs/guide.md`、`docs/op-matrix.md`、`README.md`、真机用例 docstring 全部如实化，并按用户选择落地「界面常驻拔线警告」（`gui/usb.py` + 2 条守卫）。守卫合计 13 条断言，`_t_expect` 139/4386/23。本轮只跑了 usb_phone / GUI 相关单测（全过）与静态门禁，**未重跑全量 pytest 与覆盖率**，不称全量通过。其余缓解方案（PC 侧重插自动还原、APK 侧只读通知）用户未选，见 T10。
+- 12-28 D-B（华为机；D-A 后段重新上线）补测复跑：`_t_apk_edge` 30/30 + 自清理 3 PASS、`_t_exit_residue_apk` 31/0、闭环 8/8、分享 17/17（1 项 Toast 截图目视 + 机器状态断言）、D11 **6/6**（D-A 离线首轮 5+1 环境受限；D-A 上线后 `D11_ANDROID_DISCOVERY_ALIVE` 通过：`peers=1 PEYM00/172.16.3.10`）、`USB_DB_REAL_TAKEOVER` PASS（`step3c_result.json` 8/8）、设备 pytest 18 passed、D5 修正判据 D-B 5/5。**D5 `am crash` 后 `svc=1,fg=1` 已定性**：是 AMS 保留的 `app=null` 系统 ServiceRecord（系统绑定 VpnService 在进程死亡后的簿记），`pid=0`/`tun=false`，不是假接管；EMUI 崩溃弹窗点「关闭应用」后 `svc=0` 且 60s 无残留。D-A 按同口径复跑 D5 **4/5**：唯一 FAIL 是前台通知 id=2 在进程死亡期间残留（重拉 App 后自动清除、只剩 id=1，force-stop 后无通知；`d5_da_notif_lifetime.json`），如实记录不标通过。**探针误触 PIN 已修**：`step3b_share*.py` 的 `dlg_open` 改按首屏文案判定、重试重新 dump 取坐标（旧坐标曾落在「随机换一个」使 PIN 5377→3990，已恢复 5377）。D-A 侧其余 12-26 结论与双机并发项未复测；详见 `docs/verification.md` 12-28 段与 `docs/device-test-plan.md` §8。
 
 ## 4. 完成后的自查口径
 

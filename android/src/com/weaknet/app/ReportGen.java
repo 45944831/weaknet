@@ -791,7 +791,182 @@ public final class ReportGen {
 
     /** 默认文件名，带时间戳避免覆盖上一次 */
     public static String defaultFilename(String ymdHms) {
-        return "WeakNet测试报告_" + (ymdHms == null ? "" : ymdHms) + ".md";
+        return defaultFilename(ymdHms, "md");
+    }
+
+    /** 按格式扩展名生成文件名（与桌面版 default_filename 同源口径）。 */
+    public static String defaultFilename(String ymdHms, String ext) {
+        String e = (ext == null || ext.length() == 0) ? "md" : ext.toLowerCase(Locale.US);
+        return "WeakNet测试报告_" + (ymdHms == null ? "" : ymdHms) + "." + e;
+    }
+
+    // ------------------------------------------------------------------ 导出格式
+    // HTML / CSV 都以 build() 的 Markdown 真源与同一份快照函数为基础：
+    // 三种格式同源，不重算统计，不会出现「三种格式三种数字」。
+
+    static String htmlEscape(Object v) {
+        String s = v == null ? "" : String.valueOf(v);
+        return s.replace("&", "&amp;").replace("<", "&lt;")
+                .replace(">", "&gt;").replace("\"", "&quot;");
+    }
+
+    /** 受控行内 Markdown → HTML：仅处理 build() 实际产生的 `code` 与 **bold**。 */
+    static String mdInlineHtml(String text) {
+        String s = htmlEscape(text);
+        StringBuilder out = new StringBuilder();
+        int idx = 0;
+        while (true) {
+            int a = s.indexOf('`', idx);
+            if (a < 0) {
+                out.append(s.substring(idx));
+                break;
+            }
+            int b = s.indexOf('`', a + 1);
+            if (b < 0) {
+                out.append(s.substring(idx));
+                break;
+            }
+            out.append(s, idx, a).append("<code>").append(s, a + 1, b).append("</code>");
+            idx = b + 1;
+        }
+        String res = out.toString();
+        // **...** → <strong>...</strong>（build() 已转义 *，这里只处理成对粗体）
+        Pattern bold = Pattern.compile("\\*\\*(.+?)\\*\\*");
+        Matcher m = bold.matcher(res);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            m.appendReplacement(sb, "<strong>$1</strong>");
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    /** 把 build() 的 Markdown 渲染成自包含 HTML（内联样式、无外链、无脚本）。 */
+    public static String markdownToHtml(String md) {
+        String[] lines = (md == null ? "" : md).split("\\r?\\n", -1);
+        StringBuilder out = new StringBuilder();
+        Pattern sep = Pattern.compile("^\\|[\\s\\-:|]+\\|$");
+        int i = 0;
+        while (i < lines.length) {
+            String line = lines[i];
+            String st = line.trim();
+            if (st.length() == 0) {
+                i++;
+                continue;
+            }
+            if (st.startsWith("|") && i + 1 < lines.length
+                    && sep.matcher(lines[i + 1].trim()).matches()) {
+                String[] head = cells(st);
+                i += 2;
+                out.append("<table><thead><tr>");
+                for (String c : head) out.append("<th>").append(mdInlineHtml(c)).append("</th>");
+                out.append("</tr></thead><tbody>");
+                while (i < lines.length && lines[i].trim().startsWith("|")) {
+                    out.append("<tr>");
+                    for (String c : cells(lines[i].trim())) {
+                        out.append("<td>").append(mdInlineHtml(c)).append("</td>");
+                    }
+                    out.append("</tr>");
+                    i++;
+                }
+                out.append("</tbody></table>");
+                continue;
+            }
+            if (st.startsWith("## ")) {
+                out.append("<h2>").append(mdInlineHtml(st.substring(3))).append("</h2>");
+            } else if (st.startsWith("# ")) {
+                out.append("<h1>").append(mdInlineHtml(st.substring(2))).append("</h1>");
+            } else if (st.startsWith("> ")) {
+                out.append("<blockquote>").append(mdInlineHtml(st.substring(2))).append("</blockquote>");
+            } else if (st.startsWith("- ")) {
+                out.append("<ul>");
+                while (i < lines.length && lines[i].trim().startsWith("- ")) {
+                    out.append("<li>").append(mdInlineHtml(lines[i].trim().substring(2))).append("</li>");
+                    i++;
+                }
+                out.append("</ul>");
+                continue;
+            } else {
+                out.append("<p>").append(mdInlineHtml(st)).append("</p>");
+            }
+            i++;
+        }
+        String css = "body{font-family:'Microsoft YaHei UI',system-ui,sans-serif;"
+                + "max-width:960px;margin:32px auto;padding:0 20px;line-height:1.6;"
+                + "color:#1f2430;background:#fff}"
+                + "h1{border-bottom:2px solid #2d7ff9;padding-bottom:8px}"
+                + "h2{margin-top:28px;border-left:4px solid #2d7ff9;padding-left:10px}"
+                + "table{border-collapse:collapse;width:100%;margin:12px 0}"
+                + "th,td{border:1px solid #d7dde7;padding:6px 10px;text-align:left}"
+                + "th{background:#f1f4fa}code{background:#f1f4fa;padding:1px 4px;"
+                + "border-radius:3px}blockquote{color:#6b7280;border-left:3px solid #d7dde7;"
+                + "padding-left:12px;margin:8px 0}";
+        return "<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+                + "<title>" + htmlEscape("WeakNet 弱网测试报告") + "</title><style>" + css
+                + "</style></head><body>\n" + out + "\n</body></html>";
+    }
+
+    private static String[] cells(String row) {
+        String t = row.trim();
+        if (t.startsWith("|")) t = t.substring(1);
+        if (t.endsWith("|")) t = t.substring(0, t.length() - 1);
+        return t.split("\\|", -1);
+    }
+
+    /** 与 build() 同参，产出自包含 HTML。 */
+    public static String buildHtml(Map<String, Object> status) {
+        return markdownToHtml(build(status));
+    }
+
+    static String csvCell(Object v) {
+        String s = v == null ? "" : String.valueOf(v);
+        if (s.indexOf(',') >= 0 || s.indexOf('"') >= 0
+                || s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0) {
+            return "\"" + s.replace("\"", "\"\"") + "\"";
+        }
+        return s;
+    }
+
+    /** 结构化指标 CSV（key,value,note 三列），与 build() 同源、同样脱敏。 */
+    public static String buildCsv(Map<String, Object> status) {
+        Map<String, Object> prof = testedProfile(status);
+        Map<String, Object> stats = countedStats(status);
+        Map<String, Integer> counts = summarizeEvents(status);
+        StringBuilder out = new StringBuilder("key,value,note\n");
+        java.text.SimpleDateFormat fmt =
+                new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+        String now = fmt.format(new java.util.Date());
+        addCsv(out, "generated_at", now, "");
+        addCsv(out, "version", s(status, "version", ""), "产品版本");
+        addCsv(out, "build", s(status, "build", ""), "构建号");
+        addCsv(out, "spec_hash", s(status, "spec_hash", ""), "规格哈希（前 8 位）");
+        addCsv(out, "result", "UNKNOWN", "结论由解读段给出，此处只标记未知，避免臆断");
+        addCsv(out, "profile_name", s(prof, "name", ""), "被测场景");
+        List<String> skeys = new ArrayList<String>(stats.keySet());
+        Collections.sort(skeys);
+        for (String k : skeys) addCsv(out, "stat." + k, stats.get(k), "流量/连接统计（本次会话口径）");
+        List<String> ekeys = new ArrayList<String>(counts.keySet());
+        Collections.sort(ekeys);
+        for (String k : ekeys) addCsv(out, "event." + k, counts.get(k), "事件次数");
+        Map<String, Object> tun = asMap(status == null ? null : status.get("tun"));
+        addCsv(out, "tun.active", Boolean.valueOf(tun != null && b(tun, "active")),
+                "整机接管是否开启");
+        addCsv(out, "redacted", Boolean.TRUE, "IP 是否已脱敏");
+        return redactText(out.toString());
+    }
+
+    private static void addCsv(StringBuilder out, String key, Object value, String note) {
+        out.append(csvCell(key)).append(',').append(csvCell(value)).append(',')
+                .append(csvCell(note)).append('\n');
+    }
+
+    /** 按导出格式分发：html/htm → HTML，csv → CSV，其余 → Markdown。 */
+    public static String buildForFormat(String fmt, Map<String, Object> status) {
+        String f = fmt == null ? "" : fmt.toLowerCase(Locale.US);
+        if (f.startsWith(".")) f = f.substring(1);
+        if ("html".equals(f) || "htm".equals(f)) return buildHtml(status);
+        if ("csv".equals(f)) return buildCsv(status);
+        return build(status);
     }
 
     // ------------------------------------------------------------------ 快照组装

@@ -192,6 +192,12 @@ class ActionBarMixin:
         if self._closing:
             return
         self._closing = True
+        _auto = getattr(self, "_usb_auto", None)
+        if _auto is not None:
+            try:
+                _auto.stop()
+            except Exception as e:
+                W.log("退出时停止 USB 自动还原轮询失败：%r" % e)
         waiting = getattr(self, "_engine_wait", None)
         if waiting is not None:
             ready, pending = waiting

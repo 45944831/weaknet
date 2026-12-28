@@ -52,11 +52,16 @@ COMMON = [
 WIN_ONLY = [
     ("VPN 在桌面端 501", "POST", "/api/vpn", {"enable": False}, 501, ("error",)),
     ("悬浮窗在桌面端 501", "GET", "/api/float", None, 501, ("error",)),
+    ("配置模板在桌面端走 CLI 而非控制口", "GET", "/api/config/template", None, 404, None),
 ]
 
 ANDROID_ONLY = [
     ("系统代理在 Android 501", "POST", "/api/sysproxy", {"enable": False}, 501, ("error",)),
     ("悬浮窗读取", "GET", "/api/float", None, 200, None),
+    ("配置模板读取", "GET", "/api/config/template", None, 200,
+     ("schema", "spec_hash", "presets", "combos")),
+    ("配置模板拒绝坏哈希", "POST", "/api/config/template",
+     {"schema": 1, "spec_hash": "deadbeef", "presets": [], "combos": []}, 400, ("error",)),
     # 控制口旧别名已下线：与共享端口 8900 的 POST /api/share 同名不同义，容易误用
     ("旧路径 GET /api/share 已下线", "GET", "/api/share", None, 404, None),
     ("旧路径 POST /api/share 已下线", "POST", "/api/share", {}, 404, None),

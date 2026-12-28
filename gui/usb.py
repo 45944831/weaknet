@@ -15,6 +15,7 @@ from tkinter import messagebox
 
 import weaknet as W
 import usb_phone as UP
+import usb_autorestore as AR
 
 from gui.theme import (ACCENT, BTN2, CARD, FONT, FONT_B, MUTED, OK, TEXT, WARN, center_popup)
 
@@ -23,7 +24,7 @@ from gui.theme import (ACCENT, BTN2, CARD, FONT, FONT_B, MUTED, OK, TEXT, WARN, 
 # 守护留在 adbd 的 cgroup 里，USB 传输一断就被整组结束，手机会一直把流量发往
 # 已无人监听的本机端口），所以必须在用户最容易犯错的地方一直提醒。
 UNPLUG_WARN_TEXT = ("⚠ 拔线前请先点「断开」：物理拔线后手机会保留本机代理而断网，"
-                    "插回后再点「断开」或手动清空手机代理。")
+                    "插回 USB 后会自动尝试还原，也可点「断开」或手动清空手机代理。")
 
 
 def wifi_manual_help(lan, port, lan_on):
@@ -199,6 +200,26 @@ class UsbMixin:
                                     anchor="w", justify="left", wraplength=276)
         self.usb_adb_lab.pack(fill="x", pady=(3, 0))
         self._usb_load_adb()
+        # T10 方案 2：PC 侧后台轮询设备状态，接管记录在、设备重连就自动还原。
+        # 回调只入队，由主线程 refresh() 取出去碰控件（tkinter 禁跨线程）。
+        self.usb_auto_q = queue.Queue()
+        self._usb_auto = AR.AutoRestorer(
+            adb_fn=self._usb_adb_for_thread,
+            on_done=lambda s, r: self.usb_auto_q.put((s, r)),
+            log_fn=lambda m: W.log_event("usb", m),
+            enabled_fn=lambda: not getattr(self, "_closing", False)
+            and not getattr(self, "usb_busy", False))
+        self._usb_auto.start()
+
+    def _usb_adb_for_thread(self):
+        """后台线程用的 adb 路径：不碰任何 Tk 控件。"""
+        if self.usb_adb:
+            return self.usb_adb
+        try:
+            saved = (W.load_settings() or {}).get("adb_path") or ""
+        except Exception:
+            saved = ""
+        return UP.find_adb(saved)
 
     def _usb_load_adb(self):
         """按「用户选过的 → 环境变量 → PATH → 常见安装目录」找 adb.exe"""
@@ -325,8 +346,9 @@ class UsbMixin:
         只是「手机突然上不了网」，而且重启电脑也不一定好（adb server 活着时反向
         映射还在，手机侧监听看着是通的）。
 
-        这里**只提示、不自动清理**：清理要改手机设置，必须让用户看见并自己确认；
-        两个实例同时跑时自动清理还会拆掉另一个实例正在用的接管。
+        T10 方案 2 落地后，后台 `usb_autorestore.AutoRestorer` 会在设备在线 /
+        重连时自动还原这些残留（绝不碰其它存活实例的记录）；这里仍给出提示，
+        方便用户了解现场或手动点「断开」处理。
 
         返回 (提示文案, 在线残留的 serial 列表)。
         """
@@ -341,11 +363,11 @@ class UsbMixin:
         cold = [s for s, _r in stale if s not in online]
         parts = []
         if hot:
-            parts.append("检测到上次未清理的接管：%s（手机可能仍指向已关闭的端口）。"
-                         "选中它点「断开」即可恢复直连。" % "、".join(hot))
+            parts.append("检测到上次未清理的接管：%s（手机可能仍指向已关闭的端口），"
+                         "正在自动还原；也可选中它点「断开」清理。" % "、".join(hot))
         if cold:
-            parts.append("上次接管过 %s，但那台设备现在没连上；插回后点「断开」清理。"
-                         % "、".join(cold))
+            parts.append("上次接管过 %s，但那台设备现在没连上；插回后会自动还原，"
+                         "也可点「断开」清理。" % "、".join(cold))
         return " ".join(parts), hot
 
     def _usb_pick(self, _event=None):
@@ -456,8 +478,9 @@ class UsbMixin:
             W.log_event("usb", "已装端口守护：USB 仍连接但反向端口消失时（如映射被单独移除）"
                                "手机会在几秒内自行还原代理")
             W.log_event("usb", "注意：物理拔线不在守护范围内 —— 守护随 adb 会话被系统结束，"
-                               "拔线后手机仍保留本机代理，会上不了网；请先点「断开」再拔线，"
-                               "若已拔线请插回后点「断开」或手动清空手机代理")
+                               "拔线后手机仍保留本机代理，会上不了网；请先点「断开」再拔线。"
+                               "若已拔线，PC 侧会在插回 USB 后自动尝试还原，也可点「断开」"
+                               "或手动清空手机代理")
         else:
             W.log_event("usb", "端口守护未装上（%s）：反向端口消失或拔线后手机仍指向本地代理，需插回清理"
                         % (res.get("watch_msg") or "未知原因"))
@@ -689,6 +712,37 @@ class UsbMixin:
             pass
         except Exception as e:
             W.log("USB 回调异常：%r" % e)
+
+    def _usb_pump_auto(self):
+        """主线程取出后台自动还原的结果，刷新状态行与事件环（不弹模态框）。"""
+        try:
+            while True:
+                serial, res = self.usb_auto_q.get_nowait()
+                self._usb_on_auto_restore(serial, res)
+        except queue.Empty:
+            return          # 队列取空是正常收尾，不是异常
+        except Exception as e:
+            W.log("USB 自动还原回调异常：%r" % e)
+
+    def _usb_on_auto_restore(self, serial, res):
+        state = _usb_res_state(res)
+        if state == "restored":
+            if getattr(self, "usb_conn_serial", None) == serial:
+                self.usb_on = False
+                self.usb_conn_serial = None
+                self.usb_conn_port = None
+            if (getattr(self, "_usb_prev_failed", None) or (None,))[0] == serial:
+                self._usb_prev_failed = None
+            self._usb_state("设备 %s 已重连，已自动还原手机代理" % serial, MUTED)
+            self._usb_sync_btns()
+        elif state == "pending":
+            self._usb_state("设备 %s 已重连，还原已下发但无法回读确认；"
+                            "请点「断开」重试" % serial, WARN)
+            self._usb_sync_btns()
+        else:
+            self._usb_state("设备 %s 已重连，自动还原失败：%s"
+                            % (serial, (res.get("msg") or "未知错误")[:40]), WARN)
+            self._usb_sync_btns()
 
     def _usb_state(self, text, color=MUTED):
         try:

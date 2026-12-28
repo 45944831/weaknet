@@ -264,7 +264,7 @@ def test_usb_stale_takeover_is_surfaced_and_preselected(cb):
     assert "上次未清理" in st["state"] and "STALE1" in st["state"], st["state"]
     assert st["hot"] == ["STALE1"], st["hot"]
     assert st["hot_hint"] is True, "在线残留没提示"
-    assert st["cold_hint"] is True, "离线残留没提示「插回后点断开」"
+    assert st["cold_hint"] is True, "离线残留没提示「插回后会自动还原 / 也可点断开」"
     assert st["auto_selected"] == "STALE1", \
         "唯一一台在线残留没被自动选中，用户会去断开另一台：%r" % (st["auto_selected"],)
 

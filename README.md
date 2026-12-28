@@ -34,7 +34,7 @@
 | **实时速率曲线** | GUI「诊断区 → 实时曲线」看最近 30 秒上下行，与顶栏同源；条件采样、窗口关着零开销 |
 | **USB 手机弱网** | 手机不装 App，通过 `adb reverse` + 系统代理给 USB 连接的手机施加弱网 |
 | **环境共享** | 同一局域网互推场景与组合，对方不用手抄参数 |
-| **报告与诊断工具** | 录制/回放、HAR 瀑布、SVG 曲线、A/B 对比、事件时间线（含甘特图）、断言式验收、网络画像反推；报告可导出 Markdown/HTML/CSV |
+| **报告与诊断工具** | 录制/回放、HAR 瀑布、SVG 曲线、A/B 对比、事件时间线（含甘特图）、断言式验收、网络画像反推；双端报告可导出 Markdown/HTML/CSV，双端均支持配置模板导入导出与实时曲线 SVG（导出前请先停止弱网，未停止直接退出会丢会话） |
 | **CI / 自动化集成** | 断言验收输出 JUnit XML / JSON、Python SDK（`wn_client.py`）、API 契约导出（`wn_api.py`），无鉴权、标准库 |
 | **多语言基础** | 术语表单一真源 `i18n/glossary.json`，`WEAKNET_LANG=en` 可切换核心界面英文（默认中文恒等，缺词回退） |
 | **新版本提示** | 后台查 GitHub 最新 Release，有新版时顶栏版本号变红，点击直达下载页 |
@@ -124,7 +124,7 @@ python weaknet.py         # 无界面引擎：代理 8888 / 控制接口 8899
 - **Windows**：`weaknet.py` 是一个 `asyncio` 本地 HTTP/HTTPS 代理。双向令牌桶全局共享带宽，延迟、抖动、丢包、断连、黑洞、DNS 故障与周期断网都在转发链路上注入；接管系统代理通过注册表 + `InternetSetOptionW` 完成，退出自动还原。
   - 接管时会临时摘掉「自动配置脚本（PAC）」和「自动检测设置」。Windows 的解析顺序是 PAC → WPAD → 静态代理，不摘掉这两项的话，写进去的代理地址会被直接忽略（企业网里很常见）。退出时按原值还原，且只还原仍是我们写的那部分。
 - **Android**：`VpnService` 建立 tun 接口，用户态 TCP 状态机解析并转发 IPv4 / TCP / UDP，限速统一收敛到 `vpn.write` 一个出口，保证整机共享带宽不叠加。仅接管 IPv4。
-- **USB 手机弱网**：`adb reverse` 把手机的 `localhost:8888` 映射到电脑代理端口，再 `settings put global http_proxy` 指向它；连接时在手机侧装一个端口守护，**USB 仍连接但反向端口消失**时几秒内自动清掉代理。物理拔线不在守护范围内（真机实测守护随 adb 会话被系统结束，手机会保留代理而断网）——拔线前请先点「断开」，已拔线则插回后点「断开」或手动清空代理。
+- **USB 手机弱网**：`adb reverse` 把手机的 `localhost:8888` 映射到电脑代理端口，再 `settings put global http_proxy` 指向它；连接时在手机侧装一个端口守护，**USB 仍连接但反向端口消失**时几秒内自动清掉代理。物理拔线不在守护范围内（真机实测守护随 adb 会话被系统结束，手机会保留代理而断网）——拔线前请先点「断开」；已拔线则插回 USB 后电脑侧后台会自动尝试还原，也可点「断开」或手动清空代理。
 
 ## 构建与测试
 
@@ -239,6 +239,7 @@ weaknet/
 ├── usb_phone.py        USB 手机弱网（adb reverse / 系统代理 / 拔线守护）
 ├── usb_transport.py    USB 传输层（adb 定位与调用）
 ├── usb_journal.py      USB 接管记录（owner 记录）
+├── usb_autorestore.py  PC 侧插回自动尝试还原（后台轮询 + 归属铁律，不覆盖物理拔线边界）
 ├── report_gen.py       测试报告生成（纯函数：状态快照 → Markdown / HTML / CSV）
 ├── text_layout.py      Android 文案排版纯函数（与 Java NoteWrapTest 双端金样对拍）
 ├── i18n_runtime.py     多语言运行时（读 i18n/glossary.json，缺词回退中文）
@@ -264,7 +265,7 @@ weaknet/
 登记后在离线环境执行。`integration` 用例起本机真实 socket，但仍在单机内。
 
 > **API 契约的覆盖范围**：`python tests/_t_api_parity.py` 默认只跑 Windows 侧（进程内隔离服务，
-> 无需设备）；Android-only 6 项（`/api/float` 读取、旧控制口别名 404 等）只在传
+> 无需设备）；Android-only 8 项（`/api/float` 读取、`/api/config/template` 配置模板、旧控制口别名 404 等）只在传
 > `--android` 时执行。Android 侧契约需在真机连接后先 `adb forward tcp:18899 tcp:8899`，
 > 再本地运行 `python tests/_t_api_parity.py --android http://127.0.0.1:18899`；CI 不覆盖 Android-only 项。
 

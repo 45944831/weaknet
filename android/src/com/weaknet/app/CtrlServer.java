@@ -423,6 +423,38 @@ public class CtrlServer implements Runnable {
                 respond(200, JSON_CT, MyPresets.listJson().toString().getBytes("UTF-8"));
                 return;
             }
+            // ---- 配置模板（schema=1，与 Windows wn_config_tpl.py 互通）----
+            if ("/api/config/template".equals(path) && method.equals("GET")) {
+                try {
+                    String ver = ctx.getPackageManager()
+                            .getPackageInfo(ctx.getPackageName(), 0).versionName;
+                    String json = ConfigTplIo.exportJson(ver,
+                            System.currentTimeMillis() / 1000L, "android");
+                    respond(200, JSON_CT, json.getBytes("UTF-8"));
+                } catch (Exception e) {
+                    respond(500, JSON_CT, "{\"error\":\"export failed\"}".getBytes("UTF-8"));
+                }
+                return;
+            }
+            if ("/api/config/template".equals(path) && method.equals("POST")) {
+                try {
+                    List<Map<String, Object>> plan = ConfigTplIo.plan(
+                            ConfigTplIo.parse(body), false);
+                    int applied = ConfigTplIo.applyPlan(plan);
+                    JSONObject o = new JSONObject();
+                    o.put("ok", true);
+                    o.put("applied", applied);
+                    respond(200, JSON_CT, o.toString().getBytes("UTF-8"));
+                } catch (Exception e) {
+                    JSONObject o = new JSONObject();
+                    try {
+                        o.put("error", e.getMessage() == null ? "bad template" : e.getMessage());
+                    } catch (Exception ignore) {
+                    }
+                    respond(400, JSON_CT, o.toString().getBytes("UTF-8"));
+                }
+                return;
+            }
             if (method.equals("POST") && "/api/upreset".equals(path)) {
                 try {
                     JSONObject d = new JSONObject(body);

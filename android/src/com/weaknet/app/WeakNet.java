@@ -391,6 +391,7 @@ public class WeakNet {
             // 只记 key 的话，custom 在开启时会回落到 lastProfile / 全零。
             pendingProfile = p;
             pendingKey = key;
+            DraftStore.save(key, p);
             fireUiChange();
             return;
         }
@@ -433,6 +434,7 @@ public class WeakNet {
                     && profile.hasLimits()) {
                 pendingProfile = profile;
                 pendingKey = presetKey;
+                DraftStore.save(presetKey, profile);
             }
             stopComboLocked();        // 停止测试当然也不该留着组合继续按序列改参数
             setProfile(new Profile(), presetKey);
@@ -443,6 +445,7 @@ public class WeakNet {
             // 覆盖刚调好的值。
             pendingProfile = null;
             pendingKey = "";
+            DraftStore.clear();
         }
         if (on && !wasOn) {
             // 只有真正的「关 → 开」才开新会话；测试中切场景 / 重复下发 enable

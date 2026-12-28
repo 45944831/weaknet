@@ -103,6 +103,8 @@ public class MainActivity extends Activity {
         // 免得服务还没起来时读到的列表是空的
         MyPresets.bind(this);
         MyCombos.bind(this);
+        DraftStore.bind(this);
+        DraftStore.restore();
 
         // targetSdk 33 起，前台服务通知也要 POST_NOTIFICATIONS 授权。
         // 不请求不会崩，但通知栏没有「正在模拟弱网」，用户会以为没生效。

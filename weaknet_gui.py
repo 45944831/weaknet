@@ -709,6 +709,9 @@ class App(LeftColMixin, HeaderMixin, PresetsMixin, ComboEditorMixin, ActionBarMi
             return
         _t_frame = time.perf_counter()
         self._usb_pump()      # 后台 adb 的结果在这里回到主线程
+        _pump_auto = getattr(self, "_usb_pump_auto", None)
+        if _pump_auto is not None:
+            _pump_auto()      # 后台「设备重连自动还原」的结果同样在主线程落地
         self._update_pump()   # GitHub 新版本检查结果也在主线程落到版本号标签
         g = W.G
         now = time.time()

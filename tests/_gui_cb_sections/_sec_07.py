@@ -104,7 +104,7 @@ def run(ctx):
         return {"loaded": loaded == str(real),
                 "state": _usb_state(),
                 "hot": hot[1], "hot_hint": "上次未清理" in hot[0],
-                "cold_hint": "插回后点" in cold[0],
+                "cold_hint": "插回后会自动还原" in cold[0] and "断开" in cold[0],
                 "auto_selected": app.usb_serial}
 
     @step("usb_run_non_dict_result")

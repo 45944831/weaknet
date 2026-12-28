@@ -1,4 +1,4 @@
-# @probe: 需真实 GUI 窗口/人工交互，属界面手工回归
+# @probe: 历史一次性探针：依赖已移除的 weaknet_gui.simpledialog（实跑 AttributeError），仅作历史证据归档、不再可运行；界面共享回归由 tests/test_gui_cb_share.py 覆盖
 import os
 import sys
 

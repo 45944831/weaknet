@@ -52,6 +52,7 @@ adb reverse tcp:8899 tcp:8899
 | `*` | `/api/presets` | 内置场景列表（取 `key` 给 `/api/preset`） |
 | `*` | `/api/upresets` | 用户自定义场景 |
 | `*` | `/api/combos` | 时间轴组合列表（每项含 `steps` 与可选 `trigger`；`summary` 末尾带 `｜闭环：<规则>` 说明，与桌面同格式） |
+| GET | `/api/config/template` | Android-only：导出 schema=1 配置模板（自定义场景与组合，含 `spec_hash` / `version` / `exported_at`），与 Windows `wn_config_tpl.py` 互通 |
 | `*` | `/api/share/status` | 局域网共享状态（只读；共享端口 8900 的 `POST /api/share` 是提交推送，两者同名不同义） |
 | `*` | `/api/share/pin` | 局域网分享 PIN 状态（用于共享，不是控制口鉴权） |
 | `*` | `/api/peers` | 已发现的对端 |
@@ -72,6 +73,7 @@ adb reverse tcp:8899 tcp:8899
 | POST | `/api/combo/delete` | `{"id":"..."}`；删当前组合会一起停播并回直连 |
 | POST | `/api/upreset` | `{"name","profile","id?"}`；带 id 为更新，否则新建 |
 | POST | `/api/upreset/del` | `{"id":"..."}` |
+| POST | `/api/config/template` | Android-only：导入 schema=1 配置模板；`spec_hash` 不一致、未知参数、越界值或非法组合一律 400 并附 `error`，合法模板按先场景后组合顺序下发，返回 `{"ok":true,"applied":N}` |
 | POST | `/api/stop` | 无 body 也可；停止限速、恢复直连、保留选中场景 |
 | POST | `/api/sysproxy` | `{"enable": true/false}`；Windows 接管系统代理 |
 | GET | `/api/tun` | Windows-only：查询整机接管状态（`ok` / `active` / `available` / `reason` / `backend` / `filter` / `stats` / `scope_note`） |
@@ -91,6 +93,7 @@ adb reverse tcp:8899 tcp:8899
 | `/api/float`、`/api/float/show` | 501 | 悬浮窗状态 / 显示 |
 | `/api/sysproxy` | 接管系统代理 | 兼容入口，具体行为以设备实现为准 |
 | `/api/rules` | 按目标主机/端口规则与连接级故障 | 无此路由（404）；同样不支持在 `POST /api/share` 接收规则：纯规则载荷回 `{"ok":false,"error":"Android 不支持按域名规则（仅 Windows 支持）"}`，混合载荷照常处理环境/组合并在 `dropped` 写入该原因，绝不静默丢弃 |
+| `/api/config/template` | 无此路由（404）；桌面端配置模板走 `wn_config_tpl.py` / `tools/wn_config.py` 与 GUI「📦 配置模板」 | GET 导出 / POST 导入 schema=1 模板 |
 | `/api/share`、`/api/share/push`、`/api/share/inbox` | 控制口 404（共享端口 8900 的 `POST /api/share` 另算） | 控制口 404（旧别名已下线，统一用 `/api/share/status`、`/api/push`、`/api/inbox`） |
 | `/`、`/index.html` | 返回纯文本说明（网页控制台已下线） | 无此路径 |
 

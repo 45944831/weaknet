@@ -14,6 +14,7 @@ import math
 import time
 
 import wn_state as S
+import wn_identity as I
 import wn_preset as P
 import wn_session as SE
 import wn_data as D
@@ -94,6 +95,7 @@ async def set_profile(prof, key):
         # 旧草稿覆盖刚调好的值。
         G.pending_profile = None
         G.pending_key = ""
+        I.clear_draft()
     else:
         # 回到直连 = 本次测试结束。基线留着不动，下次开启时重新打点，
         # 这样「停止后再导出」仍能读到刚结束那次测试的增量。
@@ -125,6 +127,7 @@ async def select_scene(prof, key):
     if not G.limit_on:
         G.pending_profile = dict(prof)
         G.pending_key = key
+        I.save_draft(prof, key)
         return False
     await set_profile(prof, key)
     # 开关只跟「参数是否真的会动流量」走，不能无条件置 True：运行中点「直连」
@@ -493,6 +496,7 @@ async def set_limit(on):
         if not str(key).startswith(P.COMBO_KEY_PREFIX) and has_limits(G.profile):
             G.pending_profile = dict(G.profile)
             G.pending_key = key
+            I.save_draft(G.pending_profile, key)
         SE.end_test_session()                 # 截止时刻封账：后续排队投递不算本次
         await stop_combo()                 # 关掉限速时组合不能继续在后台换场景
         await set_profile(default_profile(), key)

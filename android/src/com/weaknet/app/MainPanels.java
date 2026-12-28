@@ -26,6 +26,7 @@ import android.widget.Toast;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -514,9 +515,130 @@ public class MainPanels {
 
     // ---------------------------------------------------------------- 测试报告导出
 
-    /** 导出开发可读的 Markdown 报告：与桌面 GUI 的 report_gen.py 同一套结构。
-     *  写到应用专属外部目录（Android 10+ 无需存储权限），用 adb pull 即可取走。 */
+    /** 导出 / 导入入口：报告三格式与桌面同源，另含配置模板与实时 RTT 曲线 SVG。 */
     private void exportReport() {
+        final String[] fmts = {"md", "html", "csv", "tpl", "svg", "tpl_in"};
+        final String[] labels = {
+                "报告 Markdown (.md)", "报告 HTML 网页 (.html)", "报告 CSV 指标 (.csv)",
+                "导出配置模板 (.json)", "导出实时 RTT 曲线 (.svg)", "导入配置模板 (.json)"
+        };
+        new AlertDialog.Builder(a)
+                .setTitle("导出 / 导入")
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int which) {
+                        String fmt = fmts[which];
+                        if ("tpl".equals(fmt)) exportConfigTemplate();
+                        else if ("svg".equals(fmt)) exportChartSvg();
+                        else if ("tpl_in".equals(fmt)) importConfigTemplate();
+                        else writeReport(fmt);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 写文件到应用专属外部目录的子目录（Android 10+ 无需存储权限，adb pull 可取走）。 */
+    private boolean writeExport(File dir, String name, String text) {
+        try {
+            if (!dir.exists() && !dir.mkdirs()) {
+                Toast.makeText(a, "无法创建导出目录", Toast.LENGTH_LONG).show();
+                return false;
+            }
+            File f = new File(dir, name);
+            FileOutputStream out = new FileOutputStream(f);
+            try {
+                out.write(text.getBytes("UTF-8"));
+            } finally {
+                out.close();
+            }
+            WeakNet.I.log("export", "已导出：" + f.getAbsolutePath());
+            Toast.makeText(a, "已保存：" + name + "\n可在「事件日志」里查看详情",
+                    Toast.LENGTH_LONG).show();
+            return true;
+        } catch (Exception e) {
+            WeakNet.I.log("export", "导出失败：" + e);
+            Toast.makeText(a, "保存失败，请检查手机存储空间后再试", Toast.LENGTH_LONG).show();
+            return false;
+        }
+    }
+
+    private File templateDir() {
+        return new File(a.getExternalFilesDir(null), "templates");
+    }
+
+    /** 从本机自定义场景与组合导出 schema=1 模板，与 Windows 配置模板互通。 */
+    private void exportConfigTemplate() {
+        try {
+            String version = "?";
+            try {
+                version = a.getPackageManager().getPackageInfo(a.getPackageName(), 0).versionName;
+            } catch (Exception ignore) {
+            }
+            String text = ConfigTplIo.exportJson(version, System.currentTimeMillis() / 1000L,
+                    "android");
+            writeExport(templateDir(), "weaknet_config_tpl.json", text);
+        } catch (Exception e) {
+            WeakNet.I.log("export", "导出配置模板失败：" + e);
+            Toast.makeText(a, "导出配置模板失败", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** 导出最近 300 个实测 RTT 样本为自包含 SVG（与闭环 rtt_ms 同源）。 */
+    private void exportChartSvg() {
+        try {
+            List<long[]> samples = new ArrayList<long[]>(WeakNet.I.rttSamples);
+            String text = ChartSvg.renderSvg(samples);
+            String name = ChartSvg.defaultFilename(
+                    new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()));
+            writeExport(new File(a.getExternalFilesDir(null), "reports"), name, text);
+        } catch (Exception e) {
+            WeakNet.I.log("export", "导出实时曲线失败：" + e);
+            Toast.makeText(a, "导出实时曲线失败", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** 校验并导入 templates/weaknet_config_tpl.json：默认拒绝 spec_hash 不一致的模板。 */
+    private void importConfigTemplate() {
+        File f = new File(templateDir(), "weaknet_config_tpl.json");
+        if (!f.exists()) {
+            Toast.makeText(a, "未找到模板：templates/weaknet_config_tpl.json", Toast.LENGTH_LONG).show();
+            return;
+        }
+        try {
+            FileInputStream in = new FileInputStream(f);
+            String raw;
+            try {
+                StringBuilder sb = new StringBuilder();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) > 0) sb.append(new String(buf, 0, n, "UTF-8"));
+                raw = sb.toString();
+            } finally {
+                in.close();
+            }
+            final List<Map<String, Object>> plan = ConfigTplIo.plan(ConfigTplIo.parse(raw), false);
+            new AlertDialog.Builder(a)
+                    .setTitle("导入配置模板")
+                    .setMessage("校验通过，共 " + plan.size()
+                            + " 项配置（自定义场景与组合）。同名项将被覆盖，是否继续？")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("确认导入", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int which) {
+                            int n = ConfigTplIo.applyPlan(plan);
+                            WeakNet.I.log("config", "已导入配置模板：" + n + " 项");
+                            Toast.makeText(a, "已导入 " + n + " 项配置", Toast.LENGTH_LONG).show();
+                        }
+                    })
+                    .show();
+        } catch (Exception e) {
+            WeakNet.I.log("config", "导入配置模板被拒绝：" + e.getMessage());
+            Toast.makeText(a, e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** 导出开发可读的报告：与桌面 GUI 的 report_gen.py 同一套结构与格式。
+     *  写到应用专属外部目录（Android 10+ 无需存储权限），用 adb pull 即可取走。 */
+    private void writeReport(String ext) {
         try {
             String version = "?", buildS = "0";
             try {
@@ -530,9 +652,9 @@ public class MainPanels {
             try { build = Integer.parseInt(buildS); } catch (Exception ignore) {
             }
             Map<String, Object> snap = ReportGen.collect(version, build, null);
-            String md = ReportGen.build(snap);
+            String text = ReportGen.buildForFormat(ext, snap);
             String name = ReportGen.defaultFilename(
-                    new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()));
+                    new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()), ext);
             File dir = new File(a.getExternalFilesDir(null), "reports");
             if (!dir.exists() && !dir.mkdirs()) {
                 Toast.makeText(a, "无法创建报告目录", Toast.LENGTH_LONG).show();
@@ -541,7 +663,7 @@ public class MainPanels {
             File f = new File(dir, name);
             FileOutputStream out = new FileOutputStream(f);
             try {
-                out.write(md.getBytes("UTF-8"));
+                out.write(text.getBytes("UTF-8"));
             } finally {
                 out.close();
             }
@@ -571,13 +693,13 @@ public class MainPanels {
         t.setTextColor(0xFF1F2430);
         t.setTypeface(null, Typeface.BOLD);
         head.addView(t, new LinearLayout.LayoutParams(0, dp(30), 1f));
-        // 「报告」：把当前状态快照渲染成开发可读的 Markdown，落到应用外部目录。
-        // 日志只是流水账，报告才是能直接发给开发的结论（与桌面 GUI 同一套口径）。
+        // 「导出」：报告 Markdown/HTML/CSV、配置模板 JSON、实时 RTT 曲线 SVG，
+        // 落到应用外部目录；日志只是流水账，报告才是直接发给开发的结论。
         Button btnReport = new Button(a);
         btnReport.setAllCaps(false);
         btnReport.setTextSize(12);
-        btnReport.setText("报告");
-        btnReport.setContentDescription("导出测试报告");
+        btnReport.setText("导出");
+        btnReport.setContentDescription("导出报告/模板/曲线或导入配置模板");
         btnReport.setTextColor(0xFF5A6472);
         btnReport.setBackground(box(0xFFFFFFFF, 0xFFD7DEEA, 8));
         btnReport.setPadding(dp(10), dp(4), dp(10), dp(4));

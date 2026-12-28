@@ -67,6 +67,42 @@ public class Profile {
         return SpecGen.paramNote(key);
     }
 
+    /** 从 spec key → 数值 的 Map 构造 Profile（草稿/模板导入用，纯 JDK）。
+     *  只认 SpecGen.PARAM_KEYS 白名单，未知 key 与 NaN 一律忽略，按 spec 范围夹取。 */
+    public static Profile fromMap(java.util.Map<String, ?> m) {
+        Profile p = new Profile();
+        if (m == null) return p;
+        for (String k : SpecGen.PARAM_KEYS) {
+            Object v = m.get(k);
+            if (!(v instanceof Number)) continue;
+            double d = ((Number) v).doubleValue();
+            if (Double.isNaN(d) || Double.isInfinite(d)) continue;
+            double lo = SpecGen.paramMin(k), hi = SpecGen.paramMax(k);
+            d = Math.min(Math.max(lo, d), hi);
+            if ("latency_down_ms".equals(k)) p.latencyDownMs = (int) d;
+            else if ("latency_up_ms".equals(k)) p.latencyUpMs = (int) d;
+            else if ("jitter_ms".equals(k)) p.jitterMs = (int) d;
+            else if ("jitter_tail_pct".equals(k)) p.jitterTailPct = d;
+            else if ("reorder_pct".equals(k)) p.reorderPct = d;
+            else if ("reorder_depth".equals(k)) p.reorderDepth = (int) d;
+            else if ("down_kbps".equals(k)) p.downKbps = (int) d;
+            else if ("up_kbps".equals(k)) p.upKbps = (int) d;
+            else if ("loss_pct".equals(k)) p.lossPct = d;
+            else if ("loss_up_pct".equals(k)) p.lossUpPct = d;
+            else if ("loss_down_pct".equals(k)) p.lossDownPct = d;
+            else if ("loss_burst_len".equals(k)) p.lossBurstLen = (int) d;
+            else if ("loss_gap_len".equals(k)) p.lossGapLen = (int) d;
+            else if ("stall_ms".equals(k)) p.stallMs = (int) d;
+            else if ("disconnect_pct".equals(k)) p.disconnectPct = d;
+            else if ("timeout_pct".equals(k)) p.timeoutPct = d;
+            else if ("dns_fail_pct".equals(k)) p.dnsFailPct = d;
+            else if ("reject_pct".equals(k)) p.rejectPct = d;
+            else if ("flap_sec".equals(k)) p.flapSec = (int) d;
+            else if ("flap_blackout_sec".equals(k)) p.flapBlackoutSec = (int) d;
+        }
+        return p;
+    }
+
     // ---------------------------------------------------------------- 弱网组合说明
     //
     // 文案与桌面版 weaknet.py 的 COMBO_DOC 逐字一致：两者都来自 spec/spec.json 的

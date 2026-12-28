@@ -15,7 +15,7 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parent.parent
 WIN_ONLY = {"/api/rules", "/api/tun"}
-ANDROID_ONLY = {"/api/share/name"}
+ANDROID_ONLY = {"/api/share/name", "/api/config/template"}
 OLD_ALIASES = {"/api/share", "/api/share/push", "/api/share/inbox"}
 
 

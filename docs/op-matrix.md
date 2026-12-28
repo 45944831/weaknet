@@ -90,7 +90,7 @@ Android 侧同构 12 项：`A1` 开启、`A2` 停止、`A3` 运行中切场景�
 |---|---|---|
 | W1 | ✓ | 草稿 key 匹配才用，否则按预设/`last_profile` |
 | 换另一支场景再开 | ✓ | 草稿 key 不同不误用（实测 3g 草稿 → 选 4g → 开 = 4g 预设） |
-| W12 | **已知限制** | 草稿只在内存，退出即丢（不落盘）。下一轮若做，需进 settings 存储并加版本迁移。用例 `test_stopped_draft_is_memory_only_across_restart` 钉住两件事：草稿没被写进 settings、冷启动后 `pending_profile` 为空 |
+| W12 | ✓ | **已闭合（2026-12-28 未发布批）**：停止态草稿落盘并带版本迁移——Windows `weaknet_settings.json` 的 `stopped_draft`（`version=1`，按 `P._norm_user_profile` 白名单夹取，开启限速时清理，组合 key 不落盘），Android `SharedPreferences("weaknet")` 的 `stopped_draft`（同构 `1\|<key>\|k=v,...`）；用例 `test_stopped_draft_survives_restart_with_version` / `test_stopped_draft_bad_version_is_discarded` 与 `_DraftStoreTest` 覆盖 |
 
 ### W5 开始播放组合
 
@@ -132,7 +132,7 @@ Android 侧同构 12 项：`A1` 开启、`A2` 停止、`A3` 运行中切场景�
 
 | 后继 | 结论 | 依据 |
 |---|---|---|
-| 连接 → 拔线 | **✗ 物理拔线不覆盖（真机实测）** | 守护只覆盖「USB 仍连着但反向监听单独消失」（实测 3.7s 清代理）；物理拔线时 adbd 会结束整组 shell 进程（含 `setsid` 守护），拔线 43s 后 `http_proxy` 仍为 `127.0.0.1:<端口>`，需插回点「断开」或手动清空 |
+| 连接 → 拔线 | **✗ 手机侧物理拔线不覆盖；PC 侧插回自动还原（T10 方案 2）** | 守护只覆盖「USB 仍连着但反向监听单独消失」（实测 3.7s 清代理）；物理拔线时 adbd 会结束整组 shell 进程（含 `setsid` 守护），拔线 43s 后 `http_proxy` 仍为 `127.0.0.1:<端口>`。PC 侧 `usb_autorestore.AutoRestorer` 后台轮询（5s/轮），检测到「接管记录存在 + 设备重新上线」时自动下发还原（绝不碰其它存活实例的记录）；失败/待确认时仍提示点「断开」或手动清空 |
 | 连接 → 退出 | ✓ | `on_close` 等 3s 让在途 adb 落地，再 `_usb_restore_on_close` |
 | 连接 A → 断开 → 连接 B | ✓ | `record_for(serial)` 按机器隔离，`forget` 只在还原成功后调用 |
 | 部分失败 | ✓ | 各阶段 `_rollback`；回读映射失败不再直接返回 |
@@ -162,7 +162,7 @@ Android 侧同构 12 项：`A1` 开启、`A2` 停止、`A3` 运行中切场景�
 1. **`delete_combo` 依赖调用方停播**：内部函数不调 `stop_combo`，两个入口各自处理。新增第三个入口（如共享导入覆盖）时容易漏 → **已收口（2026-12-24 未发布批）**：新增 `wn_ctrl.delete_combo_and_stop`，删除当前播放/选中组合时的「停播 → 切回直连 → 记日志」统一收口到引擎侧；新入口须走该约定，不要直接调 `delete_combo`。
 2. **停止态草稿不落盘**：退出即丢，属产品级取舍，需要先定存储格式与迁移策略。
 3. **Android 的 A9/A10（改接管范围 / MTU 重建）与 A12（强杀）**：纯 JVM 只覆盖纯函数；**真机已于 2026-12-26 双机验证通过**（A12 在 Android 12 HUAWEI 强杀后无代理/VPN 残留且重启可恢复；A9 改接管范围与 A10 改 MTU=9000 在 OPPO/HUAWEI 双机均触发 VPN 重建并生效，且能恢复；A10 经 `/api/status` 的 `effective_mtu` 回读确认），详见 `docs/device-test-plan.md` D7/D10。
-4. **W12 未先停止就退出**：会话不关闭、报告不可导出（设计如此），需在文档里明确「退出前先停止才能导出报告」。
+4. **W12 未先停止就退出**：会话不关闭、报告不可导出（设计如此）→ **已闭合（2026-12-28 未发布批）**：`docs/guide.md` Windows「导出报告」与 Android「导出」两处均已写明「导出前先停止弱网；未先停止直接退出会丢会话、报告不可导出」。Android「导出」另含 schema=1 配置模板导入/导出与实时 RTT 曲线 SVG，与 Windows 能力对齐。
 5. 矩阵是**静态 + 探针**级别的，`W9`/`W10` 的真机时序（端口冲突、拔线竞态）仍需设备验证。
 
 ---

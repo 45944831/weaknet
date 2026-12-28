@@ -263,6 +263,9 @@ SOURCES = {
     "test_unit_usb_phone.py": ["平台真值", "产品决策"],
     "test_unit_usb_phone_takeover.py": ["平台真值", "产品决策"],
     "test_unit_usb_phone_watch.py": ["平台真值", "产品决策"],
+    # T10 方案 2（PC 侧后台轮询自动还原）：归属铁律来自 usb_phone 的账本契约，
+    # 线程与非阻塞收尾来自 docs/handoff-tasks.md T10 的产品决策
+    "test_unit_usb_autorestore.py": ["usb_phone.py", "产品决策"],
     # 错误注入：adb 失败 / 记录写失败 / 回滚失败时「映射该撤的撤、记录该退的退、
     # 无法确认恢复时保留记录」来自模块文档承诺的清理契约
     "test_unit_usb_phone_errors.py": ["平台真值", "产品决策"],

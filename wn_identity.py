@@ -236,6 +236,63 @@ def set_user_name(name):
     return G.user_name
 
 
+# 停止态草稿（W4/W12）：带版本存进 weaknet_settings.json，冷启动后恢复。
+# 版本不等于 DRAFT_VERSION、字段缺失或类型不对时一律丢弃并清理，
+# 绝不让坏存档把引擎参数搞坏（旧版无此字段，天然迁移为空草稿）。
+DRAFT_KEY = "stopped_draft"
+DRAFT_VERSION = 1
+
+
+def save_draft(profile, key):
+    """保存「停止态调好的参数」；组合 key 不存（下一段会由播放器给参数）。"""
+    if not isinstance(profile, dict) or not key or str(key).startswith("c:"):
+        return False
+    d = load_settings()
+    prof = {k: v for k, v in profile.items()
+            if k != "name" and isinstance(v, (int, float)) and not isinstance(v, bool)}
+    d[DRAFT_KEY] = {"version": DRAFT_VERSION, "key": str(key), "profile": prof}
+    return save_settings(d)
+
+
+def clear_draft():
+    """草稿已落地（开启限速）或失效时销掉落盘记录。"""
+    d = load_settings()
+    if DRAFT_KEY not in d:
+        return True
+    d.pop(DRAFT_KEY, None)
+    return save_settings(d)
+
+
+def load_draft():
+    """读回并校验草稿；返回 (key, profile) 或 None。坏数据自动清理。"""
+    raw = (load_settings() or {}).get(DRAFT_KEY)
+    if not isinstance(raw, dict):
+        return None
+    key, prof = raw.get("key"), raw.get("profile")
+    if raw.get("version") != DRAFT_VERSION or not isinstance(key, str) \
+            or not key or not isinstance(prof, dict):
+        clear_draft()
+        log("停止态草稿版本/结构不符，已丢弃")
+        return None
+    # 复用 _norm_user_profile 的 spec 白名单与区间夹取，避免坏存档进引擎
+    clean = P._norm_user_profile("草稿", prof)
+    return key, clean
+
+
+def restore_draft():
+    """启动时恢复停止态草稿到 G（preset_key 同步，开启时 key 才匹配）。"""
+    got = load_draft()
+    if got is None:
+        return None
+    key, prof = got
+    G.pending_profile = dict(prof)
+    G.pending_key = key
+    G.preset_key = key
+    log_event("config", "已恢复上次停止态草稿：" + key)
+    return key, prof
+
+
 def init_identity():
     """启动时装载「我是谁」；没设置过就用系统用户名"""
     ensure_identity()
+    restore_draft()
