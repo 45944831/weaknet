@@ -28,7 +28,7 @@
   adb devices 里有一台设备，且 com.weaknet.app 已安装并启动过；
   仓库根有重打过的 WeakNet.exe。脚本会自行 adb forward / 唤醒 / 清理。
 
-退出码：0 全过；1 有语义不一致；2 环境起不来（不算产品失败）。
+退出码：0 全过；1 有语义不一致；77 环境起不来（显式 SKIP，不算产品失败）。
 """
 import json
 import os
@@ -53,7 +53,7 @@ except Exception:
 
 R = []
 EXE = ROOT / "WeakNet.exe"
-FORWARD_PORT = 18899
+EXIT_SKIP = 77
 APK_PKG = "com.weaknet.app"
 
 
@@ -112,6 +112,15 @@ def wait_ready(side, tries=30):
     return False
 
 
+def isolated_exe_copy(tmp):
+    """把 EXE 复制到临时目录再启动：打包后 _app_dir() 取 sys.executable 所在目录，
+    无视 cwd，直接跑仓库根的 EXE 会把测试组合/草稿写进仓库根 weaknet_presets.json。
+    必须是真实复制而非符号链接（_app_dir 会 resolve 链接回仓库根）。"""
+    dst = Path(tmp) / "WeakNet.exe"
+    shutil.copy2(str(EXE), str(dst))
+    return dst
+
+
 def start_exe(tmp):
     if not EXE.is_file():
         return None, None, "缺 WeakNet.exe（先重打包）"
@@ -119,7 +128,8 @@ def start_exe(tmp):
     ready = tmp / "ready.json"
     if ready.exists():
         ready.unlink()
-    argv = [str(EXE), "--headless", "--proxy-port", str(proxy),
+    exe_path = isolated_exe_copy(tmp)
+    argv = [str(exe_path), "--headless", "--proxy-port", str(proxy),
             "--ctrl-port", str(ctrl), "--ready-file", str(ready)]
     proc = subprocess.Popen(argv, cwd=str(tmp), stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -146,28 +156,31 @@ def stop_exe(proc):
             pass
 
 
-def start_apk(adb, serial):
+def start_apk(adb, serial, port=None):
     # 唤醒并拉前台：ColorOS 会冻结 cached 进程，socket 仍 LISTEN 但不回字节。
+    port = int(port or free_port())
     subprocess.run([adb, "-s", serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP"],
                    capture_output=True, stdin=subprocess.DEVNULL, timeout=20)
     subprocess.run([adb, "-s", serial, "shell", "am", "start", "-n",
                     APK_PKG + "/.MainActivity"],
                    capture_output=True, stdin=subprocess.DEVNULL, timeout=20)
-    subprocess.run([adb, "-s", serial, "forward", "tcp:%d" % FORWARD_PORT, "tcp:8899"],
+    subprocess.run([adb, "-s", serial, "forward", "tcp:%d" % port, "tcp:8899"],
                    capture_output=True, stdin=subprocess.DEVNULL, timeout=20)
     time.sleep(2.0)
-    return Side("http://127.0.0.1:%d" % FORWARD_PORT)
+    return Side("http://127.0.0.1:%d" % port)
 
 
-def stop_apk(adb, serial):
-    subprocess.run([adb, "-s", serial, "forward", "--remove", "tcp:%d" % FORWARD_PORT],
-                   capture_output=True, stdin=subprocess.DEVNULL, timeout=20)
-    # 两端都恢复直连，不给后续测试留状态。
-    try:
-        side = Side("http://127.0.0.1:%d" % FORWARD_PORT)
-        side.request("POST", "/api/run", {"enable": False}, timeout=3)
-    except Exception:
-        pass
+def stop_apk(adb, serial, side):
+    # 先发停止请求、再撤 forward（原实现先撤 forward 再请求，停止请求必走空）。
+    if side is not None:
+        try:
+            side.request("POST", "/api/run", {"enable": False}, timeout=3)
+            side.request("POST", "/api/preset", {"key": "direct"}, timeout=3)
+        except Exception:
+            pass
+        port = int(side.base.rsplit(":", 1)[1])
+        subprocess.run([adb, "-s", serial, "forward", "--remove", "tcp:%d" % port],
+                       capture_output=True, stdin=subprocess.DEVNULL, timeout=20)
 
 
 def reset_both(win, apk):
@@ -323,33 +336,36 @@ def case_closed_loop_combo(win, apk):
     body = {"name": name, "loop": False,
             "steps": [{"key": "4g", "minutes": 0, "seconds": 10}],
             "trigger": trig}
-    cw, w = win.request("POST", "/api/combo", body)
-    ca, a = apk.request("POST", "/api/combo", body)
-    rec("C3 闭环组合两端均保存成功", cw == 200 and ca == 200,
-        "win=%d apk=%d" % (cw, ca))
-    _, wl = win.request("GET", "/api/combos")
-    _, al = apk.request("GET", "/api/combos")
-    wt = next((c.get("trigger") for c in (wl.get("combos") or wl.get("items") or [])
-               if c.get("name") == name), None)
-    at = next((c.get("trigger") for c in (al.get("combos") or al.get("items") or [])
-               if c.get("name") == name), None)
-    keys = ("metric", "op", "threshold", "action")
-    rec("C3 闭环规则两端读回一致",
-        isinstance(wt, dict) and isinstance(at, dict)
-        and all(wt.get(k) == at.get(k) == trig[k] for k in keys),
-        "win=%r apk=%r" % (wt, at))
-    wsum = next((c.get("summary") for c in (wl.get("combos") or wl.get("items") or [])
-                 if c.get("name") == name), "")
-    asum = next((c.get("summary") for c in (al.get("combos") or al.get("items") or [])
-                 if c.get("name") == name), "")
-    rec("C3 摘要两端都带同格式闭环规则",
-        str(wsum).endswith("｜闭环：丢包次数 >= 3.0 → 停止")
-        and str(asum).endswith("｜闭环：丢包次数 >= 3.0 → 停止"),
-        "win=%r apk=%r" % (wsum, asum))
-    if isinstance(w, dict) and w.get("id"):
-        win.request("POST", "/api/combo/delete", {"id": w["id"]})
-    if isinstance(a, dict) and a.get("id"):
-        apk.request("POST", "/api/combo/delete", {"id": a["id"]})
+    w = a = None
+    try:
+        cw, w = win.request("POST", "/api/combo", body)
+        ca, a = apk.request("POST", "/api/combo", body)
+        rec("C3 闭环组合两端均保存成功", cw == 200 and ca == 200,
+            "win=%d apk=%d" % (cw, ca))
+        _, wl = win.request("GET", "/api/combos")
+        _, al = apk.request("GET", "/api/combos")
+        wt = next((c.get("trigger") for c in (wl.get("combos") or wl.get("items") or [])
+                   if c.get("name") == name), None)
+        at = next((c.get("trigger") for c in (al.get("combos") or al.get("items") or [])
+                   if c.get("name") == name), None)
+        keys = ("metric", "op", "threshold", "action")
+        rec("C3 闭环规则两端读回一致",
+            isinstance(wt, dict) and isinstance(at, dict)
+            and all(wt.get(k) == at.get(k) == trig[k] for k in keys),
+            "win=%r apk=%r" % (wt, at))
+        wsum = next((c.get("summary") for c in (wl.get("combos") or wl.get("items") or [])
+                     if c.get("name") == name), "")
+        asum = next((c.get("summary") for c in (al.get("combos") or al.get("items") or [])
+                     if c.get("name") == name), "")
+        rec("C3 摘要两端都带同格式闭环规则",
+            str(wsum).endswith("｜闭环：丢包次数 >= 3.0 → 停止")
+            and str(asum).endswith("｜闭环：丢包次数 >= 3.0 → 停止"),
+            "win=%r apk=%r" % (wsum, asum))
+    finally:
+        if isinstance(w, dict) and w.get("id"):
+            win.request("POST", "/api/combo/delete", {"id": w["id"]})
+        if isinstance(a, dict) and a.get("id"):
+            apk.request("POST", "/api/combo/delete", {"id": a["id"]})
 
 
 CASES = [
@@ -363,38 +379,45 @@ CASES = [
 ]
 
 
+def adb_online(adb, serial):
+    devs = subprocess.run([adb, "devices"], capture_output=True, text=True, timeout=20).stdout
+    return any(len(l.split()) >= 2 and l.split()[0] == serial and l.split()[1] == "device"
+               for l in devs.splitlines())
+
+
 def main():
     adb = shutil.which("adb")
     serial = os.environ.get("ANDROID_SERIAL", "")
     if not adb or not serial:
         print("SKIP：需 ANDROID_SERIAL 与 adb（环境限制，不算产品失败）")
-        return 2
-    devs = subprocess.run([adb, "devices"], capture_output=True, text=True, timeout=20).stdout
-    if serial not in devs:
-        print("SKIP：ANDROID_SERIAL=%s 不在 adb devices 里" % serial)
-        return 2
+        return EXIT_SKIP
+    if not adb_online(adb, serial):
+        print("SKIP：ANDROID_SERIAL=%s 不在线（状态非 device）" % serial)
+        return EXIT_SKIP
 
+    (ROOT / "_tmp").mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="behavior_parity_", dir=str(ROOT / "_tmp")))
-    proc = None
+    proc = apk = None
     try:
         proc, win, err = start_exe(tmp)
         if win is None:
             print("SKIP：%s" % err)
-            return 2
+            return EXIT_SKIP
         if not wait_ready(win):
             print("SKIP：EXE 控制口未就绪")
-            return 2
+            return EXIT_SKIP
         apk = start_apk(adb, serial)
         if not wait_ready(apk):
             print("SKIP：APK 控制口未就绪（App 未启动或被冻结）")
-            return 2
+            return EXIT_SKIP
         print("两端就绪：EXE(pkg=%s) ↔ APK(%s)" % (win.base, apk.base))
         for label, fn in CASES:
             print("\n---- %s ----" % label)
             fn(win, apk)
     finally:
         stop_exe(proc)
-        stop_apk(adb, serial)
+        stop_apk(adb, serial, apk)
+        shutil.rmtree(str(tmp), ignore_errors=True)
 
     n_pass = sum(1 for _, ok, _ in R if ok)
     n_fail = len(R) - n_pass

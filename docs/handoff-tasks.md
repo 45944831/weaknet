@@ -10,7 +10,7 @@
 - 2026-12-28 授权批本地重打产物（未上传、未覆盖安装两机）：EXE `10,924,297 B` / `5a3da88138d4eb25a71a2772d397597ff0957b7f06b0fc03ba7b8b84ca3a0b91`（`source_sha256=80b1ad27…`）；APK `275,565 B` / `be695c8d851aa0e26398692ce5a1674712b49c5aef6ea685e78f2209f602a351`（`content-sha256=37e62405…808d`、`source_sha256=8b495049…`）；`_t_version.py --require-artifacts` 18/0。
 - 工具链：Python **3.10** 用 `D:/python/python.exe`（系统 `python` 版本不同）；JDK 17 在 `E:\Java\jdk-17`；Android SDK 在 `android/sdk`；CI 编排入口 `tools/check_all.py --layer all`。
 - 沙箱说明：单条命令累计删除 ≥50 个文件会触发 safe-delete 守卫，导致全量 pytest 在 combine 与部分用例假红。跑全量测试时按 `tests/test_*.py` 拆 5 批独立命令 + `--cov-append` 到同一 `COVERAGE_FILE`，各批 rc=0 后 `coverage report --fail-under=94`。**不要为此降低覆盖率门槛或加 ignore。**
-- 最新验证基线（2026-12-29 测试方法落地后）：`tools/check_all.py --layer local` **18/18**（全量 pytest **1997 passed / 2 skipped / 0 failed**、覆盖率 **94.41%**、静默异常预算 178<=178、新增关键新模块单文件覆盖率下限）、Java **40 套** + JaCoCo 覆盖率下限 + 跨语言黄金样本对拍 18 项（2 项已登记差异）+ 门禁自证、release 离线 **14/0**、artifact **6/6**、mutation **153/164 = 93.3%**（12-29 实测）、`_t_expect` **143 模块 / 4718 断言 / 23 镜像**、`_t_version` **18/0**。12-29 重打产物后的上一基线为 local 17/17（1992 passed / 94.40%）、Java 39 套；`4b2b4b3` 提交时基线为 local 17/17（1953 passed / 94.50%）、Java 35 套。
+- 最新验证基线（2026-12-30 第二批门禁修复后）：`tools/check_all.py --layer local` **18/18**（全量 pytest **2011 passed / 2 skipped / 0 failed**、覆盖率 **94.39%**、静默异常预算不增、关键新模块单文件覆盖率下限），`_t_expect` **145 模块 / 4779 断言 / 23 镜像**；上批（12-29）基线为 local 18/18（1997 passed / 94.41%）、Java **40 套** + JaCoCo 覆盖率下限 + 跨语言黄金样本对拍 18 项（原 2 项 trigger 差异已于 12-30 修复清零，现 0 已知差异）+ 门禁自证、release 离线 **14/0**、artifact **6/6**、mutation **153/164 = 93.3%**（12-29 实测）、`_t_version` **18/0**。12-29 重打产物后的上一基线为 local 17/17（1992 passed / 94.40%）、Java 39 套；`4b2b4b3` 提交时基线为 local 17/17（1953 passed / 94.50%）、Java 35 套。
 
 ## 1. 红线（必须遵守）
 
@@ -88,6 +88,12 @@
 - **改造**：`tools/check_all.py` 的 `device` 层由「只列不跑」改为 `ANDROID_SERIAL` 门控的可执行层（6 项），进 `--layer all`，无设备逐条显式 SKIP 并报原因，汇总打印实际执行命令；为 `_t_apk_tun_real.py` 补前置 forward；新增条件唤醒守护（仅在 Asleep 时发一次 `KEYCODE_WAKEUP`，避免 ColorOS ANR）。`docs/testing.md` 同步。
 - **实测**：有设备 `--layer device` **6/6 PASS**（82 项）；无设备 **PASS 0 / FAIL 0 / SKIP 6**（实际执行 0 条）；双机联调 **13/13**；登记门禁全过（`_t_inventory` 92 脚本 / `_t_expect` 144 模块 4732 断言 / `_t_markers` 144 / `_t_release` 14/0 / `_t_spec_parity` 26/0 / `_t_api_parity` Win 13/0）。
 - **未授权**：未推送、未打 tag/发 Release；产物沿用 12-29 已打包版本（未重打）；本批改动已本地提交 `72e80a1`。
+
+### T13 · 2026-12-30 复审第二批缺陷修复（已本地提交，未推送）
+- **已完成（本地提交）**：第一批 `cd8bb0e` 仅含 3 个文档修正（`verification.md` 序列号改 `<SERIAL>` 等）；第二批修复已按用户授权本地提交（hash 见 git log），均未推送。
+- **本批修复内容**：CI artifact 改 `--exe-only` + `_t_version --require-exe`；device 脚本 EXE 复制隔离、动态端口、显式 `-s`、`try/finally` 删组合与恢复状态、`stop_apk` 先停再撤 forward；`EXIT_SKIP=77` 显式 SKIP 与 TUN `nc`/`timeout` 前置检查；`check_all` 精确在线设备解析与进出层设备状态快照恢复；Java `ConfigTpl.validTrigger` 对齐（缺 action 默认 next、阈值上限 1000000）并把对拍 `KNOWN_DIVERGENCES` 清零；`tools/dual_device_check.py` 入库（去序列号、动态端口、`/api/inbox/resolve` 清理、不 force-stop）并支持 `--dual-serial` 接入 `device` 层。
+- **实测**：Java 门禁 RC=0（对拍 18 项 0 已知差异）、本地重打 APK 后 `_t_version --require-artifacts` 18/0、`artifact --exe-only` 6/6、D-A `device` 6/6、D-B `device` 5 PASS + TUN SKIP、双机 13/13 且零残留、本地根配置 SHA-256 前后不变；详见 `docs/verification.md` 12-30 第二批段。
+- **剩余边界**：未 push（远端 CI 未跑、真 3.8 未实跑，历史 `72e80a1` 仍含序列号文本）；新 APK 未装机（手机仍跑 12-29 包）；D-B TUN 因 ROM 缺 `nc` 仍为显式 SKIP。下一步需用户单独授权后才可 commit / push / 装机。
 
 ### T9 · 升版与发版（需用户逐次明确授权）
 - 版本号仍 `1.1.32 / build 142`；若发版需先确认新版本号（如 v1.1.33），然后更新 `version.py`、`android/AndroidManifest.xml`、`CHANGELOG.md`、`README.md` 版本段、`docs/verification.md` 发版段，重打 EXE/APK 并刷新指纹，再按用户当次授权逐项执行 commit / push / tag / Release。**本任务单不含任何授权。**

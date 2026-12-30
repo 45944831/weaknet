@@ -30,14 +30,9 @@ GOLDEN_JAVA = os.path.join(ANDROID, "_jw", "golden", "ConfigTplGolden.java")
 
 # 已知两端契约差异（在修复前显式登记，防止把新回归混进白名单）：
 # 键为 case id，值为原因说明。若某条已知差异开始通过，脚本会报错要求移除登记。
-KNOWN_DIVERGENCES = {
-    "trigger_missing_action": (
-        "Python wn_preset.norm_combo_trigger 缺 action 时默认 next，"
-        "Java ConfigTpl.validTrigger 要求显式 action（2026-12-29 对拍发现）"),
-    "trigger_threshold_upper_bound": (
-        "Python 拒绝 threshold > 1000000，Java validTrigger 未设上限"
-        "（2026-12-29 对拍发现）"),
-}
+# 2026-12-30：trigger_missing_action 与 trigger_threshold_upper_bound 已在
+# Java ConfigTpl.validTrigger 修复，登记清空；新增差异仍必须显式登记原因。
+KNOWN_DIVERGENCES = {}
 
 
 def _android_jar():

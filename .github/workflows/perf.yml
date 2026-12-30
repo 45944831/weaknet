@@ -285,8 +285,10 @@ jobs:
       - name: 打包 EXE（packaging/WeakNet.spec）
         run: python -m PyInstaller --clean --noconfirm --distpath . --workpath _build_gui packaging/WeakNet.spec
 
-      - name: 产物层门禁（artifact 6 项）
-        run: python tools/check_all.py --layer artifact
+      - name: 产物层门禁（仅 EXE，不要求本 job 未构建的 APK）
+        # 本 job 只打包 EXE；--exe-only 把首项换成 --require-exe（EXE 缺失仍必红），
+        # 其余 EXE 行为/新鲜度/冒烟/退出残留/接管闭环 5 项原样执行。
+        run: python tools/check_all.py --layer artifact --exe-only
 
   # ---- 夜间 / 手动：浸泡（长时间运行下的资源泄漏）----
   # 代理是常驻进程，泄漏比崩溃更常见。20 分钟足够让「连接建立/销毁」与

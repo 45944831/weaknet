@@ -421,11 +421,14 @@ public final class ConfigTpl {
         String metric = str(t.get("metric"));
         String op = str(t.get("op"));
         String action = str(t.get("action"));
+        // 与 Python wn_preset.norm_combo_trigger / Android MyCombos.Trigger.from 三方对齐：
+        // 缺 action 默认 next；阈值有限且落在 0..1000000。
+        if (action.isEmpty()) action = "next";
         if (!in(metric, SpecGen.CL_METRICS) || !in(op, SpecGen.CL_OPS)
                 || !in(action, SpecGen.CL_ACTIONS)) return null;
         if (!isNum(t.get("threshold"))) return null;
         double threshold = ((Number) t.get("threshold")).doubleValue();
-        if (Double.isNaN(threshold) || Double.isInfinite(threshold) || threshold < 0) return null;
+        if (!MyCombos.Trigger.validThreshold(threshold)) return null;
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("metric", metric);
         out.put("op", op);

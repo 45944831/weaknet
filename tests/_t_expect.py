@@ -326,6 +326,8 @@ SOURCES = {
     # 系统代理静态守卫：真值是 check_all.py 的 artifact 层清单与 Windows
     # 注册表路径；「local 层不得污染用户系统代理」是产品决策。
     "test_no_direct_sysproxy_write.py": ["tools/check_all.py", "产品决策"],
+    "test_gate_device_and_exe_only.py": [
+        "tools/check_all.py", "tests/_t_version.py", ".github/workflows/perf.yml", "产品决策"],
 }
 
 # 镜像断言登记：(文件, 被测符号) → 为什么可以这样比

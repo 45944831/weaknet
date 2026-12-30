@@ -98,6 +98,30 @@ public class _ConfigTplTest {
                 && ((Map) comboBody.get("trigger")).get("window_sec") != null,
                 String.valueOf(comboBody.get("trigger")));
 
+        // 与 Python wn_preset.norm_combo_trigger 对拍锁定（2026-12-30 对齐）：
+        // 缺 action / 空 action 默认 next；阈值上限 1000000（含边界），1000001 拒绝。
+        Map<String, Object> defActionTrig = ConfigTpl.validTrigger(
+                map("metric", "rtt_ms", "op", ">=", "threshold", 500));
+        ck("缺 action 默认 next 且阈值 1000000 边界接受",
+                defActionTrig != null && "next".equals(defActionTrig.get("action")),
+                String.valueOf(defActionTrig));
+        Map<String, Object> emptyActionTrig = ConfigTpl.validTrigger(
+                map("metric", "rtt_ms", "op", ">=", "threshold", 0, "action", ""));
+        ck("空 action 默认 next 且阈值 0 接受",
+                emptyActionTrig != null && "next".equals(emptyActionTrig.get("action")),
+                String.valueOf(emptyActionTrig));
+        Map<String, Object> maxTrig = ConfigTpl.validTrigger(
+                map("metric", "rtt_ms", "op", ">=", "threshold", 1000000, "action", "stop"));
+        ck("阈值恰好 1000000 接受", maxTrig != null
+                && ((Number) maxTrig.get("threshold")).doubleValue() == 1000000.0,
+                String.valueOf(maxTrig));
+        ck("阈值 1000001 拒绝", ConfigTpl.validTrigger(
+                map("metric", "rtt_ms", "op", ">=", "threshold", 1000001, "action", "next")) == null, "");
+        ck("阈值 -1 拒绝", ConfigTpl.validTrigger(
+                map("metric", "rtt_ms", "op", ">=", "threshold", -1, "action", "next")) == null, "");
+        ck("非白名单 action 仍拒绝", ConfigTpl.validTrigger(
+                map("metric", "rtt_ms", "op", ">=", "threshold", 10, "action", "bogus")) == null, "");
+
         Map<String, Object> exported = ConfigTpl.exportBundle(
                 Arrays.asList(map("id", "p1", "name", "A", "profile", map("down_kbps", 100))),
                 Arrays.asList(map("id", "c1", "name", "B", "loop", true,

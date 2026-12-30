@@ -18,11 +18,19 @@ py -3 tools/check_all.py --layer all --skip-mutation  # 全部可自动层
 |---|---|---|
 | `local` | EOL + Python 3.8 兼容（语法 + 常用 3.9+ API）+ ruff + bandit + 期望来源登记 + 测试 marker 归属 + 测试资产登记 + 5 契约（版本/规格/API/职责块/打桩运行时）+ 崩溃一致性 + keep-alive 定向 + 关窗收尾 + 全量 pytest（覆盖率门槛 94）+ 关键新模块单文件覆盖率下限 | 无外部依赖，CI 必过 = 日常所说的「全量」（CI 已逐项覆盖这 18 项） |
 | `java` | Java 纯 JDK 单测 40 套（`tools/check_java.py` 包装 `android/_jw/run.sh`）+ 桌面真实 `org.json` 桥接测试 + JaCoCo 覆盖率下限 + Python↔Java 黄金样本对拍 + 门禁自证（故意改坏必红） | JDK + android.jar + `python tools/fetch_test_jars.py` 拉的测试专用 jar（不进 APK）；CI lint-and-java 必跑 |
-| `artifact` | `_t_version --require-artifacts` + `_t_exe_behavior` + `_t_exe_fresh` + `_t_exe_smoke` + `_t_exit_residue_win`（W1~W5）+ `_t_gui_takeover_closed_loop_win`（GUI 动作入口→接管→数据面耗时→还原） | 需先重打 EXE，缺产物 SKIP 不算失败但要说明；后两项会临时接管系统代理（脚本内自行还原），故不进 `local` |
+| `artifact` | `_t_version --require-artifacts` + `_t_exe_behavior` + `_t_exe_fresh` + `_t_exe_smoke` + `_t_exit_residue_win`（W1~W5）+ `_t_gui_takeover_closed_loop_win`（GUI 动作入口→接管→数据面耗时→还原） | 需先重打 EXE，缺产物 SKIP 不算失败但要说明；后两项会临时接管系统代理（脚本内自行还原），故不进 `local`；加 `--exe-only` 时首项换成 `_t_version --require-exe`（EXE 缺失仍必 FAIL，APK 缺失跳过，APK 存在则照常校验） |
 | `mutation` | `_t_mutation --min-score 85`（164 变异体，约 8 分钟） | 慢，可 `--skip-mutation`，但夜间与发版 job 必跑 |
 | `perf` | `pytest -m perf`（相对 runner 基线的带宽/时延判定） | 需基线文件 + 同机指纹；受噪声影响，CI 都不做 PR 阻断，不进 all |
 | `release` | `_t_release` 离线 R+L；`--online` 联网 A；`--strict` 发布强校验 | GITHUB_TOKEN + 网络 + 已发版；联网/strict 默认 SKIP |
-| `device` | 跨端行为语义对拍 / 闭环真流量跳段 / APK TUN 数据面 / 手机代理 E2E / 控制接口真机 / USB 接管真机（6 项可执行）+ 七相位 / 浸泡 / 真休眠 / 旧版对照（只列不跑） | `ANDROID_SERIAL` + adb 在线即**真实执行**，无设备逐条显式 SKIP 并报原因；进 `--layer all`，不进默认 `local`；每次汇总打印实际执行命令清单（2026-12-29 共享测试方法 §1.2 落地） |
+| `device` | 跨端行为语义对拍 / 闭环真流量跳段 / APK TUN 数据面 / 手机代理 E2E / 控制接口真机 / USB 接管真机（6 项可执行）+ 指定 `--dual-serial` / `ANDROID_SERIAL_2` 时追加 `tools/dual_device_check.py` 双机联调 + 七相位 / 浸泡 / 真休眠 / 旧版对照（只列不跑） | `ANDROID_SERIAL` 对应状态精确为 `device` 的设备才执行（offline/unauthorized 不算在线），无设备逐条显式 SKIP；子脚本以退出码 **77** 报环境不满足（如 D-B 无 `nc`/`timeout`、无 EXE、控制口未就绪）记为 **SKIP 而非 FAIL**，但明确写入跳过清单不算覆盖；进层前快照 forward/reverse 与 `preset_key`/`limit_on`/`vpn_active`，退层后（`try/finally` 停唤醒线程并）恢复；进 `--layer all`，不进默认 `local` |
+
+双机联调与 CI 纯 EXE 产物层用法：
+```bash
+py -3 tools/check_all.py --layer artifact --exe-only                 # 只打了 EXE 的环境（CI artifact job 同口径）
+py -3 tools/check_all.py --layer device --dual-serial <第二台序列号>  # 单机 6 项 + 双机 13 项联调
+py -3 tools/dual_device_check.py --serial-a <DA> --serial-b <DB>      # 单独跑双机联调（也可用 ANDROID_SERIAL / ANDROID_SERIAL_2）
+```
+> 真机隔离约定：device 脚本把 `WeakNet.exe` **复制到临时目录**再启动（打包后 `_app_dir()` 取 `sys.executable` 目录、无视 `cwd`），adb 一律显式 `-s` + 动态空闲端口 forward/reverse 并在 `finally` 自拆，测试组合删除放 `finally`；双机收件箱清理走 `/api/inbox/resolve`（`action=keep`）并回读核对差集清零，不 `force-stop` 用户 App。
 
 > `--layer all` = local + java + artifact + mutation + release + device（`AUTO_LAYERS`），
 > 不含 perf（需基线、受噪声影响）；其中 device 在无 `ANDROID_SERIAL` 时逐条显式 SKIP
@@ -39,7 +47,7 @@ py -3 tools/check_all.py --layer all --skip-mutation  # 全部可自动层
 > `lint-and-java` 先 `tools/fetch_test_jars.py` 再 `tools/check_java.py`（40 套 + JaCoCo 覆盖率 +
 > 跨语言黄金样本对拍 + 门禁自证）；`py38-syntax` 跑真 3.8 的 `check_py38.py` 与
 > `py38_runtime_smoke.py`；`py312-compat` 跑 `-m "unit or integration"`；`unit-tests` 追加
-> `check_critical_cov.py`；`artifact` 在 windows runner 重新打包 EXE 并跑 artifact 层 6 项；
+> `check_critical_cov.py`；`artifact` 在 windows runner 重新打包 EXE 并跑 `check_all.py --layer artifact --exe-only`（6 项全跑，首项只强制要求 EXE，不要求本 job 未构建的 APK）；
 > `mutation` 在 push/schedule/dispatch/release 触发；`device` 层已可执行并进 `--layer all`，
 > 但 CI runner 无 `ANDROID_SERIAL`，会逐条显式 SKIP（不算覆盖），真机需本地设备在线时跑
 > `py -3 tools/check_all.py --layer device`。
@@ -102,9 +110,9 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 `report_gen.py` 等），排除 `tests/` 与 `tools/`。不排除的话测试代码自己
 覆盖自己，总数会从 60% 虚高到 72%，看不出真正的盲区。
 
-**当前实测（2026-12-29 测试方法落地后）：生产模块 94%（94.41%）**（含分支，
-11715 语句 / 579 缺失 + 3770 分支 / 254 半分支，1997 passed / 2 skipped / 24 deselected；
-期望来源 144 模块 / 4732 断言 / 23 镜像；`local` 层 18/18；2026-12-30 `device` 可执行层 6/6）。
+**当前实测（2026-12-30 第二批门禁修复后）：生产模块 94.39%**（含分支，
+11715 语句 / 580 缺失 + 3770 分支 / 256 半分支，2011 passed / 2 skipped / 24 deselected；
+期望来源 145 模块 / 4779 断言 / 23 镜像；`local` 层 18/18 PASS；2026-12-30 `device` 可执行层 D-A 6/6、D-B 5 PASS + TUN 显式 SKIP（ROM 缺 `nc`））。
 历史基线（2026-12-21）：94.26%（10251 语句 / 519 缺失 + 3170 分支 / 225 半分支，1838 passed；
 期望来源 136 模块 / 4150 断言 / 22 镜像；`local` 层 17/17）。
 历史基线：2026-12-09 为 92.11%（1366 passed），拆分后 92.32%（1398 passed），
@@ -409,7 +417,7 @@ sh _jw/run.sh
 （`_ConfigTplIoTest`）等。CI 的 `lint-and-java` job 会先 `python tools/fetch_test_jars.py`
 拉取测试专用 jar（`android/_jw/lib/`，不进 APK），再跑同一份脚本；`tools/check_java.py`
 在套件之后串联 JaCoCo 覆盖率下限（产品类整体行 25.1% / 分支 30.5%，8 个关键类单列下限）、
-`tools/check_cross_lang_parity.py` 黄金样本对拍（18 项，2 项已登记的跨端契约差异）与
+`tools/check_cross_lang_parity.py` 黄金样本对拍（18 项；原 2 项 trigger 跨端差异已于 2026-12-30 修复，现 `KNOWN_DIVERGENCES = {}` 零白名单差异）与
 `tools/check_java_gate_selfcheck.py` 门禁自证（故意植入越界检查变异必须让测试变红）。
 
 套件清单以 `_jw/run.sh` 的 `for T in ...` 为唯一来源：`tests/_t_release.py` 会
@@ -540,7 +548,7 @@ py -3 -m pytest -m device tests/test_device_usb.py -q   # 电脑侧把手机接�
 约定：
 - 真机脚本必须在**VPN 已授权、`tun0` 已建立**后跑，否则流量绕过 TUN，
   限速/时延全部失真（表现是「稳态采样 0 个点、速率等于直连」）。
-- 脚本多数会自己重建 `adb forward tcp:18899 tcp:8899`（`_t_apk_tun_real.py` 不会，需先手工建）；
+- 本表核心脚本（`_t_behavior_parity` / `_t_closed_loop_live` / `_t_phone_proxy_e2e` / `_t_apk_tun_real`）均已自建自拆**动态空闲端口** forward/reverse（不再占用固定 18899/18888/9126），其中 `_t_apk_tun_real.py` 会前置检查手机端 `nc` 与 `timeout`（缺失时返回 77 表示环境限制）；早期未改造的 `_t_*.py` 探针若写死 18899 仍需注意端口冲突；
   设备后台冻结时先 `adb shell am start -n com.weaknet.app/.MainActivity` 再跑。
 - `tests/_t_apk_stab.py`（并发 / 长稳）依赖 `tests/_svc_all.py` 常驻提供
   9126 下载源；服务没起会**立即以退出码 2 报错**，不再让每个探针挂到

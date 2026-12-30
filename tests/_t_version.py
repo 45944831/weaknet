@@ -143,12 +143,14 @@ def _fmt(ts):
     return time.strftime("%m-%d %H:%M:%S", time.localtime(ts))
 
 
-def check_artifacts(require_artifacts=False):
+def check_artifacts(require_artifacts=False, require_exe=False):
     """C5/C6：产物不能比源码旧。
 
     ``require_artifacts=True``（命令行 ``--require-artifacts``）时，产物缺失
     直接判 FAIL：正式发布必须先把 EXE/APK 打出来，不能拿「仓库不带产物」
-    当通过。日常源码检查保持跳过，否则 clone 下来跑测试一片红。
+    当通过。``require_exe=True``（``--require-exe``）只要求 EXE 必须存在，
+    APK 缺失仍跳过（APK 若存在则照常校验新旧与内嵌清单），供只打 Windows
+    包的 CI artifact job 使用。日常源码检查保持跳过，否则 clone 下来跑测试一片红。
 
     `spec.json` 与 Java 源码都是**打进包里**的：只改源码不重打，所有单测仍然
     全绿，两端却跑着旧内容。v1.1.16 踩过两次 ——
@@ -167,8 +169,10 @@ def check_artifacts(require_artifacts=False):
             ("C5 EXE 产物比源码新", os.path.join(ROOT, "WeakNet.exe"), py_src),
             ("C6 APK 产物比源码新", os.path.join(ROOT, "android", "WeakNet.apk"), java_src)):
         if not os.path.exists(art):
-            if require_artifacts:
-                rec(tag, False, "产物不存在（--require-artifacts：正式发布必须先生成）")
+            is_exe = art.endswith(".exe")
+            if require_artifacts or (require_exe and is_exe):
+                flag = "--require-artifacts" if require_artifacts else "--require-exe"
+                rec(tag, False, "产物不存在（%s：必须先生成）" % flag)
             else:
                 rec(tag, True, "产物不存在，跳过（仓库可不带产物）")
             continue
@@ -199,10 +203,11 @@ def check_artifacts(require_artifacts=False):
 
 def main():
     require_art = "--require-artifacts" in sys.argv[1:]
+    require_exe = "--require-exe" in sys.argv[1:]
     check_python()
     check_android()
     check_exe()
-    check_artifacts(require_artifacts=require_art)
+    check_artifacts(require_artifacts=require_art, require_exe=require_exe)
     bad = [x for x in R if not x[1]]
     print("\n%d 通过 / %d 失败" % (len(R) - len(bad), len(bad)), flush=True)
     return 1 if bad else 0

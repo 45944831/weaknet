@@ -18,6 +18,7 @@ ROOT = os.path.dirname(HERE)
 
 import http.server
 import json
+import shutil
 import socketserver
 import socket
 import subprocess
@@ -26,11 +27,20 @@ import threading
 import time
 import urllib.request
 
-ADB = r"C:\Program Files (x86)\Android\android-sdk\platform-tools\adb.exe"
-CTRL = "http://127.0.0.1:18899"          # -> 手机 8899
-PROXY = ("127.0.0.1", 18888)             # -> 手机 8888
-SRV_PORT = 9126                          # PC  HTTP 服务（adb reverse 回环到手机）
+EXIT_SKIP = 77
+ADB = (os.environ.get("WEAKNET_ADB") or shutil.which("adb")
+       or r"C:\Program Files (x86)\Android\android-sdk\platform-tools\adb.exe")
+SERIAL = os.environ.get("ANDROID_SERIAL", "").strip()
+CTRL = "http://127.0.0.1:18899"          # 运行时改为动态空闲端口 -> 手机 8899
+PROXY = ("127.0.0.1", 18888)             # 运行时改为动态空闲端口 -> 手机 8888
+SRV_PORT = 9126                          # 运行时改为动态空闲端口（adb reverse 回环到手机）
 RESULTS = []
+
+
+def adb_cmd(*args):
+    """所有 adb 调用显式带 -s SERIAL，杜绝多设备连接时打错机器或仅靠环境变量隐式选择。"""
+    prefix = [ADB] + (["-s", SERIAL] if SERIAL else [])
+    return prefix + list(args)
 
 
 def rec(name, ok, detail=""):
@@ -40,9 +50,31 @@ def rec(name, ok, detail=""):
 
 
 def sh(cmd, t=30):
-    p = subprocess.run([ADB, "shell", cmd], capture_output=True, text=True,
+    p = subprocess.run(adb_cmd("shell", cmd), capture_output=True, text=True,
                        encoding="utf-8", errors="ignore", timeout=t)
     return p.stdout.strip()
+
+
+def _distinct_ports(n):
+    socks = []
+    try:
+        for _ in range(n):
+            s = socket.socket()
+            s.bind(("127.0.0.1", 0))
+            socks.append(s)
+        return [s.getsockname()[1] for s in socks]
+    finally:
+        for s in socks:
+            s.close()
+
+
+def _device_online():
+    if not os.path.isfile(ADB) and not shutil.which(ADB):
+        return False
+    out = subprocess.run([ADB, "devices"], capture_output=True, text=True,
+                         timeout=20).stdout or ""
+    return any(len(l.split()) >= 2 and l.split()[0] == SERIAL and l.split()[1] == "device"
+               for l in out.splitlines())
 
 
 def api(path, data=None):
@@ -193,19 +225,39 @@ def guard_checks():
 
 
 def main():
+    global CTRL, PROXY, SRV_PORT
+    if not SERIAL or not _device_online():
+        print("SKIP：需 ANDROID_SERIAL 对应在线设备（状态为 device）与 adb", flush=True)
+        return EXIT_SKIP
+    ctrl_port, proxy_port, SRV_PORT = _distinct_ports(3)
+    CTRL = "http://127.0.0.1:%d" % ctrl_port
+    PROXY = ("127.0.0.1", proxy_port)
     srv = S(("127.0.0.1", SRV_PORT), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     print("PC 服务 127.0.0.1:%d 就绪" % SRV_PORT, flush=True)
 
-    subprocess.run([ADB, "reverse", "tcp:%d" % SRV_PORT, "tcp:%d" % SRV_PORT],
+    subprocess.run(adb_cmd("reverse", "tcp:%d" % SRV_PORT, "tcp:%d" % SRV_PORT),
                    capture_output=True, timeout=20)
-    subprocess.run([ADB, "forward", "tcp:18888", "tcp:8888"],
+    subprocess.run(adb_cmd("forward", "tcp:%d" % proxy_port, "tcp:8888"),
                    capture_output=True, timeout=20)
-    # CTRL = 127.0.0.1:18899 -> 手机 8899：api()/set_scene() 全靠这条 forward。
-    # 此前漏建，脚本一上来 api("/api/status") 连不上就判 FAIL，且后续
-    # via_proxy 在控制口不可达时拿到空响应抛 "proxy closed during headers"。
-    subprocess.run([ADB, "forward", "tcp:18899", "tcp:8899"],
+    subprocess.run(adb_cmd("forward", "tcp:%d" % ctrl_port, "tcp:8899"),
                    capture_output=True, timeout=20)
+    try:
+        return _run_checks()
+    finally:
+        try:
+            set_scene("direct", enable=False)
+        except Exception:
+            pass
+        srv.shutdown()
+        srv.server_close()
+        for cmd in (("forward", "--remove", "tcp:%d" % proxy_port),
+                    ("forward", "--remove", "tcp:%d" % ctrl_port),
+                    ("reverse", "--remove", "tcp:%d" % SRV_PORT)):
+            subprocess.run(adb_cmd(*cmd), capture_output=True, timeout=20)
+
+
+def _run_checks():
     sh("ls /data/local/tmp", t=10)
 
     st = api("/api/status")
@@ -297,7 +349,6 @@ def main():
         "up=%s down=%s total=%s active=%s" % (s.get("up"), s.get("down"),
                                               s.get("total"), s.get("active")))
 
-    srv.shutdown()
     bad = [x for x in RESULTS if not x[1]]
     print("\n===== 真机 ProxyServer 数据面：%d/%d 通过 ====="
           % (len(RESULTS) - len(bad), len(RESULTS)))

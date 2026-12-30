@@ -29,8 +29,11 @@
               CI 都不做 PR 阻断；显式 --layer perf 才跑，不进 all。
 * release    线上发布真值：离线 R+L + 联网 A + strict（需 GITHUB_TOKEN 联网）。
               默认跳过联网/strict，加 --online/--strict 才跑（见 --help）。
-* device     真机可执行层：设了 ANDROID_SERIAL 且设备在线就真实执行跨端行为对拍、
-              闭环真流量跳段、APK TUN 数据面、手机代理 E2E、控制接口与 USB 真机项；
+* device     真机可执行层：设了 ANDROID_SERIAL 且设备在线（状态精确为 device）就真实执行
+              跨端行为对拍、闭环真流量跳段、APK TUN 数据面、手机代理 E2E、控制接口与 USB 真机项；
+              设了 --dual-serial 或 ANDROID_SERIAL_2 时追加双机联调，否则双机项显式 SKIP。
+              进层前快照设备 forward/reverse 与预设/限速/VPN 状态，退层后恢复。
+              子脚本以退出码 77 报告环境不满足（如缺 nc/timeout）时记为显式 SKIP，不算 FAIL。
               未设设备则逐条显式 SKIP 并说明原因（不把 SKIP 当覆盖）。
               长时浸泡 / 人工合盖 / 旧版 EXE 对照仍只在 DEVICE_MANUAL 列出。
 
@@ -52,15 +55,22 @@ TMPDIR/TEMP/TMP 统一指向项目内 `_tmp/pytest_env`，绕开系统 temp 被�
 退出码：任一执行层失败即 1；被显式跳过的层不影响结果。
 """
 import argparse
+import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# 设备脚本约定：环境不满足（缺 nc/timeout、无指定设备、EXE 未起）时返回 77，
+# 本编排器把它记为显式 SKIP 而不是 FAIL（rc=2 曾被当 FAIL 误报）。
+EXIT_SKIP = 77
 
 # 注意：这里**不要** reconfigure 本进程的 stdout。
 # 本脚本的子门禁是直接继承 fd 输出的（run_one 不 capture），一旦父进程把
@@ -202,8 +212,12 @@ def _with_basetemp(argv):
     return list(argv) + ["--basetemp=%s" % bt]
 
 
-def run_one(name, argv, env, results, executed=None):
-    """执行一条门禁，记录 (层, 名称, 状态, 耗时秒)；executed 记录实际执行命令。"""
+def run_one(name, argv, env, results, executed=None, skipped=None):
+    """执行一条门禁，记录 (名称, 状态, 耗时秒)；executed 记录实际执行命令。
+
+    子进程返回 ``EXIT_SKIP``（77）时记为 ``SKIP``：不进 ``failed``，并向
+    ``skipped`` 追加说明（不把 SKIP 当覆盖）。其余非 0 退出码仍判 FAIL。
+    """
     argv = _with_basetemp(argv)
     if executed is not None:
         executed.append(fmt(argv))
@@ -217,10 +231,17 @@ def run_one(name, argv, env, results, executed=None):
         print("      FAIL 无法启动：%s" % exc)
         rc = 1
     secs = time.monotonic() - t0
-    status = "PASS" if rc == 0 else "FAIL"
+    if rc == 0:
+        status = "PASS"
+    elif rc == EXIT_SKIP:
+        status = "SKIP"
+        if skipped is not None:
+            skipped.append("%s（脚本返回 %d：环境不满足，不算覆盖）" % (name, EXIT_SKIP))
+    else:
+        status = "FAIL"
     print("      %s (%.1fs, rc=%d)" % (status, secs, rc))
     results.append((name, status, secs))
-    return rc == 0
+    return status != "FAIL"
 
 
 def device_awake_loop(serial, stop_ev):
@@ -245,6 +266,141 @@ def device_awake_loop(serial, stop_ev):
         stop_ev.wait(20.0)
 
 
+def parse_adb_online_serials(text):
+    """解析 `adb devices` 输出，只把状态精确为 `device` 的序列号算在线。
+
+    不能用 `serial in out` 子串匹配：offline / unauthorized 行同样带序列号，
+    且短序列号可能是其他行的子串。
+    """
+    online = set()
+    for line in (text or "").splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 2 and parts[0] != "List" and parts[1] == "device":
+            online.add(parts[0])
+    return online
+
+
+def _adb_lines(adb, args, timeout=20):
+    try:
+        p = subprocess.run([adb] + args, capture_output=True, text=True,
+                           encoding="utf-8", errors="ignore", timeout=timeout)
+        return p.stdout or ""
+    except Exception:
+        return ""
+
+
+def _device_forwards(adb, serial):
+    """该设备当前的 forward 规则（本地端口部分，如 tcp:12345 -> tcp:8899）。"""
+    out = _adb_lines(adb, ["forward", "--list"])
+    rules = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[0] == serial:
+            rules.append(parts[1])
+    return sorted(rules)
+
+
+def _device_reverses(adb, serial):
+    out = _adb_lines(adb, ["-s", serial, "reverse", "--list"])
+    rules = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0].startswith("tcp:"):
+            rules.append(parts[0])
+    return sorted(rules)
+
+
+def _free_local_port():
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+    finally:
+        s.close()
+
+
+def _ctrl_json(adb, serial, local_port, method, path, body=None):
+    """借临时 forward 调手机控制口；调用方负责建/拆 local_port 映射。"""
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request("http://127.0.0.1:%d%s" % (local_port, path),
+                                 data=data, method=method,
+                                 headers={"Content-Type": "application/json"} if data else {})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(req, timeout=8) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace") or "{}")
+
+
+def device_snapshot(serial, adb=None):
+    """记录进 device 层前的 forward/reverse 与关键运行状态，供退层恢复。"""
+    adb = adb or shutil.which("adb")
+    snap = {"adb": adb, "serial": serial, "forwards": [], "reverses": [],
+            "status": None, "local_port": None}
+    if not adb:
+        return snap
+    snap["forwards"] = _device_forwards(adb, serial)
+    snap["reverses"] = _device_reverses(adb, serial)
+    lp = _free_local_port()
+    _adb_lines(adb, ["-s", serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP"])
+    _adb_lines(adb, ["-s", serial, "shell", "am", "start", "-n", "com.weaknet.app/.MainActivity"])
+    _adb_lines(adb, ["-s", serial, "forward", "tcp:%d" % lp, "tcp:8899"])
+    time.sleep(1.0)
+    try:
+        for attempt in range(3):
+            try:
+                snap["status"] = _ctrl_json(adb, serial, lp, "GET", "/api/status")
+                snap["local_port"] = lp
+                break
+            except Exception:
+                if attempt == 2:
+                    raise
+                time.sleep(1.0)
+    except Exception as exc:
+        print("  [device] 状态快照读取失败（仅恢复转发映射）：%s" % exc)
+    finally:
+        _adb_lines(adb, ["-s", serial, "forward", "--remove", "tcp:%d" % lp])
+    return snap
+
+
+def device_restore(snap):
+    """按 device_snapshot 恢复设备：先撤测试新增映射，再还原 VPN/预设/限速状态。"""
+    adb, serial = snap.get("adb"), snap.get("serial")
+    if not adb:
+        return
+    for port in _device_forwards(adb, serial):
+        if port not in snap.get("forwards", []):
+            _adb_lines(adb, ["-s", serial, "forward", "--remove", port])
+    for port in _device_reverses(adb, serial):
+        if port not in snap.get("reverses", []):
+            _adb_lines(adb, ["-s", serial, "reverse", "--remove", port])
+
+    st = snap.get("status") or {}
+    if not st:
+        return
+    lp = _free_local_port()
+    _adb_lines(adb, ["-s", serial, "forward", "tcp:%d" % lp, "tcp:8899"])
+    try:
+        # /api/run 只控 limit_on，VPN 须走 /api/vpn；顺序：先停限速，再还原 VPN 与预设。
+        _ctrl_json(adb, serial, lp, "POST", "/api/run", {"enable": False})
+        want_vpn = bool(st.get("vpn_active"))
+        cur = _ctrl_json(adb, serial, lp, "GET", "/api/status")
+        if bool(cur.get("vpn_active")) != want_vpn:
+            _ctrl_json(adb, serial, lp, "POST", "/api/vpn", {"enable": want_vpn})
+            time.sleep(1.0)
+        key = str(st.get("preset_key") or "")
+        if key:
+            try:
+                _ctrl_json(adb, serial, lp, "POST", "/api/preset", {"key": key})
+            except Exception:
+                # 测试组合可能已被脚本清理；退回直连预设再恢复 limit_on
+                _ctrl_json(adb, serial, lp, "POST", "/api/preset", {"key": "direct"})
+        _ctrl_json(adb, serial, lp, "POST", "/api/run",
+                   {"enable": bool(st.get("limit_on"))})
+    except Exception as exc:
+        print("  [device] 状态恢复异常（请人工确认手机预设/VPN）：%s" % exc)
+    finally:
+        _adb_lines(adb, ["-s", serial, "forward", "--remove", "tcp:%d" % lp])
+
+
 def device_ready():
     """返回 (是否可执行, 原因)。有 ANDROID_SERIAL 且 adb 在线才真跑 device 层。"""
     serial = os.environ.get("ANDROID_SERIAL", "").strip()
@@ -258,8 +414,8 @@ def device_ready():
                              encoding="utf-8", errors="ignore", timeout=20).stdout
     except Exception as exc:
         return False, "adb devices 执行失败：%s" % exc
-    if serial not in out:
-        return False, "ANDROID_SERIAL=%s 不在 adb devices 里" % serial
+    if serial not in parse_adb_online_serials(out):
+        return False, "ANDROID_SERIAL=%s 不在 adb devices 的在线（device）列表里" % serial
     return True, serial
 
 
@@ -294,6 +450,10 @@ def main():
     ap.add_argument("--no-proxy", action="store_true",
                     help="strict 联网直连（代理证书问题时不关校验，只绕代理）")
     ap.add_argument("--skip-mutation", action="store_true", help="即使选了 mutation 也跳过")
+    ap.add_argument("--exe-only", action="store_true",
+                    help="artifact 层仅要求 EXE 产物（首项用 --require-exe），供只打 EXE 的 CI 使用")
+    ap.add_argument("--dual-serial", default=os.environ.get("ANDROID_SERIAL_2", ""),
+                    help="第二台设备序列号（或环境变量 ANDROID_SERIAL_2）：提供时在 device 层跑双机联调")
     args = ap.parse_args()
 
     if args.list:
@@ -348,6 +508,9 @@ def main():
               "受机器噪声影响不进 PR 阻断")
 
     device_ok, device_reason = (None, "")
+    awake_thread = None
+    stop_awake = None
+    dev_snap = None
     if "device" in layers:
         device_ok, device_reason = device_ready()
         if not device_ok:
@@ -355,72 +518,82 @@ def main():
                   % (device_reason, len(LAYERS["device"])))
             for name, _ in LAYERS["device"]:
                 skipped.append("device / %s（%s）" % (name, device_reason))
+            skipped.append("device / 双机联调（%s）" % device_reason)
         else:
-            print("\n[device] 可执行真机层（ANDROID_SERIAL=%s，%d 项）"
-                  % (device_reason, len(LAYERS["device"])))
+            print("\n[device] 可执行真机层（ANDROID_SERIAL=%s）" % device_reason)
+            dev_snap = device_snapshot(device_reason)
             stop_awake = threading.Event()
             awake_thread = threading.Thread(target=device_awake_loop,
                                             args=(device_reason, stop_awake), daemon=True)
             awake_thread.start()
 
-    for layer in layers:
-        if layer == "device" and not device_ok:
-            continue
-        if layer == "mutation" and args.skip_mutation:
-            print("\n[mutation] SKIP：--skip-mutation 指定跳过")
-            skipped.append("mutation（显式跳过）")
-            continue
-        if layer == "artifact" and not (ROOT / "WeakNet.exe").is_file():
-            continue
-        if layer == "java" and not (
-                ROOT / "android" / "sdk" / "platforms" / "android-34" / "android.jar").is_file():
-            continue
+    try:
+        for layer in layers:
+            if layer == "device" and not device_ok:
+                continue
+            if layer == "mutation" and args.skip_mutation:
+                print("\n[mutation] SKIP：--skip-mutation 指定跳过")
+                skipped.append("mutation（显式跳过）")
+                continue
+            if layer == "artifact" and not (ROOT / "WeakNet.exe").is_file():
+                continue
+            if layer == "java" and not (
+                    ROOT / "android" / "sdk" / "platforms" / "android-34" / "android.jar").is_file():
+                continue
 
-        steps = list(LAYERS.get(layer, []))
-        if layer == "device" and not (ROOT / "WeakNet.exe").is_file():
-            keep = []
-            for name, argv in steps:
-                if any("behavior_parity" in a or "closed_loop_live" in a for a in argv):
-                    print("\n  --- %s SKIP：缺 WeakNet.exe（跨端对拍需重打产物）" % name)
-                    skipped.append("device / %s（缺 WeakNet.exe）" % name)
+            steps = list(LAYERS.get(layer, []))
+            if layer == "artifact" and args.exe_only and steps:
+                # 不改 LAYERS["artifact"] 字面量（test_no_direct_sysproxy_write.py 依赖正则抽取）
+                steps[0] = ("产物版本真值（仅 EXE）", ["tests/_t_version.py", "--require-exe"])
+            if layer == "device":
+                if not (ROOT / "WeakNet.exe").is_file():
+                    keep = []
+                    for name, argv in steps:
+                        if any("behavior_parity" in a or "closed_loop_live" in a for a in argv):
+                            print("\n  --- %s SKIP：缺 WeakNet.exe（跨端对拍需重打产物）" % name)
+                            skipped.append("device / %s（缺 WeakNet.exe）" % name)
+                        else:
+                            keep.append((name, argv))
+                    steps = keep
+                dual_serial = args.dual_serial.strip()
+                adb_bin = shutil.which("adb")
+                online_serials = parse_adb_online_serials(
+                    _adb_lines(adb_bin, ["devices"])) if (adb_bin and dual_serial) else set()
+                if dual_serial and dual_serial in online_serials and dual_serial != device_reason:
+                    steps.append(("双机联调（发现/模板/分享/PIN/并发）",
+                                  ["tools/dual_device_check.py",
+                                   "--serial-a", device_reason, "--serial-b", dual_serial]))
                 else:
-                    keep.append((name, argv))
-            steps = keep
-        for name, argv, flag, reason in CONDITIONAL.get(layer, []):
-            if flag == "online" and args.online:
-                if args.no_proxy:
-                    argv = list(argv) + ["--no-proxy"]
-                steps.append((name, argv))
-            elif flag == "strict" and args.strict:
-                if args.no_proxy:
-                    argv = list(argv) + ["--no-proxy"]
-                steps.append((name, argv))
-            else:
-                print("\n  --- %s SKIP：%s" % (name, reason))
-                skipped.append(name)
+                    reason = ("第二台设备不在线或与本机相同" if dual_serial
+                              else "未指定 --dual-serial / ANDROID_SERIAL_2")
+                    print("\n  --- 双机联调 SKIP：%s" % reason)
+                    skipped.append("device / 双机联调（%s，不算覆盖）" % reason)
+            for name, argv, flag, reason in CONDITIONAL.get(layer, []):
+                if flag == "online" and args.online:
+                    if args.no_proxy:
+                        argv = list(argv) + ["--no-proxy"]
+                    steps.append((name, argv))
+                elif flag == "strict" and args.strict:
+                    if args.no_proxy:
+                        argv = list(argv) + ["--no-proxy"]
+                    steps.append((name, argv))
+                else:
+                    print("\n  --- %s SKIP：%s" % (name, reason))
+                    skipped.append(name)
 
-        print("\n[%s] %d 项" % (layer, len(steps)))
-        for name, argv in steps:
-            # _t_apk_tun_real.py 假设控制口 18899 已由外部 forward；可执行层补上
-            # 前置建立/事后清理，避免把「缺 forward」误报成产品失败。
-            own_forward = (layer == "device" and device_ok
-                           and any("_t_apk_tun_real.py" in a for a in argv))
-            adb = shutil.which("adb")
-            if own_forward:
-                subprocess.run([adb, "-s", device_reason, "forward", "tcp:18899", "tcp:8899"],
-                               capture_output=True, timeout=20)
-            try:
-                ok = run_one(name, argv, env, results, executed)
-            finally:
-                if own_forward:
-                    subprocess.run([adb, "-s", device_reason, "forward", "--remove", "tcp:18899"],
-                                   capture_output=True, timeout=20)
-            if not ok:
-                failed.append("%s / %s" % (layer, name))
-
-    if device_ok:
-        stop_awake.set()
-        awake_thread.join(timeout=3)
+            print("\n[%s] %d 项" % (layer, len(steps)))
+            for name, argv in steps:
+                ok = run_one(name, argv, env, results, executed, skipped=skipped)
+                if not ok:
+                    failed.append("%s / %s" % (layer, name))
+    finally:
+        if stop_awake is not None:
+            stop_awake.set()
+        if awake_thread is not None:
+            awake_thread.join(timeout=3)
+        if dev_snap is not None:
+            print("\n[device] 恢复进层前的 forward/reverse 与预设/VPN/限速状态")
+            device_restore(dev_snap)
 
     total = time.monotonic() - t_start
     n_pass = sum(1 for _, s, _ in results if s == "PASS")

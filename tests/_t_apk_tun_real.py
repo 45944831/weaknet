@@ -26,39 +26,45 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ADB = os.environ.get("WEAKNET_ADB") or r"C:/Program Files (x86)/Android/android-sdk/platform-tools/adb.exe"
+EXIT_SKIP = 77
+ADB = (os.environ.get("WEAKNET_ADB") or shutil.which("adb")
+       or r"C:/Program Files (x86)/Android/android-sdk/platform-tools/adb.exe")
+SERIAL = os.environ.get("ANDROID_SERIAL", "").strip()
 
 
-def keep_awake(budget_s=1800, every_s=12):
-    """后台守屏：ColorOS 一息屏就把目标进程整个冻结（logcat: OplusHansManager
-    "freeze uid: 10473 ... scene: LcdOff"），进程内的控制口随即不再 accept ——
-    外部表现是 curl 静默超时、adb reverse 报 Connection refused，等屏幕再亮
-    或唤醒后 12ms 内恢复。
+def adb_cmd(*args):
+    """统一显式带 -s SERIAL，多设备同时在线时不打错机器。"""
+    return [ADB] + (["-s", SERIAL] if SERIAL else []) + list(args)
 
-    在本机实测过三条路：`svc power stayon true` 被系统覆盖（dumpsys power 仍
-    是 Asleep）；`settings put global stay_on_while_plugged_in` 因 shell 没有
-    WRITE_SECURE_SETTINGS / WRITE_SETTINGS 直接抛 SecurityException；所以只能
-    周期性发 KEYCODE_WAKEUP 兜住。凡有长时间 adb 等待的脚本都该调一次。
+
+def keep_awake(stop_ev, every_s=12):
+    """后台守屏（可停止）：ColorOS 一息屏就把目标进程整个冻结（logcat:
+    OplusHansManager "freeze uid: ... scene: LcdOff"），控制口随即不再 accept。
+    用 stop_ev 结束而不是固定预算线程裸跑，测试结束即停止注入唤醒键。
     """
     def loop():
-        t0 = time.time()
-        while time.time() - t0 < budget_s:
+        while not stop_ev.is_set():
             try:
-                subprocess.run([ADB, "shell", "input keyevent KEYCODE_WAKEUP"],
+                subprocess.run(adb_cmd("shell", "input keyevent KEYCODE_WAKEUP"),
                                capture_output=True, timeout=20)
             except Exception:
                 pass
-            time.sleep(every_s)
-    threading.Thread(target=loop, daemon=True).start()
+            stop_ev.wait(every_s)
+    t = threading.Thread(target=loop, daemon=True)
+    t.start()
+    return t
 
-CTRL = "http://127.0.0.1:18899"
+CTRL = "http://127.0.0.1:18899"  # 运行时改为本脚本自管空闲端口 forward
 PHONE_SH = "/data/local/tmp/wn_real.sh"
 # 镜像选择：探针只能用裸 HTTP/1.0（设备侧无 TLS 客户端），且必须是**非本机**
 # 地址 —— 127.0.0.1 / adb reverse 走本地回环，不进 tun0，限速采集会全程满速。
@@ -108,9 +114,16 @@ echo "BYTES $SZ $S $E $TF $TN"
 
 
 def sh(cmd, t=180):
-    p = subprocess.run([ADB, "shell", cmd], capture_output=True, text=True,
+    p = subprocess.run(adb_cmd("shell", cmd), capture_output=True, text=True,
                        encoding="utf-8", errors="ignore", timeout=t)
     return (p.stdout or "").strip()
+
+
+def has_nc_and_timeout():
+    """探针依赖手机端 nc 与 timeout：部分 ROM（如 EMUI 14 / Android 12）未内置 nc，
+    缺工具时探针约百毫秒即退出、回 0 B，应报环境限制（SKIP）而非产品 FAIL。"""
+    out = sh("command -v nc >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 && echo WN_OK", t=15)
+    return "WN_OK" in out
 
 
 def api(path, data=None):
@@ -132,7 +145,7 @@ def rec(name, ok, detail=""):
 
 def push_probe():
     # 直接 stdin 落盘，避开 Git Bash 对 /data/... 的路径改写
-    p = subprocess.run([ADB, "shell", "cat > %s" % PHONE_SH], input=PROBE.encode(),
+    p = subprocess.run(adb_cmd("shell", "cat > %s" % PHONE_SH), input=PROBE.encode(),
                        capture_output=True, timeout=30)
     sh("chmod 755 %s" % PHONE_SH, t=15)
     return p.returncode == 0
@@ -152,18 +165,24 @@ def probe(nbytes=262144, tag=0, t=180):
 
 
 def pull_body(tag=0, nbytes=262144):
-    """把探针输出拉回 PC，拆掉响应头，返回 (正文, 正文sha256, 头长)。"""
-    local = os.path.join(HERE, "_tun_body_%d.bin" % tag)
-    subprocess.run([ADB, "pull", "/data/local/tmp/wn_real_%d.bin" % tag, local],
-                   capture_output=True, timeout=60)
-    if not os.path.exists(local):
-        return None, None, 0
-    with open(local, "rb") as f:
-        raw = f.read()
-    idx = raw.find(b"\r\n\r\n")
-    body = raw[idx + 4:] if idx >= 0 else b""
-    os.remove(local)
-    return body, hashlib.sha256(body).hexdigest(), (idx + 4 if idx >= 0 else 0)
+    """把探针输出拉回 PC，拆掉响应头，返回 (正文, 正文sha256, 头长)。
+
+    临时文件放系统 temp 且 finally 必删，不在 tests/ 目录残留 _tun_body_*.bin。
+    """
+    local = os.path.join(tempfile.gettempdir(), "_tun_body_%d_%d.bin" % (os.getpid(), tag))
+    try:
+        subprocess.run(adb_cmd("pull", "/data/local/tmp/wn_real_%d.bin" % tag, local),
+                       capture_output=True, timeout=60)
+        if not os.path.exists(local):
+            return None, None, 0
+        with open(local, "rb") as f:
+            raw = f.read()
+        idx = raw.find(b"\r\n\r\n")
+        body = raw[idx + 4:] if idx >= 0 else b""
+        return body, hashlib.sha256(body).hexdigest(), (idx + 4 if idx >= 0 else 0)
+    finally:
+        if os.path.exists(local):
+            os.remove(local)
 
 
 def scene(key):
@@ -176,7 +195,55 @@ def vpn(on):
     time.sleep(2.0)
 
 
+def _device_online():
+    if not os.path.isfile(ADB) and not shutil.which(ADB):
+        return False
+    out = subprocess.run([ADB, "devices"], capture_output=True, text=True,
+                         timeout=20).stdout or ""
+    return any(len(l.split()) >= 2 and l.split()[0] == SERIAL and l.split()[1] == "device"
+               for l in out.splitlines())
+
+
+def _free_port():
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+    finally:
+        s.close()
+
+
 def main():
+    global CTRL
+    if not SERIAL or not _device_online():
+        print("SKIP：需 ANDROID_SERIAL 对应在线设备（状态为 device）与 adb", flush=True)
+        return EXIT_SKIP
+    if not has_nc_and_timeout():
+        print("SKIP：设备 shell 缺少 nc 或 timeout（ROM 环境限制，非产品失败）", flush=True)
+        return EXIT_SKIP
+
+    ctrl_port = _free_port()
+    subprocess.run(adb_cmd("forward", "tcp:%d" % ctrl_port, "tcp:8899"),
+                   capture_output=True, timeout=20)
+    CTRL = "http://127.0.0.1:%d" % ctrl_port
+    # 唤醒手机并拉前台，避免 cached 冻结导致控制口假死
+    sh("input keyevent KEYCODE_WAKEUP", t=15)
+    sh("am start -n com.weaknet.app/.MainActivity", t=15)
+    stop_awake = threading.Event()
+    keep_awake(stop_awake)
+    try:
+        return _run_checks()
+    finally:
+        stop_awake.set()
+        api("/api/run", {"enable": False})
+        api("/api/vpn", {"enable": False})
+        api("/api/preset", {"key": "direct"})
+        sh("rm -f %s /data/local/tmp/wn_real_*.bin" % PHONE_SH, t=15)
+        subprocess.run(adb_cmd("forward", "--remove", "tcp:%d" % ctrl_port),
+                       capture_output=True, timeout=20)
+
+
+def _run_checks():
     if not push_probe():
         print("探针推送失败", flush=True)
         return 1
@@ -207,8 +274,9 @@ def main():
     # 这里只观测、不改路由——直接加 ::/0 会让 v6 包进 tun 后被解析器丢弃。
     try:
         os.environ.setdefault("WEAKNET_ADB", ADB)
+        os.environ.setdefault("ANDROID_SERIAL", SERIAL)
         import device_premise as _dp
-        _snap = _dp.snapshot()
+        _snap = _dp.snapshot(serial=SERIAL or None)
         rec("采集口径快照可读", _snap.get("scope") != "no-tun",
             "scope=%s ipv6_bypass=%s dns=%s mtu=%s"
             % (_snap.get("scope"), _snap.get("ipv6_bypass"),

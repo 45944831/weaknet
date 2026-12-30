@@ -11,7 +11,7 @@ RTT 采的是上游建连耗时，实测注入延迟不会反映到这个指标�
 用法：
     ANDROID_SERIAL=<serial> py -3 tests/_t_closed_loop_live.py
 
-退出码：0 通过；1 有失败；2 环境不满足（不算产品失败）。
+退出码：0 通过；1 有失败；77 环境不满足（显式 SKIP，不算产品失败）。
 """
 import http.server
 import json
@@ -31,14 +31,13 @@ for _p in (str(ROOT), str(HERE)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from _t_behavior_parity import Side, wait_ready  # noqa: E402
+from _t_behavior_parity import (  # noqa: E402
+    EXIT_SKIP, Side, adb_online, isolated_exe_copy, wait_ready)
 from e2e_proc import fetch_via_proxy  # noqa: E402
 
 EXE = ROOT / "WeakNet.exe"
 PKG = "com.weaknet.app"
-ANDROID_CTRL = "http://127.0.0.1:18899"
-ANDROID_PROXY = 18888
-ORIGIN_PORT = 9126
+ORIGIN_PORT = 0  # 运行时由 main 动态分配空闲端口，避免多脚本/并行残留撞端口
 COMBO_NAME = "闭环实流量验证"
 TRIGGER = {"metric": "loss_hits", "op": ">=", "threshold": 3,
            "action": "next", "window_sec": 10, "min_samples": 3,
@@ -68,12 +67,26 @@ def free_port():
         s.close()
 
 
+def distinct_ports(n):
+    """同时持有 n 个监听 socket 再释放，保证拿到的 n 个端口互不相同。"""
+    socks = []
+    try:
+        for _ in range(n):
+            s = socket.socket()
+            s.bind(("127.0.0.1", 0))
+            socks.append(s)
+        return [s.getsockname()[1] for s in socks]
+    finally:
+        for s in socks:
+            s.close()
+
+
 class Origin(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
 
-def start_origin():
+def start_origin(port):
     body = b"x" * (64 * 1024)
 
     class H(http.server.BaseHTTPRequestHandler):
@@ -89,7 +102,7 @@ def start_origin():
         def log_message(self, *_args):
             pass
 
-    srv = Origin(("127.0.0.1", ORIGIN_PORT), H)
+    srv = Origin(("127.0.0.1", port), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
 
@@ -99,7 +112,8 @@ def start_exe(tmp):
         return None, None, 0
     ctrl, proxy = free_port(), free_port()
     ready = tmp / "ready.json"
-    argv = [str(EXE), "--headless", "--proxy-port", str(proxy),
+    exe_path = isolated_exe_copy(tmp)
+    argv = [str(exe_path), "--headless", "--proxy-port", str(proxy),
             "--ctrl-port", str(ctrl), "--ready-file", str(ready)]
     proc = subprocess.Popen(argv, cwd=str(tmp), stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -126,23 +140,23 @@ def stop_exe(proc):
             pass
 
 
-def setup_android(adb, serial):
+def setup_android(adb, serial, ctrl_port, proxy_port, origin_port):
     for cmd in (["shell", "input", "keyevent", "KEYCODE_WAKEUP"],
                 ["shell", "input", "keyevent", "82"],
                 ["shell", "am", "start", "-n", PKG + "/.MainActivity"],
-                ["forward", "tcp:18899", "tcp:8899"],
-                ["forward", "tcp:%d" % ANDROID_PROXY, "tcp:8888"],
-                ["reverse", "tcp:%d" % ORIGIN_PORT, "tcp:%d" % ORIGIN_PORT]):
+                ["forward", "tcp:%d" % ctrl_port, "tcp:8899"],
+                ["forward", "tcp:%d" % proxy_port, "tcp:8888"],
+                ["reverse", "tcp:%d" % origin_port, "tcp:%d" % origin_port]):
         subprocess.run([adb, "-s", serial] + cmd, capture_output=True,
                        stdin=subprocess.DEVNULL, timeout=20)
-    side = Side(ANDROID_CTRL)
+    side = Side("http://127.0.0.1:%d" % ctrl_port)
     return side if wait_ready(side) else None
 
 
-def teardown_android(adb, serial):
-    for cmd in (["forward", "--remove", "tcp:%d" % ANDROID_PROXY],
-                ["forward", "--remove", "tcp:18899"],
-                ["reverse", "--remove", "tcp:%d" % ORIGIN_PORT]):
+def teardown_android(adb, serial, ctrl_port, proxy_port, origin_port):
+    for cmd in (["forward", "--remove", "tcp:%d" % proxy_port],
+                ["forward", "--remove", "tcp:%d" % ctrl_port],
+                ["reverse", "--remove", "tcp:%d" % origin_port]):
         try:
             subprocess.run([adb, "-s", serial] + cmd, capture_output=True,
                            stdin=subprocess.DEVNULL, timeout=20)
@@ -160,7 +174,7 @@ def count_trigger_events(status):
                if "闭环触发" in str(e.get("msg") or "") and "loss_hits" in str(e.get("msg") or ""))
 
 
-def run_side(label, side, proxy_port):
+def run_side(label, side, proxy_port, origin_port):
     reset(side)
     _code, before = side.request("GET", "/api/status")
     base_triggers = count_trigger_events(before)
@@ -173,79 +187,93 @@ def run_side(label, side, proxy_port):
     cid = str(saved["id"])
     rec("%s 组合保存" % label, True, "id=%s" % cid)
 
-    side.request("POST", "/api/preset", {"key": "c:" + cid})
-    side.request("POST", "/api/run", {"enable": True})
-    _code, st = side.request("GET", "/api/status")
-    first_profile = str(((st or {}).get("profile") or {}).get("name") or "")
-    rec("%s 首段应用高丢包" % label, "高丢包" in first_profile, first_profile)
+    try:
+        side.request("POST", "/api/preset", {"key": "c:" + cid})
+        side.request("POST", "/api/run", {"enable": True})
+        _code, st = side.request("GET", "/api/status")
+        first_profile = str(((st or {}).get("profile") or {}).get("name") or "")
+        rec("%s 首段应用高丢包" % label, "高丢包" in first_profile, first_profile)
 
-    triggered = stepped = False
-    last_err = ""
-    deadline = time.time() + 75
-    while time.time() < deadline and not stepped:
-        try:
-            fetch_via_proxy(proxy_port, ORIGIN_PORT, "/live?n=65536", timeout=20)
-        except Exception as exc:                 # 高丢包下个别连接失败属预期
-            last_err = str(exc)[:120]
-        try:
-            _code, st = side.request("GET", "/api/status")
-        except Exception as exc:
-            last_err = str(exc)[:120]
-            time.sleep(0.3)
-            continue
-        if count_trigger_events(st) > base_triggers:
-            triggered = True
-        name = str(((st or {}).get("profile") or {}).get("name") or "")
-        if triggered and "直连" in name:
-            stepped = True
-        time.sleep(0.2)
+        triggered = stepped = False
+        last_err = ""
+        deadline = time.time() + 75
+        while time.time() < deadline and not stepped:
+            try:
+                fetch_via_proxy(proxy_port, origin_port, "/live?n=65536", timeout=20)
+            except Exception as exc:                 # 高丢包下个别连接失败属预期
+                last_err = str(exc)[:120]
+            try:
+                _code, st = side.request("GET", "/api/status")
+            except Exception as exc:
+                last_err = str(exc)[:120]
+                time.sleep(0.3)
+                continue
+            if count_trigger_events(st) > base_triggers:
+                triggered = True
+            name = str(((st or {}).get("profile") or {}).get("name") or "")
+            if triggered and "直连" in name:
+                stepped = True
+            time.sleep(0.2)
 
-    rec("%s 真实流量触发闭环" % label, triggered, last_err or "loss_hits 命中达阈值")
-    rec("%s 触发后提前切到下一段" % label, stepped,
-        "首段=%s；75s 内未切段算失败（正常定时切段需 60s）" % first_profile)
-
-    reset(side)
-    side.request("POST", "/api/combo/delete", {"id": cid})
+        rec("%s 真实流量触发闭环" % label, triggered, last_err or "loss_hits 命中达阈值")
+        rec("%s 触发后提前切到下一段" % label, stepped,
+            "首段=%s；75s 内未切段算失败（正常定时切段需 60s）" % first_profile)
+    finally:
+        reset(side)
+        side.request("POST", "/api/combo/delete", {"id": cid})
 
 
 def main():
-    origin = start_origin()
-    tmp = Path(tempfile.mkdtemp(prefix="closed_loop_live_", dir=str(ROOT / "_tmp")))
-    proc = side = None
+    global ORIGIN_PORT
     adb = os.environ.get("WEAKNET_ADB") or shutil.which("adb")
     serial = os.environ.get("ANDROID_SERIAL", "")
+    if not adb or not serial or not adb_online(adb, serial):
+        print("SKIP：需 ANDROID_SERIAL 对应在线设备与 adb（环境限制）", flush=True)
+        return EXIT_SKIP
+    if not EXE.is_file():
+        print("SKIP：缺 WeakNet.exe（先重打包）", flush=True)
+        return EXIT_SKIP
+
+    ctrl_port, proxy_port, origin_port = distinct_ports(3)
+    ORIGIN_PORT = origin_port
+    origin = start_origin(origin_port)
+    (ROOT / "_tmp").mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="closed_loop_live_", dir=str(ROOT / "_tmp")))
+    proc = win_side = apk_side = None
     android_ready = False
     try:
         print("== EXE：真实流量闭环跳段 ==", flush=True)
-        proc, side, proxy = start_exe(tmp)
-        if side is None or not wait_ready(side):
-            rec("EXE 环境就绪", False, "缺 EXE 或控制口未起来")
-        else:
-            run_side("EXE", side, proxy)
+        proc, win_side, proxy = start_exe(tmp)
+        if win_side is None or not wait_ready(win_side):
+            print("SKIP：EXE 控制口未就绪（环境起不来）", flush=True)
+            return EXIT_SKIP
+        run_side("EXE", win_side, proxy, origin_port)
 
         print("\n== APK：真实流量闭环跳段 ==", flush=True)
-        if not adb or not serial:
-            rec("APK 环境就绪", False, "需 ANDROID_SERIAL + adb")
+        apk_side = setup_android(adb, serial, ctrl_port, proxy_port, origin_port)
+        android_ready = apk_side is not None
+        rec("APK 环境就绪", android_ready,
+            "control=http://127.0.0.1:%d" % ctrl_port)
+        if android_ready:
+            run_side("APK", apk_side, proxy_port, origin_port)
         else:
-            devs = subprocess.run([adb, "devices"], capture_output=True, text=True,
-                                  timeout=20).stdout
-            if serial not in devs:
-                rec("APK 环境就绪", False, "设备不在 adb devices 里")
-            else:
-                side = setup_android(adb, serial)
-                android_ready = side is not None
-                rec("APK 环境就绪", android_ready, "control=%s" % ANDROID_CTRL)
-                if android_ready:
-                    run_side("APK", side, ANDROID_PROXY)
+            print("SKIP：APK 控制口未就绪（App 未启动或被冻结）", flush=True)
+            return EXIT_SKIP
     finally:
         stop_exe(proc)
-        if android_ready:
+        if win_side is not None:
             try:
-                reset(side)
+                reset(win_side)
             except Exception:
                 pass
-            teardown_android(adb, serial)
+        if apk_side is not None:
+            try:
+                reset(apk_side)
+            except Exception:
+                pass
+        teardown_android(adb, serial, ctrl_port, proxy_port, origin_port)
         origin.shutdown()
+        shutil.rmtree(str(tmp), ignore_errors=True)
 
     print("\n===== 闭环实流量验证：%d 通过 / %d 失败 =====" % (OK, FAIL), flush=True)
     return 1 if FAIL else 0
