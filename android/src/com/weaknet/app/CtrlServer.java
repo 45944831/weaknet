@@ -440,11 +440,13 @@ public class CtrlServer implements Runnable {
                 try {
                     List<Map<String, Object>> plan = ConfigTplIo.plan(
                             ConfigTplIo.parse(body), false);
-                    int applied = ConfigTplIo.applyPlan(plan);
+                    ConfigTpl.ApplyResult res = ConfigTplIo.applyPlan(plan);
                     JSONObject o = new JSONObject();
-                    o.put("ok", true);
-                    o.put("applied", applied);
-                    respond(200, JSON_CT, o.toString().getBytes("UTF-8"));
+                    o.put("ok", res.ok());
+                    o.put("applied", res.applied);
+                    o.put("total", res.total);
+                    if (res.error != null) o.put("error", res.error);
+                    respond(res.ok() ? 200 : 400, JSON_CT, o.toString().getBytes("UTF-8"));
                 } catch (Exception e) {
                     JSONObject o = new JSONObject();
                     try {
@@ -675,6 +677,21 @@ public class CtrlServer implements Runnable {
                             s.seconds = so.optInt("seconds", 0);
                             steps.add(s);
                         }
+                    }
+                    // 与桌面 /api/combo 同语义：保存前校验 u: 自定义场景引用，
+                    // 不存下「看着排好了、播起来全是空段」的组合
+                    List<String> badRefs = MyCombos.missingRefs(steps);
+                    if (!badRefs.isEmpty()) {
+                        StringBuilder sb = new StringBuilder("第 ");
+                        for (int i = 0; i < badRefs.size(); i++) {
+                            if (i > 0) sb.append("、");
+                            sb.append(badRefs.get(i));
+                        }
+                        sb.append(" 段引用的场景不存在，请先在编辑器里改掉");
+                        JSONObject err = new JSONObject();
+                        err.put("error", sb.toString());
+                        respond(400, JSON_CT, err.toString().getBytes("UTF-8"));
+                        return;
                     }
                     // 与桌面 /api/combo 同语义：省略或 null 保留已有规则；
                     // 显式给出 trigger（含 {} 或非法值）则以本次为准，非法/空即清空

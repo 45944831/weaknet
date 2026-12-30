@@ -40,6 +40,13 @@ def _json(url, payload=None, timeout=5):
         return json.loads(resp.read().decode("utf-8"))
 
 
+def clean_profile(prof):
+    """只保留规格参数白名单（剥掉 name 等界面字段），供导出与导入共用。"""
+    if not isinstance(prof, dict):
+        return {}
+    return {k: v for k, v in prof.items() if k in PARAM_KEYS}
+
+
 def export_config(base_url, timeout=5, getter=None, include_rules=False):
     get = getter or (lambda path: _json(base_url.rstrip("/") + path, timeout=timeout))
     params = get("/api/params")
@@ -49,7 +56,7 @@ def export_config(base_url, timeout=5, getter=None, include_rules=False):
     if not isinstance(presets, list) or not isinstance(combos, list):
         raise ConfigError("控制口返回的预设/组合不是数组")
     clean_presets = [{"id": p.get("id"), "name": p.get("name"),
-                      "profile": dict(p.get("profile") or {})}
+                      "profile": clean_profile(p.get("profile"))}
                      for p in presets if isinstance(p, dict)]
     clean_combos = []
     for c in combos:
@@ -92,12 +99,20 @@ def validate(bundle, allow_other_spec=False):
         raise ConfigError("规格哈希不匹配：模板 %s / 当前 %s（确认后再用 --allow-other-spec）"
                           % (bundle.get("spec_hash"), CF.SPEC_HASH))
     keys = PARAM_KEYS
+    # 兼容旧模板：Profile.toJson / _norm_user_profile 会把显示名混进参数表。
+    # 导出侧已剥离；导入侧只容忍 name 这一个兼容键并规范化，其它未知键仍拒绝。
+    tpl_ids = set()
     for i, p in enumerate(presets):
         if not isinstance(p, dict) or not str(p.get("name") or "").strip():
             raise ConfigError("第 %d 个自定义场景缺少名称" % (i + 1))
         prof = p.get("profile")
         if not isinstance(prof, dict):
             raise ConfigError("第 %d 个自定义场景缺少 profile" % (i + 1))
+        if "name" in prof:
+            prof = {k: v for k, v in prof.items() if k != "name"}
+            p["profile"] = prof
+        if p.get("id"):
+            tpl_ids.add(str(p["id"]))
         if keys:
             bad = [k for k in prof if k not in keys]
             if bad:
@@ -134,6 +149,14 @@ def validate(bundle, allow_other_spec=False):
                 raise ConfigError("第 %d 个组合第 %d 段时长超出上限" % (i + 1, j))
             if int(mi) <= 0 and int(se) <= 0:
                 raise ConfigError("第 %d 个组合第 %d 段时长为空" % (i + 1, j))
+            # 组合步骤里的 u:<id> 必须能在模板自带的 presets 中解析，
+            # 否则跨机导入会先写预设、再在 /api/combo 处 400 留下半成品。
+            key = str(s.get("key") or "").strip()
+            if key.startswith(P.USER_PRESET_KEY_PREFIX):
+                old = key[len(P.USER_PRESET_KEY_PREFIX):]
+                if old not in tpl_ids:
+                    raise ConfigError("第 %d 个组合第 %d 段引用的自定义场景「%s」不在模板中（悬空引用）"
+                                      % (i + 1, j, old))
         if c.get("trigger") is not None and P.norm_combo_trigger(c.get("trigger")) is None:
             raise ConfigError("第 %d 个组合的闭环规则不合法" % (i + 1))
     if "rules" in bundle:
@@ -152,7 +175,8 @@ def import_plan(bundle, include_rules=False):
     """模板 → 控制动作列表；保持导入顺序，先场景后组合，规则默认不下发。"""
     plan = []
     for p in bundle["presets"]:
-        plan.append({"/api/upreset": {"name": p["name"], "profile": p["profile"],
+        plan.append({"/api/upreset": {"name": p["name"],
+                                     "profile": clean_profile(p.get("profile")),
                                      "id": p.get("id")}})
     for c in bundle["combos"]:
         action = {"name": c["name"], "loop": bool(c.get("loop")),
@@ -174,8 +198,59 @@ def import_plan(bundle, include_rules=False):
 
 
 def apply_plan(plan, base_url, timeout=5, poster=None):
+    """按计划下发；模板 id 解耦为本机新 id，重写组合里的 u: 引用。
+
+    导入语义是「模板副本」：一律让本机分配新 id，绝不因模板 id 撞车覆盖
+    本机无关预设/组合。悬空 u: 引用在写入任何一项之前整体拒绝；中途失败时
+    报出「已导入前 N 项，第 M 项失败」，不谎报成功。
+    """
     post = poster or (lambda path, body: _json(base_url.rstrip("/") + path, body, timeout))
+    tpl_ids = set()
     for action in plan:
+        body = action.get("/api/upreset") if isinstance(action, dict) else None
+        if isinstance(body, dict) and body.get("id"):
+            tpl_ids.add(str(body["id"]))
+    for idx, action in enumerate(plan, 1):
+        body = action.get("/api/combo") if isinstance(action, dict) else None
+        if not isinstance(body, dict):
+            continue
+        for j, s in enumerate(body.get("steps") or [], 1):
+            key = str((s or {}).get("key") or "").strip() if isinstance(s, dict) else ""
+            if key.startswith(P.USER_PRESET_KEY_PREFIX):
+                old = key[len(P.USER_PRESET_KEY_PREFIX):]
+                if old not in tpl_ids:
+                    raise ConfigError("第 %d 项组合第 %d 段引用的自定义场景「%s」不在模板中，未导入任何项"
+                                      % (idx, j, old))
+    id_map = {}
+    ok_n = 0
+    for idx, action in enumerate(plan, 1):
         for path, body in action.items():
-            post(path, body)
-    return len(plan)
+            payload = dict(body) if isinstance(body, dict) else body
+            try:
+                if path == "/api/upreset" and isinstance(payload, dict):
+                    old_id = str(payload.pop("id", "") or "")
+                    res = post(path, payload)
+                    # /api/upreset 响应带保存后的真实 id；纯桩无返回时不重建映射
+                    new_id = str(res.get("id") or "") if isinstance(res, dict) else ""
+                    if old_id and new_id:
+                        id_map[old_id] = new_id
+                elif path == "/api/combo" and isinstance(payload, dict):
+                    payload.pop("id", None)
+                    steps = []
+                    for s in payload.get("steps") or []:
+                        row = dict(s) if isinstance(s, dict) else s
+                        if isinstance(row, dict):
+                            key = str(row.get("key") or "")
+                            if key.startswith(P.USER_PRESET_KEY_PREFIX):
+                                old = key[len(P.USER_PRESET_KEY_PREFIX):]
+                                if old in id_map:
+                                    row["key"] = P.USER_PRESET_KEY_PREFIX + id_map[old]
+                        steps.append(row)
+                    payload["steps"] = steps
+                    post(path, payload)
+                else:
+                    post(path, payload)
+                ok_n += 1
+            except Exception as e:
+                raise ConfigError("已导入前 %d 项，第 %d 项（%s）失败：%s" % (ok_n, idx, path, e))
+    return ok_n

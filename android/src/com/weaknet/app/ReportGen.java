@@ -631,6 +631,45 @@ public final class ReportGen {
             o.append("\n");
         }
 
+        // 5.1 闭环触发时间线（与桌面 report_gen.py 同标题与字段顺序；
+        //     优先 status.closed_loop_events，缺失时回退事件流「闭环触发：」前缀）
+        List<Object> clRecords = asList(status.get("closed_loop_events"));
+        List<Map<String, Object>> cl = new ArrayList<Map<String, Object>>();
+        if (clRecords != null) {
+            for (Object ro : clRecords) {
+                Map<String, Object> r = asMap(ro);
+                if (r == null) continue;
+                Map<String, Object> ev = new LinkedHashMap<String, Object>();
+                ev.put("t", s(r, "t", ""));
+                ev.put("msg", "闭环触发：" + s(r, "metric", "") + " " + s(r, "op", ">=")
+                        + " " + s(r, "threshold", "") + "（实测 " + s(r, "value", "")
+                        + "）→ " + s(r, "action", ""));
+                cl.add(ev);
+            }
+        } else {
+            for (Object eo : evs == null ? new ArrayList<Object>() : evs) {
+                Map<String, Object> e = asMap(eo);
+                if (e == null) continue;
+                String msg = s(e, "msg", "");
+                if (e.get("closed_loop") instanceof Map || msg.startsWith("闭环触发：")) {
+                    Map<String, Object> ev = new LinkedHashMap<String, Object>();
+                    ev.put("t", s(e, "t", ""));
+                    ev.put("msg", msg);
+                    cl.add(ev);
+                }
+            }
+        }
+        if (!cl.isEmpty()) {
+            o.append("### 闭环触发时间线\n\n");
+            o.append("组合按实测结果自动换段 / 停止的决策（按发生顺序，共 ")
+             .append(cl.size()).append(" 次）：\n\n");
+            for (Map<String, Object> e : cl) {
+                o.append("- `[").append(cell(s(e, "t", ""))).append("]` ")
+                 .append(mdText(s(e, "msg", ""))).append("\n");
+            }
+            o.append("\n");
+        }
+
         // 6. 帧统计（仅当调用方传入 frames）
         Map<String, Object> frames = asMap(status.get("frames"));
         if (frames != null && !frames.isEmpty()) {

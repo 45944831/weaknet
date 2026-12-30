@@ -296,6 +296,7 @@ SOURCES = {
     "test_unit_wn_har.py": ["产品决策", "协议真值"],
     "test_unit_wn_plot.py": ["产品决策", "实测真值"],
     "test_unit_wn_compare.py": ["产品决策", "实测真值"],
+    "test_prop_config_tpl.py": ["规格真值", "跨端对拍", "数学真值"],
     "test_unit_wn_config.py": ["产品决策", "spec/spec.json",
                                "tools/wn_config.py", "wn_config_tpl.py",
                                "gui/configtpl.py"],

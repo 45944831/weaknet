@@ -29,8 +29,10 @@
               CI 都不做 PR 阻断；显式 --layer perf 才跑，不进 all。
 * release    线上发布真值：离线 R+L + 联网 A + strict（需 GITHUB_TOKEN 联网）。
               默认跳过联网/strict，加 --online/--strict 才跑（见 --help）。
-* device     真机 / USB / 固定源站 / 浸泡 / 真休眠：需 ANDROID_SERIAL 与人工，
-              本脚本只列出命令并按门控跳过，不假装跑过。
+* device     真机可执行层：设了 ANDROID_SERIAL 且设备在线就真实执行跨端行为对拍、
+              闭环真流量跳段、APK TUN 数据面、手机代理 E2E、控制接口与 USB 真机项；
+              未设设备则逐条显式 SKIP 并说明原因（不把 SKIP 当覆盖）。
+              长时浸泡 / 人工合盖 / 旧版 EXE 对照仍只在 DEVICE_MANUAL 列出。
 
 用法
 ----
@@ -51,8 +53,10 @@ TMPDIR/TEMP/TMP 统一指向项目内 `_tmp/pytest_env`，绕开系统 temp 被�
 """
 import argparse
 import os
+import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -92,6 +96,8 @@ LAYERS = {
         ("关窗收尾（C1~C4）", ["tests/_t_close_states.py"]),
         ("全量 pytest + 覆盖率（门槛 94）",
          ["-m", "pytest", "--cov", "--cov-report=term-missing", "--cov-fail-under=94"]),
+        # 总覆盖率 94% 会掩盖新模块盲区；关键新模块单独设行/分支下限（只升不降）。
+        ("关键新模块单文件覆盖率下限", ["tools/check_critical_cov.py"]),
     ],
     "java": [
         ("Java 纯 JDK 单测", ["tools/check_java.py"]),
@@ -118,7 +124,17 @@ LAYERS = {
     "release": [
         ("发布真值离线 R+L", ["tests/_t_release.py"]),
     ],
-    "device": [],  # 只列出，不自动跑（见 DEVICE_MANUAL）
+    # 真机可执行层（2026-12-29 共享测试方法 §1.2：清单层 ≠ 已执行层）。
+    # 由 ANDROID_SERIAL + adb devices 门控：有设备就真跑，无设备逐条 SKIP 并报原因。
+    # 不进默认 local 层；--layer device 或 --layer all（含设备）时执行。
+    "device": [
+        ("跨端行为语义对拍", ["tests/_t_behavior_parity.py"]),
+        ("闭环真流量跳段", ["tests/_t_closed_loop_live.py"]),
+        ("APK TUN 数据面", ["tests/_t_apk_tun_real.py"]),
+        ("手机代理 E2E", ["tests/_t_phone_proxy_e2e.py"]),
+        ("控制接口真机", ["-m", "pytest", "-m", "device", "tests/test_device_api.py", "-q"]),
+        ("USB 接管真机", ["-m", "pytest", "-m", "device", "tests/test_device_usb.py", "-q"]),
+    ],
 }
 
 # 需外部条件的命令：only_if 满足才跑，否则记为 SKIP 并说明原因。
@@ -131,20 +147,13 @@ CONDITIONAL = {
     ],
 }
 
-# 真机 / 长时 / 人工项目：本脚本永远只列出，不执行（防止「假装在跑」）。
+# 长时 / 人工 / 需额外外部包体的项目：本脚本只列出，不自动执行。
+# 有设备即可自动跑的真机项已上移到 LAYERS["device"]，不再停留在「只列不跑」清单。
 # 每条 (说明, 命令, 条件)。
 DEVICE_MANUAL = [
-    # 真实 EXE ↔ 真实 APK 的跨端行为语义对拍（复审 06/07/08 那类契约/规格层测不出的漂移）
-    ("跨端行为语义对拍", "py -3 tests/_t_behavior_parity.py", "ANDROID_SERIAL + adb + 重打的 EXE"),
-    # 闭环触发的真实流量全链路：控制口落库/回读之外的「真的跳段」验证
-    ("闭环真流量跳段", "py -3 tests/_t_closed_loop_live.py", "ANDROID_SERIAL + adb + 重打的 EXE"),
     # 上一版 ↔ 当前版 EXE 的既有能力不退化对照（锁「被改掉的旧能力」）
     ("双版本行为对照", "py -3 tests/_t_dual_version.py --old <旧版EXE> --new WeakNet.exe",
      "需保留上一版 EXE 包体"),
-    ("APK TUN 数据面", "py -3 tests/_t_apk_tun_real.py", "ANDROID_SERIAL + adb"),
-    ("手机代理 E2E", "py -3 tests/_t_phone_proxy_e2e.py", "ANDROID_SERIAL + adb"),
-    ("控制接口真机", 'py -3 -m pytest -m device tests/test_device_api.py -q', "ANDROID_SERIAL + adb"),
-    ("USB 接管真机", 'py -3 -m pytest -m device tests/test_device_usb.py -q', "ANDROID_SERIAL + adb"),
     ("参数采集七相位", "py -3 tests/_t_20261116_param.py all --rounds 3", "ANDROID_SERIAL + 外网"),
     ("真实客户端穿代理", "py -3 tests/_t_real_client.py --browser", "系统 curl.exe + Edge"),
     ("浸泡 20 分钟", "py -3 tests/perf/soak.py --minutes 20 --interval 15", "需长时，夜间 job"),
@@ -152,7 +161,8 @@ DEVICE_MANUAL = [
     ("休眠/唤醒恢复", "py -3 tests/_t_suspend_resume.py --real", "需人工合盖"),
 ]
 
-AUTO_LAYERS = ("local", "java", "artifact", "mutation", "release")
+# all 含 device：有 ANDROID_SERIAL 就真跑，无设备显式 SKIP（不把 SKIP 当覆盖）。
+AUTO_LAYERS = ("local", "java", "artifact", "mutation", "release", "device")
 ALL_ORDER = ("local", "java", "artifact", "mutation", "perf", "release", "device")
 
 
@@ -192,9 +202,11 @@ def _with_basetemp(argv):
     return list(argv) + ["--basetemp=%s" % bt]
 
 
-def run_one(name, argv, env, results):
-    """执行一条门禁，记录 (层, 名称, 状态, 耗时秒)。"""
+def run_one(name, argv, env, results, executed=None):
+    """执行一条门禁，记录 (层, 名称, 状态, 耗时秒)；executed 记录实际执行命令。"""
     argv = _with_basetemp(argv)
+    if executed is not None:
+        executed.append(fmt(argv))
     print("\n  >>> %s" % name)
     print("      $ %s" % fmt(argv))
     t0 = time.monotonic()
@@ -211,21 +223,64 @@ def run_one(name, argv, env, results):
     return rc == 0
 
 
+def device_awake_loop(serial, stop_ev):
+    """仅在屏幕已 Asleep 时发一次 KEYCODE_WAKEUP（20s 检查）。
+
+    不要每 11s 持续注入 Shift/MENU 等修饰键：ColorOS 对无焦点窗口的输入分发
+    会判 `Input dispatching timed out` ANR 并直接杀进程（2026-12-30 实测踩坑）。
+    """
+    adb = shutil.which("adb")
+    if not adb:
+        return
+    while not stop_ev.is_set():
+        try:
+            p = subprocess.run([adb, "-s", serial, "shell", "dumpsys", "power"],
+                               capture_output=True, text=True, encoding="utf-8",
+                               errors="ignore", timeout=10)
+            if "mWakefulness=Asleep" in p.stdout:
+                subprocess.run([adb, "-s", serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP"],
+                               capture_output=True, timeout=10)
+        except Exception:
+            pass
+        stop_ev.wait(20.0)
+
+
+def device_ready():
+    """返回 (是否可执行, 原因)。有 ANDROID_SERIAL 且 adb 在线才真跑 device 层。"""
+    serial = os.environ.get("ANDROID_SERIAL", "").strip()
+    adb = shutil.which("adb")
+    if not adb:
+        return False, "缺 adb（ANDROID_SERIAL 未生效）"
+    if not serial:
+        return False, "未设置 ANDROID_SERIAL（设为本机 adb devices 中的序列号即真跑）"
+    try:
+        out = subprocess.run([adb, "devices"], capture_output=True, text=True,
+                             encoding="utf-8", errors="ignore", timeout=20).stdout
+    except Exception as exc:
+        return False, "adb devices 执行失败：%s" % exc
+    if serial not in out:
+        return False, "ANDROID_SERIAL=%s 不在 adb devices 里" % serial
+    return True, serial
+
+
 def print_list():
     print("全量门禁分层清单（仓库根 %s）\n" % ROOT)
     for layer in ALL_ORDER:
         print("[%s]" % layer)
         for name, argv in LAYERS.get(layer, []):
-            print("  - %-22s %s" % (name, fmt(argv)))
+            cond = "（需 ANDROID_SERIAL + adb）" if layer == "device" else ""
+            print("  - %-22s %s%s" % (name, fmt(argv), cond))
         for name, argv, _, reason in CONDITIONAL.get(layer, []):
             print("  - %-22s %s   （条件：%s）" % (name, fmt(argv), reason))
         if layer == "device":
+            print("  --- 以下只列不自动跑（长时 / 人工 / 需旧版包体）---")
             for name, cmd, cond in DEVICE_MANUAL:
                 print("  - %-22s %s   （%s）" % (name, cmd, cond))
         print()
     print("默认层：local。--layer 可逗号分隔或写 all（= %s）。"
           % ", ".join(AUTO_LAYERS))
-    print("perf 需基线、device 需真机/人工，两者都不进 all；用 --layer perf/device 单独跑。")
+    print("perf 需基线、不进 all；device 由 ANDROID_SERIAL 门控，all 含 device："
+          "有设备真跑、无设备逐条 SKIP。")
 
 
 def main():
@@ -267,6 +322,7 @@ def main():
 
     results = []
     skipped = []
+    executed = []
     t_start = time.monotonic()
     failed = []
 
@@ -291,10 +347,24 @@ def main():
         print("\n[perf] 性能门禁：需 runner 专属基线文件；首次运行只生成基线不判定，"
               "受机器噪声影响不进 PR 阻断")
 
+    device_ok, device_reason = (None, "")
+    if "device" in layers:
+        device_ok, device_reason = device_ready()
+        if not device_ok:
+            print("\n[device] SKIP：%s（以下 %d 项均未执行，不算覆盖）"
+                  % (device_reason, len(LAYERS["device"])))
+            for name, _ in LAYERS["device"]:
+                skipped.append("device / %s（%s）" % (name, device_reason))
+        else:
+            print("\n[device] 可执行真机层（ANDROID_SERIAL=%s，%d 项）"
+                  % (device_reason, len(LAYERS["device"])))
+            stop_awake = threading.Event()
+            awake_thread = threading.Thread(target=device_awake_loop,
+                                            args=(device_reason, stop_awake), daemon=True)
+            awake_thread.start()
+
     for layer in layers:
-        if layer == "device":
-            print("\n[device] SKIP：真机层按 ANDROID_SERIAL 门控，本脚本只列命令，用 --list 查看")
-            skipped.append("device（需真机/人工）")
+        if layer == "device" and not device_ok:
             continue
         if layer == "mutation" and args.skip_mutation:
             print("\n[mutation] SKIP：--skip-mutation 指定跳过")
@@ -307,6 +377,15 @@ def main():
             continue
 
         steps = list(LAYERS.get(layer, []))
+        if layer == "device" and not (ROOT / "WeakNet.exe").is_file():
+            keep = []
+            for name, argv in steps:
+                if any("behavior_parity" in a or "closed_loop_live" in a for a in argv):
+                    print("\n  --- %s SKIP：缺 WeakNet.exe（跨端对拍需重打产物）" % name)
+                    skipped.append("device / %s（缺 WeakNet.exe）" % name)
+                else:
+                    keep.append((name, argv))
+            steps = keep
         for name, argv, flag, reason in CONDITIONAL.get(layer, []):
             if flag == "online" and args.online:
                 if args.no_proxy:
@@ -322,9 +401,26 @@ def main():
 
         print("\n[%s] %d 项" % (layer, len(steps)))
         for name, argv in steps:
-            ok = run_one(name, argv, env, results)
+            # _t_apk_tun_real.py 假设控制口 18899 已由外部 forward；可执行层补上
+            # 前置建立/事后清理，避免把「缺 forward」误报成产品失败。
+            own_forward = (layer == "device" and device_ok
+                           and any("_t_apk_tun_real.py" in a for a in argv))
+            adb = shutil.which("adb")
+            if own_forward:
+                subprocess.run([adb, "-s", device_reason, "forward", "tcp:18899", "tcp:8899"],
+                               capture_output=True, timeout=20)
+            try:
+                ok = run_one(name, argv, env, results, executed)
+            finally:
+                if own_forward:
+                    subprocess.run([adb, "-s", device_reason, "forward", "--remove", "tcp:18899"],
+                                   capture_output=True, timeout=20)
             if not ok:
                 failed.append("%s / %s" % (layer, name))
+
+    if device_ok:
+        stop_awake.set()
+        awake_thread.join(timeout=3)
 
     total = time.monotonic() - t_start
     n_pass = sum(1 for _, s, _ in results if s == "PASS")
@@ -339,6 +435,9 @@ def main():
         print("跳过项（不算失败，但说明「全量」未覆盖）：")
         for s in skipped:
             print("  - %s" % s)
+    print("本层实际执行命令（%d 条，清单长度不算覆盖率）：" % len(executed))
+    for cmd in executed:
+        print("  - %s" % cmd)
     print("提示：pytest 默认套件只是 local 层的一部分；产物/线上/真机层见 --list。")
     print("=" * 68)
     return 1 if failed else 0

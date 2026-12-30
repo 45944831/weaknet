@@ -1,6 +1,7 @@
 package com.weaknet.app;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -358,6 +359,24 @@ public class _ReportGenTest {
                 ReportGen.sceneSequence(s17), ReportGen.testedProfile(s17)), "\n");
         ck("纯直连只标基线不判有效",
                 i17.contains("可能全程直连") && !i17.contains("**有效**"), null);
+
+        // 18) P2-1：Android 报告补「### 闭环触发时间线」，标题与消息顺序对齐 Windows
+        Map<String, Object> s18 = status();
+        s18.put("closed_loop_events", Arrays.asList(
+                map("t", "12:00:01", "metric", "rtt_ms", "op", ">=", "threshold", 300,
+                        "value", 828, "action", "5g", "samples", 3)));
+        String r18 = ReportGen.build(s18);
+        ck("闭环触发时间线小节与字段顺序",
+                r18.contains("### 闭环触发时间线")
+                        && r18.contains("组合按实测结果自动换段 / 停止的决策（按发生顺序，共 1 次）：")
+                        && r18.contains("闭环触发：rtt_ms \\>= 300（实测 828）→ 5g")
+                        && r18.contains("- `[12:00:01]`"),
+                r18.substring(Math.max(0, r18.indexOf("### 闭环触发时间线"))));
+        Map<String, Object> s19 = status();
+        s19.put("events", events("闭环触发：fault_count >= 2（实测 2）→ stop"));
+        ck("闭环时间线回退事件流", ReportGen.build(s19).contains("### 闭环触发时间线"), null);
+        ck("闭环时间线为空不输出空小节",
+                !ReportGen.build(status()).contains("### 闭环触发时间线"), null);
 
         System.out.println("\n结果: " + pass + " 通过 / " + fail + " 失败");
         if (fail > 0) System.exit(1);

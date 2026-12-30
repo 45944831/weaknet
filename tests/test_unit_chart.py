@@ -152,3 +152,31 @@ def test_render_svg_and_chart_sample_with_marks(monkeypatch):
     W.G.combo_id, W.G.combo_step = None, -1
     while len(W.G.closed_loop_events) > cl_n:
         W.G.closed_loop_events.pop()
+
+
+def test_overlay_plan_boundaries_and_base_serial():
+    """色带坐标覆盖到右端、越界标记丢弃、base_serial 平移不改变窗口内位置。"""
+    span = 100 - 2 * 6
+    two = C.overlay_plan([(1, "step", "段2")], 0, 2, 100, pad=6)
+    assert len(two["bands"]) == 1
+    assert abs(two["bands"][0][1] - (6 + span)) < 1e-6
+    three = C.overlay_plan([(1, "trigger", "⚡")], 0, 3, 100, pad=6)
+    assert len(three["markers"]) == 1
+    assert abs(three["markers"][0][0] - (6 + span * 1 / 2)) < 1e-6
+    over = C.overlay_plan([(2, "step", "越界")], 0, 2, 100, pad=6)
+    assert len(over["bands"]) == 1 and abs(over["bands"][0][1] - (6 + span)) < 1e-6
+    assert C.overlay_plan([(2, "trigger", "越界")], 0, 2, 100, pad=6)["markers"] == []
+    shifted = C.overlay_plan([(11, "trigger", "⚡")], 10, 2, 100, pad=6)
+    assert len(shifted["markers"]) == 1
+    assert abs(shifted["markers"][0][0] - (6 + span)) < 1e-6
+
+
+def test_render_svg_skips_empty_band_label_and_keeps_grid_in_bounds():
+    """空标签不输出空 <text>，网格刻度坐标不越出 SVG 画布。"""
+    import re
+    samples = [(100, 50), (200, 80), (150, 60)]
+    svg = C.render_svg(samples, width=400, height=200,
+                       marks=[(1, "step", "")])
+    assert "></text>" not in svg
+    ys = [float(v) for v in re.findall(r'y1="([\d.]+)"', svg)]
+    assert ys and max(ys) <= 200 - 6

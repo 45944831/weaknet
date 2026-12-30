@@ -450,3 +450,126 @@ def test_config_tpl_optional_rules_and_gui_checkbox(tmp_path, monkeypatch):
     assert json.loads((tmp_path / "out.json").read_text(encoding="utf-8")) == full
     app.import_config_tpl()
     assert len(sent) == 1 and "/api/rules" in sent[0][0]
+
+
+def test_export_import_roundtrip_strips_name_from_real_profile():
+    """P0-1：真实的 _norm_user_profile 含 name，导出/导入往返不得拒绝。"""
+    import wn_preset as P
+    prof = P._norm_user_profile("测试场景", {"down_kbps": 2000})
+    assert "name" in prof
+    bundle = CFG.export_config("http://x:8899", getter=lambda path: {
+        "/api/params": {"spec_hash": CFG.CF.SPEC_HASH},
+        "/api/upresets": [{"id": "u1", "name": "测试场景", "profile": dict(prof)}],
+        "/api/combos": []}[path])
+    assert "name" not in bundle["presets"][0]["profile"]
+    assert CFG.validate(bundle, False) is True
+    # 兼容含 name 的旧模板：validate 规范化后下发参数一致且不含 name
+    legacy = dict(bundle, presets=[{"id": "u1", "name": "测试场景", "profile": dict(prof)}])
+    assert CFG.validate(legacy, False) is True
+    assert "name" not in legacy["presets"][0]["profile"]
+    plan = CFG.import_plan(legacy)
+    assert "name" not in plan[0]["/api/upreset"]["profile"]
+    assert plan[0]["/api/upreset"]["profile"]["down_kbps"] == prof["down_kbps"]
+
+
+def test_cross_machine_import_maps_u_refs_and_never_overwrites_by_id():
+    """P0-2：模板 id 与目标机解耦；u: 引用重写、撞 id 不覆盖、内置 key 不变。"""
+    prof = {"down_kbps": 2000}
+    bundle = _bundle(
+        presets=[{"id": "ORIG111", "name": "场景A", "profile": dict(prof)}],
+        combos=[{"id": "CB999", "name": "组合A", "loop": False, "steps": [
+            {"key": "u:ORIG111", "minutes": 0, "seconds": 5},
+            {"key": "4g", "minutes": 0, "seconds": 3}]}])
+    assert CFG.validate(bundle, False) is True
+    plan = CFG.import_plan(bundle)
+    seen = []
+
+    def poster(path, body):
+        seen.append((path, json.loads(json.dumps(body))))
+        if path == "/api/upreset":
+            assert "id" not in body and body["profile"] == prof
+            return {"ok": True, "id": "NEWID999"}
+        assert "id" not in body
+        return {"ok": True}
+
+    assert CFG.apply_plan(plan, "http://x", poster=poster) == 2
+    assert len(seen) == 2
+    assert seen[1][1]["steps"][0]["key"] == "u:NEWID999"
+    assert seen[1][1]["steps"][1]["key"] == "4g"
+
+
+def test_import_rejects_dangling_u_ref_before_any_write():
+    """P0-2：悬空 u: 引用在导入前整体拒绝，零写入、无半成品。"""
+    bad = _bundle(combos=[{"id": "c1", "name": "坏组合", "steps": [
+        {"key": "u:NOT_EXIST", "minutes": 0, "seconds": 5}]}])
+    with pytest.raises(CFG.ConfigError, match="悬空引用"):
+        CFG.validate(bad, False)
+    seen = []
+    with pytest.raises(CFG.ConfigError, match="未导入任何项"):
+        CFG.apply_plan(CFG.import_plan(_bundle(combos=bad["combos"])), "http://x",
+                       poster=lambda p, b: seen.append(p))
+    assert seen == []
+
+
+def test_apply_plan_reports_partial_failure_with_done_count():
+    """P0-2：中途失败报出已完成项数与失败序号，不笼统「下发失败」。"""
+    plan = CFG.import_plan(_bundle())
+
+    def poster(path, body):
+        if path == "/api/combo":
+            raise OSError("post failed")
+        return {"ok": True, "id": "NEWID1"}
+
+    with pytest.raises(CFG.ConfigError, match=r"已导入前 1 项，第 2 项（/api/combo）失败"):
+        CFG.apply_plan(plan, "http://x", poster=poster)
+
+
+def test_validate_error_messages_use_one_based_indices():
+    """校验报错必须给出 1 起的场景/组合/段序号，方便定位模板里的具体条目。"""
+    ok_combo = {"name": "好组合", "steps": [{"key": "wifi", "seconds": 5}]}
+    bad_presets = [{"id": "p1", "name": "好场景", "profile": {"down_kbps": 2000}},
+                   {"id": "p2", "name": "坏场景", "profile": {"unknown_key": 1}}]
+    with pytest.raises(CFG.ConfigError, match="第 2 个自定义场景含未知参数：unknown_key"):
+        CFG.validate(_bundle(presets=bad_presets))
+    with pytest.raises(CFG.ConfigError, match="第 2 个组合的 loop 必须是布尔值"):
+        CFG.validate(_bundle(combos=[ok_combo, dict(ok_combo, loop="false")]))
+    with pytest.raises(CFG.ConfigError, match="第 2 个组合有空步骤"):
+        CFG.validate(_bundle(combos=[ok_combo, {"name": "坏", "steps": [{"key": ""}]}]))
+    with pytest.raises(CFG.ConfigError, match="第 2 个组合第 2 段的 minutes 必须是非负数字"):
+        CFG.validate(_bundle(combos=[ok_combo, {"name": "坏", "steps": [
+            {"key": "wifi", "seconds": 5}, {"key": "wifi", "minutes": -1}]}]))
+    with pytest.raises(CFG.ConfigError, match="第 2 个组合第 2 段时长为空"):
+        CFG.validate(_bundle(combos=[ok_combo, {"name": "坏", "steps": [
+            {"key": "wifi", "seconds": 5}, {"key": "wifi"}]}]))
+    with pytest.raises(CFG.ConfigError, match="第 2 条按域名规则非法"):
+        CFG.validate(_bundle(rules=[{"match": "example.com", "profile": {"down_kbps": 2000}},
+                                    {"host": "", "bad": 1}]))
+
+
+def test_import_plan_rejects_invalid_rule_with_clean_error():
+    """include_rules 时非法规则要报可读 ConfigError，而不是拼接异常。"""
+    bad = _bundle(rules=[{"host": "", "port": "bad"}])
+    with pytest.raises(CFG.ConfigError, match="按域名规则非法："):
+        CFG.import_plan(bad, include_rules=True)
+
+
+def test_apply_plan_dangling_error_uses_one_based_action_and_step_indices():
+    """预检报错给出 1 起的动作序号与段序号。"""
+    plan = [
+        {"/api/upreset": {"name": "场景", "profile": {"down_kbps": 2000}, "id": "p1"}},
+        {"/api/combo": {"name": "组合", "steps": [
+            {"key": "wifi", "seconds": 5},
+            {"key": "u:GHOST", "seconds": 5}]}},
+    ]
+    with pytest.raises(CFG.ConfigError, match="第 2 项组合第 2 段引用的自定义场景「GHOST」"):
+        CFG.apply_plan(plan, "http://x", poster=lambda p, b: None)
+
+
+def test_apply_plan_does_not_rewrite_non_combo_payloads():
+    """只有 /api/combo 才剥 id/重写 u: 引用；规则等其它动作原样下发。"""
+    seen = []
+    rules = {"id": "should-stay", "steps": [{"key": "u:p1", "seconds": 5}],
+             "rules": [{"host": "example.com"}]}
+    plan = [{"/api/rules": rules}]
+    assert CFG.apply_plan(plan, "http://x", poster=lambda p, b: seen.append((p, b))) == 1
+    assert seen == [("/api/rules", rules)]

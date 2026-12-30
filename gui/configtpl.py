@@ -3,7 +3,7 @@
 
 配置模板的纯逻辑在根模块 `wn_config_tpl.py`（GUI 与 CLI 共用同一份真源）：
 导出从控制口只读接口取数，导入默认只校验、必须经用户确认才下发，
-避免一导入就覆盖本机同名场景/组合。本模块只负责 Tk 视图与文件对话框。
+导入按「模板副本」语义为本机分配新 id，不覆盖已有场景/组合（勾选规则时整批覆盖规则）。本模块只负责 Tk 视图与文件对话框。
 """
 import json
 import tkinter as tk
@@ -47,7 +47,7 @@ class ConfigTplMixin:
         except Exception:
             pass
         tk.Label(win, text="把自定义场景与弱网组合存成一份 JSON 模板，换机或分享给同事；"
-                 "导入默认只校验，确认后才覆盖本机同名配置。",
+                 "导入默认只校验，确认后为本机新建副本，不覆盖已有场景与组合。",
                  font=FONT, bg=BG, fg=MUTED, wraplength=480,
                  justify="left").pack(fill="x", padx=14, pady=(12, 8))
         bar = tk.Frame(win, bg=BG)
@@ -116,7 +116,7 @@ class ConfigTplMixin:
             messagebox.showerror("导入配置模板", "模板无效：\n%s" % e)
             return
         tip = "校验通过：%d 项配置（%d 个自定义场景 / %d 个组合）。\n\n" \
-              "下发后会覆盖本机同名场景与组合" % (
+              "下发后会为本机新建场景与组合（不覆盖已有项，组合里的自定义场景引用会自动指向新场景）" % (
                   len(plan), len(bundle["presets"]), len(bundle["combos"]))
         if with_rules and bundle.get("rules"):
             tip += "，并整批覆盖本机 %d 条按域名规则" % len(bundle["rules"])

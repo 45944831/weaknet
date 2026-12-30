@@ -20,6 +20,7 @@
 
 用法：`py -3 tools/check_java.py`。退出码透传 run.sh。
 """
+import csv
 import os
 import subprocess
 import sys
@@ -29,6 +30,92 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ANDROID = ROOT / "android"
+
+# JaCoCo 覆盖率下限（2026-12-29 首次接入时的实测基线留约 1~5 点余量，只升不降）：
+# 产品类整体行覆盖 25.1% / 分支 30.5%（UI 与 Android 组件类靠真机测试，
+# 纯 JDK 套件覆盖不到）；关键纯逻辑类单独设下限，防止核心模块退化。
+OVERALL_LINE_FLOOR = 24.0
+OVERALL_BRANCH_FLOOR = 29.0
+KEY_CLASS_FLOORS = {
+    "ConfigTpl": 90.0,     # 基线 92.2%
+    "ReportGen": 90.0,     # 基线 93.5%
+    "ChartSvg": 95.0,      # 基线 98.6%
+    "SpecGen": 95.0,       # 基线 97.2%
+    "ComboPlan": 95.0,     # 基线 97.5%
+    "ConfigTplIo": 35.0,   # 基线 38.0%（parse/plan 已桌面测，applyPlan/exportJson 需 Android 存储）
+    "Profile": 75.0,       # 基线 78.9%
+    "DraftStore": 60.0,    # 基线 65.0%
+}
+
+
+def _pct(covered, total):
+    return (100.0 * covered / total) if total else 100.0
+
+
+def report_java_coverage(out_dir):
+    """解析 jacoco.exec 生成 CSV 并检查整体 / 关键类覆盖率下限。返回 0/1。"""
+    lib = ANDROID / "_jw" / "lib"
+    agent = lib / "jacocoagent.jar"
+    cli = lib / "jacococli.jar"
+    if not (agent.is_file() and cli.is_file()):
+        print("SKIP Java 覆盖率（缺少 android/_jw/lib/jacoco*.jar，"
+              "先运行 python tools/fetch_test_jars.py）")
+        return 0
+    exe = out_dir / "jacoco.exec"
+    if not exe.is_file():
+        print("FAIL Java 覆盖率：未生成 %s" % exe)
+        return 1
+    csv_path = out_dir / "jacoco.csv"
+    cmd = ["java", "-jar", str(cli), "report", str(exe),
+           "--classfiles", str(out_dir),
+           "--sourcefiles", str(ANDROID / "src"),
+           "--csv", str(csv_path)]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if proc.returncode != 0 or not csv_path.is_file():
+        print("FAIL Java 覆盖率报告生成失败：")
+        print((proc.stdout or b"").decode("utf-8", "replace")[:1500])
+        return 1
+    rows = list(csv.DictReader(open(csv_path, encoding="utf-8")))
+    # 只统计产品类（测试类在 _jw 下，类名以 _ 开头，且不在 src 源码树）
+    prod = [r for r in rows if not r["CLASS"].startswith("_")]
+    line_m = sum(int(r["LINE_MISSED"]) for r in prod)
+    line_c = sum(int(r["LINE_COVERED"]) for r in prod)
+    br_m = sum(int(r["BRANCH_MISSED"]) for r in prod)
+    br_c = sum(int(r["BRANCH_COVERED"]) for r in prod)
+    line_pct = _pct(line_c, line_c + line_m)
+    br_pct = _pct(br_c, br_c + br_m)
+    print("== Java 覆盖率（JaCoCo，产品类 %d 个）==" % len(prod))
+    print("  整体行覆盖  %.1f%% (%d/%d)  下限 %.1f%%"
+          % (line_pct, line_c, line_c + line_m, OVERALL_LINE_FLOOR))
+    print("  整体分支覆盖 %.1f%% (%d/%d)  下限 %.1f%%"
+          % (br_pct, br_c, br_c + br_m, OVERALL_BRANCH_FLOOR))
+    bad = []
+    if line_pct < OVERALL_LINE_FLOOR:
+        bad.append("整体行覆盖 %.1f%% < %.1f%%" % (line_pct, OVERALL_LINE_FLOOR))
+    if br_pct < OVERALL_BRANCH_FLOOR:
+        bad.append("整体分支覆盖 %.1f%% < %.1f%%" % (br_pct, OVERALL_BRANCH_FLOOR))
+    by_name = {}
+    for r in prod:
+        by_name.setdefault(r["CLASS"], []).append(r)
+    for cls, floor in KEY_CLASS_FLOORS.items():
+        rs = by_name.get(cls)
+        if not rs:
+            print("  FAIL 关键类 %s 未出现在覆盖率报告中" % cls)
+            bad.append("关键类 %s 缺失" % cls)
+            continue
+        c = sum(int(r["LINE_COVERED"]) for r in rs)
+        m = sum(int(r["LINE_MISSED"]) for r in rs)
+        p = _pct(c, c + m)
+        flag = "PASS" if p >= floor else "FAIL"
+        print("  %s %-12s 行覆盖 %5.1f%% (%d/%d)  下限 %.0f%%"
+              % (flag, cls, p, c, c + m, floor))
+        if p < floor:
+            bad.append("关键类 %s 行覆盖 %.1f%% < %.0f%%" % (cls, p, floor))
+    if bad:
+        print("Java 覆盖率未达标：" + "；".join(bad))
+        return 1
+    print("Java 覆盖率下限检查通过")
+    return 0
 
 # 被 check_all.py 当管道捕获时 Python 默认按 locale（GBK）输出，中文会乱码。
 try:
@@ -74,6 +161,8 @@ def main():
     env = os.environ.copy()
     env["WN_JW_OUT"] = rel_out
     env["PYTHONIOENCODING"] = "utf-8"
+    if (ANDROID / "_jw" / "lib" / "jacocoagent.jar").is_file():
+        env["JACOCO_AGENT"] = "_jw/lib/jacocoagent.jar"
 
     proc = subprocess.run(["bash", "_jw/run.sh"], cwd=str(ANDROID),
                           env=env, stdout=subprocess.PIPE,
@@ -81,7 +170,25 @@ def main():
     text, _bad = decode_mixed(proc.stdout or b"")
     if text:
         print(text, end="" if text.endswith("\n") else "\n")
-    return proc.returncode
+    if proc.returncode != 0:
+        return proc.returncode
+    out_dir = (ANDROID / rel_out).resolve()
+    cov_rc = report_java_coverage(out_dir)
+    # 跨语言黄金样本对拍（复用本次编译好的产品类目录，避免重复编译）
+    print("")
+    parity = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "check_cross_lang_parity.py"),
+         "--classes", str(out_dir)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    print((parity.stdout or b"").decode("utf-8", "replace"), end="")
+    parity_rc = parity.returncode
+    # Java 门禁自证：在临时树把 ConfigTpl 范围校验故意改坏，_ConfigTplTest 必须变红
+    print("")
+    selfchk = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "check_java_gate_selfcheck.py")],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    print((selfchk.stdout or b"").decode("utf-8", "replace"), end="")
+    return cov_rc or parity_rc or selfchk.returncode
 
 
 if __name__ == "__main__":

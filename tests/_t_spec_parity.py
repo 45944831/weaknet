@@ -277,6 +277,20 @@ def check_static(spec):
         and W.CL_ACTIONS == tuple(spec["closed_loop"]["actions"]),
         "%d 指标 / %d 动作" % (len(W.CL_METRICS), len(W.CL_ACTIONS)))
 
+    # 两端报告的关键章节标题集合必须一致（含「### 闭环触发时间线」），
+    # 防止只在 Windows 补了章节而 Android 报告静默漂移。帧统计章节标题
+    # 两端各自带平台前缀，单独排除。
+    py_heads = set(re.findall(r'out\.append\("(##+ [^"\\]+)', read(REPORT_PY_PATH)))
+    j_report = read(REPORT_JAVA_PATH)
+    j_heads = set(re.findall(r'o\.append\("(##+ [^"\\]+)', j_report))
+    plat = {"## GUI 刷新帧统计", "## 界面刷新帧统计"}
+    must = {"## 事件汇总", "### 闭环触发时间线", "## 口径说明", "## 产物指纹"}
+    rec("A14 两端报告章节清单一致（含闭环触发时间线）",
+        (py_heads - plat) == (j_heads - plat) and must <= py_heads
+        and "closed_loop_events" in j_report,
+        "Python %d 段 / Java %d 段，差集=%s"
+        % (len(py_heads), len(j_heads), sorted((py_heads - plat) ^ (j_heads - plat))))
+
 
 def check_generated(spec):
     proc = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "gen_spec.py"),

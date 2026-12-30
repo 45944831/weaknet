@@ -69,11 +69,11 @@ adb reverse tcp:8899 tcp:8899
 |---|---|---|
 | POST | `/api/preset` | `{"key": "<内置场景 key 或 c:<组合 id>>"}`；只选中，不替用户偷偷开启限速 |
 | POST | `/api/profile` | 自定义参数 JSON；按规格夹上限、忽略未知键，返回 `{"ok":true}` |
-| POST | `/api/combo` | `{"name","loop","steps":[{"key","minutes","seconds"}],"trigger?":{"metric":"rtt_ms|loss_hits|fault_count|jitter_ms|throughput_kbps","op":">=|<=","threshold":300,"action":"next|stop","window_sec":10,"min_samples":3,"cooldown_sec":5}}`；后三项为可选高级参数（窗口秒数 1–3600 / 最少样本 1–100 / 冷却秒数 0–600；窗口与冷却缺省取 spec 值，`min_samples` 缺省在 `op=">="` 时取 `min(spec.min_samples, max(1, ceil(threshold)))`，避免小阈值被默认 3 样本推迟触发），GUI 编辑会原样保留。引用不存在的场景会 400。省略 `trigger`（或传 `null`）保留该组合已有规则；显式传入 `{}` 或非法值则清空规则（不报错），与双端编辑器「取消勾选即清空」一致 |
+| POST | `/api/combo` | `{"name","loop","steps":[{"key","minutes","seconds"}],"trigger?":{"metric":"rtt_ms|loss_hits|fault_count|jitter_ms|throughput_kbps","op":">=|<=","threshold":300,"action":"next|stop","window_sec":10,"min_samples":3,"cooldown_sec":5}}`；后三项为可选高级参数（窗口秒数 1–3600 / 最少样本 1–100 / 冷却秒数 0–600；窗口与冷却缺省取 spec 值，`min_samples` 缺省在 `op=">="` 时取 `min(spec.min_samples, max(1, ceil(threshold)))`，避免小阈值被默认 3 样本推迟触发），GUI 编辑会原样保留。引用不存在的 `u:<id>` 场景会 400（双端一致；Android 编辑器保存走同一校验）。省略 `trigger`（或传 `null`）保留该组合已有规则；显式传入 `{}` 或非法值则清空规则（不报错），与双端编辑器「取消勾选即清空」一致 |
 | POST | `/api/combo/delete` | `{"id":"..."}`；删当前组合会一起停播并回直连 |
 | POST | `/api/upreset` | `{"name","profile","id?"}`；带 id 为更新，否则新建 |
 | POST | `/api/upreset/del` | `{"id":"..."}` |
-| POST | `/api/config/template` | Android-only：导入 schema=1 配置模板；`spec_hash` 不一致、未知参数、越界值或非法组合一律 400 并附 `error`，合法模板按先场景后组合顺序下发，返回 `{"ok":true,"applied":N}` |
+| POST | `/api/config/template` | Android-only：导入 schema=1 配置模板；`spec_hash` 不一致、未知参数、越界值、非法组合或悬空 `u:` 引用一律 400 并附 `error`（零写入）。合法模板按「模板副本」语义为本机新建场景与组合（不按模板 id 覆盖已有项），并把组合步骤里的 `u:<模板预设id>` 重写到新 id；全成功返回 `{"ok":true,"applied":N,"total":N}`，中途失败返回 `{"ok":false,"applied":M,"total":N,"error":"已导入前 M 项，第 K 项…"}` |
 | POST | `/api/stop` | 无 body 也可；停止限速、恢复直连、保留选中场景 |
 | POST | `/api/sysproxy` | `{"enable": true/false}`；Windows 接管系统代理 |
 | GET | `/api/tun` | Windows-only：查询整机接管状态（`ok` / `active` / `available` / `reason` / `backend` / `filter` / `stats` / `scope_note`） |
@@ -103,3 +103,10 @@ adb reverse tcp:8899 tcp:8899
 - 收件箱 `/api/inbox/resolve` 只在写库成功（或 `keep` / 规则 `overwrite` 成功）后才删除条目；保存抛异常、归一化后无可用段、引擎拒收或 `action` 非法时返回 `ok:false` 且**保留原条目供重试**。Android 控制口 `/api/push` 响应含 `ok` / `msg` / `accepted` / `pending` / `dropped`。
 
 控制口是「本机管理面」，不是公网服务。把端口映射到局域网或公网不会自动加上鉴权，反而会绕过 Host 校验的语义；不要这样做。
+
+配置模板导入语义（Windows `wn_config_tpl.py` 与 Android `ConfigTpl` / `ConfigTplIo` 双端一致）：
+- 导出侧只写规格参数白名单，外层 `name` 承担显示名，模板 `profile` 中**不含 `name`**；导入侧兼容旧模板里多出的 `name` 并规范化剥离，其它未知参数仍拒绝。
+- 模板里的预设/组合 id 只用于模板内引用，导入语义是「模板副本」：两端都让本机分配新 id，**绝不因模板 id 碰巧撞上本机已有条目而覆盖无关配置**；同名条目由本机去重规则自动改名。
+- 组合步骤中的 `u:<模板预设id>` 在落盘阶段按「模板原 id → 本机实际新 id」重写；内置场景 key（非 `u:`）原样保留。
+- 悬空 `u:` 引用（指向模板 presets 里没有的 id）在写入任何一项之前整体拒绝；中途失败明确报告「已导入前 N 项，第 M 项失败」，不谎报成功。
+- 仅 Windows 的「按域名规则」是特例：勾选导入规则时整批覆盖本机规则，GUI 提示中已明确区分。

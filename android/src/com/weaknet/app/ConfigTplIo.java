@@ -67,38 +67,26 @@ public final class ConfigTplIo {
         return ConfigTpl.importPlan(bundle);
     }
 
-    /** 按顺序下发计划：先自定义场景、后组合；count 是实际成功条数。 */
-    public static int applyPlan(List<Map<String, Object>> plan) {
-        int n = 0;
-        for (Map<String, Object> action : plan) {
-            if (action == null || action.size() != 1) continue;
-            Map.Entry<String, Object> e = action.entrySet().iterator().next();
-            Object body = e.getValue();
-            if (!(body instanceof Map)) continue;
-            Map b = (Map) body;
-            if ("/api/upreset".equals(e.getKey())) {
-                JSONObject prof = b.get("profile") instanceof Map
-                        ? fromMap((Map) b.get("profile")) : new JSONObject();
-                MyPresets.Item it = MyPresets.save(str(b.get("id")), str(b.get("name")), prof);
-                if (it != null) n++;
-            } else if ("/api/combo".equals(e.getKey())) {
-                List<MyCombos.Step> steps = new ArrayList<MyCombos.Step>();
-                if (b.get("steps") instanceof List) {
-                    for (Object so : (List) b.get("steps")) {
-                        if (!(so instanceof Map)) continue;
-                        Map s = (Map) so;
-                        steps.add(new MyCombos.Step(str(s.get("key")),
-                                intOf(s.get("minutes")), intOf(s.get("seconds"))));
-                    }
-                }
-                MyCombos.Trigger trig = b.get("trigger") instanceof Map
-                        ? MyCombos.Trigger.from(fromMap((Map) b.get("trigger"))) : null;
-                MyCombos.Item it = MyCombos.save(str(b.get("id")), str(b.get("name")),
-                        Boolean.TRUE.equals(b.get("loop")), steps, trig, true);
-                if (it != null) n++;
+    /** 按顺序下发计划：先自定义场景、后组合；模板 id 解耦为本机新 id，不覆盖撞车条目。 */
+    public static ConfigTpl.ApplyResult applyPlan(List<Map<String, Object>> plan) {
+        return ConfigTpl.applyPlan(plan, new ConfigTpl.Saver() {
+            public String savePreset(String name, Map<String, Object> profile) {
+                MyPresets.Item it = MyPresets.save("", name, fromMap(profile));
+                return it == null ? null : it.id;
             }
-        }
-        return n;
+            public String saveCombo(String name, boolean loop,
+                                    List<Map<String, Object>> steps, Map<String, Object> trigger) {
+                List<MyCombos.Step> ss = new ArrayList<MyCombos.Step>();
+                for (Map<String, Object> s : steps) {
+                    ss.add(new MyCombos.Step(str(s.get("key")),
+                            intOf(s.get("minutes")), intOf(s.get("seconds"))));
+                }
+                MyCombos.Trigger trig = trigger == null
+                        ? null : MyCombos.Trigger.from(fromMap(trigger));
+                MyCombos.Item it = MyCombos.save(null, name, loop, ss, trig, true);
+                return it == null ? null : it.id;
+            }
+        });
     }
 
     private static Map<String, Object> toMap(JSONObject o) {

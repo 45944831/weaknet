@@ -41,6 +41,10 @@ on:
   # 路径清单会随代码布局漂移，漏一项就等于门禁被悄悄绕过。
   # PR  job 本身是快速子集且 continue-on-error，多跑几次的成本可接受。
   pull_request:
+  # 直推 master 也必须触发功能/Java/产物门禁：此前只有 pull_request + 夜间 cron，
+  # 本地直推 master 不走 PR 时测试完全不跑（2026-12-29 审计发现）。
+  push:
+    branches: [master]
   release:
     types: [published]
 
@@ -128,12 +132,15 @@ jobs:
           python tests/_t_split_ready.py
           python tests/_t_split_ready.py --self
 
-      - name: Java 纯 JDK 单测
+      - name: Java 纯 JDK 单测 + 覆盖率 + 跨语言对拍 + 门禁自证
         # 上一步已把 android.jar 放到 android/sdk/platforms/android-34/，
-        # 正好是 _jw/run.sh 的第一优先查找路径，无需 ANDROID_HOME
+        # 正好是 _jw/run.sh 的第一优先查找路径，无需 ANDROID_HOME。
+        # fetch_test_jars 拉测试专用真实 org.json 与 JaCoCo（不进 APK）；
+        # check_java.py 依次跑 40 套单测、JaCoCo 覆盖率下限、Python↔Java
+        # 黄金样本对拍、以及「故意改坏 ConfigTpl 必红」的 Java 门禁自证。
         run: |
-          cd android
-          bash _jw/run.sh
+          python tools/fetch_test_jars.py
+          python tools/check_java.py
 
   # ---- Python 3.8 兼容（README 声明 3.8+）----
   # 与 local 层共用 tools/check_py38.py：语法用 feature_version=(3, 8)，
@@ -157,6 +164,10 @@ jobs:
       - name: 真 3.8 解释器执行兼容检查（语法 + 常用 3.9+ API）
         run: python tools/check_py38.py
 
+      - name: 真 3.8 运行时冒烟（核心模块导入 + 模板/报告/草稿纯函数）
+        # 语法门禁 ≠ 运行时证据：纯标准库脚本，不装 pytest，也不写仓库文件。
+        run: python tools/py38_runtime_smoke.py
+
   # 跨 Python 小版本行为对拍（全部 unit 用例）
   # 本地与上面所有 job 都只跑 3.10，但标准库行为会随小版本变：
   #   ipaddress 从 3.12.14 起把 ::ffff:127.0.0.1 判为 is_loopback=True，
@@ -178,8 +189,10 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
 
-      - name: 全量 unit 用例（3.12 行为对拍）
-        run: python -m pytest -q -m unit
+      - name: 全量 unit + integration 用例（3.12 行为对拍）
+        # 3.12 的 ipaddress/socket/urllib 行为变化主要落在真实 socket 的
+        # integration 路径上，只跑 unit 覆盖不到（2026-12-29 审计发现）。
+        run: python -m pytest -q -m "unit or integration"
 
   # ---- 功能回归（必过）：与性能门禁分开 ----
   # 以前全量 pytest 塞在 perf-quick 里且 continue-on-error：功能回归失败只标红
@@ -230,6 +243,10 @@ jobs:
           WN_E2E_SYSPROXY: "1"
         run: python -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov --cov-fail-under=94
 
+      - name: 关键新模块单文件覆盖率下限（模板/USB 自动还原/草稿/报告/曲线）
+        # 总覆盖率 94% 会掩盖单模块盲区；这里对关键新模块单独设行/分支下限。
+        run: python tools/check_critical_cov.py
+
       - name: 上传覆盖率报告
         if: always()
         uses: actions/upload-artifact@v4
@@ -240,6 +257,36 @@ jobs:
 
       - name: 崩溃一致性（系统代理）
         run: python tests/_probe_crash.py
+
+  # ---- 打包产物层（push/PR/夜间/发版都跑）----
+  # 此前 CI 完全不打包 EXE：PyInstaller spec 漏 hiddenimports/datas 时
+  # pytest 全绿、直到用户下载才崩。这里在干净 Windows runner 上真实打包，
+  # 再跑 artifact 层（版本真值/EXE 行为/语义新鲜度/冒烟/退出残留/接管闭环）。
+  artifact:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: 安装依赖与 PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt pyinstaller
+
+      - name: 生成版本资源与源码清单
+        run: |
+          python tools/gen_exe_version.py
+          python tools/build_manifest.py windows --output _build_gui/source_manifest.json
+
+      - name: 打包 EXE（packaging/WeakNet.spec）
+        run: python -m PyInstaller --clean --noconfirm --distpath . --workpath _build_gui packaging/WeakNet.spec
+
+      - name: 产物层门禁（artifact 6 项）
+        run: python tools/check_all.py --layer artifact
 
   # ---- 夜间 / 手动：浸泡（长时间运行下的资源泄漏）----
   # 代理是常驻进程，泄漏比崩溃更常见。20 分钟足够让「连接建立/销毁」与
@@ -272,12 +319,12 @@ jobs:
           path: _tmp/soak_*.csv
           retention-days: 14
 
-  # ---- 夜间 / 手动 / 发版：变异测试（约 6~7 分钟，验证「测试真的会因实现改坏而变红」）----
-  # 不进 PR：单轮 6~7 分钟对合并门禁太重；但它是唯一能发现「断言恒真 / 测试跟着
-  # 实现写」的检查，所以夜间与发版必跑。门槛 85% 是实测值留的余量，
-  # 当前基线见 docs/mutation.md（2026-12-16 补测后重跑 104/112 = 92.9%）。
+  # ---- push/夜间/手动/发版：变异测试（约 8 分钟，验证「测试真的会因实现改坏而变红」）----
+  # 不进 PR：单轮约 8 分钟对合并门禁太重；但直推 master（push）与夜间、发版必跑，
+  # 这样不走 PR 的工作流也能在主干上立刻暴露变异退化。门槛 85% 是实测值留的余量，
+  # 当前基线 153/164 = 93.3%（2026-12-29 扩展非引擎模块后）。
   mutation:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'release'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'release' || github.event_name == 'push'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

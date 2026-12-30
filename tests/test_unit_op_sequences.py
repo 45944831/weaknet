@@ -151,3 +151,16 @@ def test_stop_while_combo_does_not_cache_step_profile():
         return W.G.pending_profile
 
     assert run_async(go()) is None
+
+
+def test_stopped_draft_combo_key_is_discarded(tmp_store):
+    """手改 settings 把草稿 key 改成 c: 组合 key 时，load_draft 必须丢弃。"""
+    d = W.load_settings()
+    d["user_name"] = "keep"
+    d["stopped_draft"] = {"version": 1, "key": "c:abc123",
+                          "profile": {"latency_down_ms": 800}}
+    assert W.save_settings(d) is True
+    assert W.init_identity() is None
+    assert W.G.pending_profile is None and W.G.pending_key == ""
+    assert "stopped_draft" not in W.load_settings()
+    assert W.load_settings()["user_name"] == "keep"

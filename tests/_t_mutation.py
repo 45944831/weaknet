@@ -154,6 +154,55 @@ TARGETED = [
      ['tests/test_integration_collection_accuracy.py']),
 ]
 
+# ---------------------------------------------------------------- 非引擎模块
+#
+# 通用变异原本只扫 _engine_modules 里的引擎模块，导致 12-28 新增的
+# wn_config_tpl / usb_autorestore / wn_identity 草稿 / report_gen 闭环时间线 /
+# gui.chart 等纯函数 0 变异覆盖。这里显式列出模块与对应测试文件，
+# 沿用同一套 token 变异与「跑测试判杀死/幸存」流程。
+# 每项：(显示名, 模块相对路径, 每个函数最多抽几个变异, 对应测试文件)。
+EXTRA_TARGETS = [
+    ("wn_config_tpl.clean_profile", "wn_config_tpl.py", 4, ["tests/test_unit_wn_config.py"]),
+    ("wn_config_tpl.validate", "wn_config_tpl.py", 8, ["tests/test_unit_wn_config.py"]),
+    ("wn_config_tpl.import_plan", "wn_config_tpl.py", 4, ["tests/test_unit_wn_config.py"]),
+    ("wn_config_tpl.apply_plan", "wn_config_tpl.py", 10, ["tests/test_unit_wn_config.py"]),
+    ("usb_autorestore.restore_targets", "usb_autorestore.py", 6,
+     ["tests/test_unit_usb_autorestore.py"]),
+    ("AutoRestorer.poll_once", "usb_autorestore.py", 6,
+     ["tests/test_unit_usb_autorestore.py"]),
+    ("wn_identity.load_draft", "wn_identity.py", 5, ["tests/test_unit_op_sequences.py"]),
+    ("report_gen.closed_loop_events", "report_gen.py", 6, ["tests/test_report_gen_regress.py"]),
+    ("gui.chart.overlay_plan", "gui/chart.py", 5, ["tests/test_unit_chart.py"]),
+    ("gui.chart.render_svg", "gui/chart.py", 4, ["tests/test_unit_chart.py"]),
+]
+
+
+def extra_test_files():
+    """返回扩展目标涉及的全部测试文件（也进基线检查，避免误判杀死）。"""
+    return sorted({t for _, _, _, files in EXTRA_TARGETS for t in files})
+
+
+def build_extra_mutants(cap_override=0):
+    """按 EXTRA_TARGETS 在非引擎模块里生成与通用变异同结构的变异体。"""
+    mutants = []
+    for qual, rel, cap, tests in EXTRA_TARGETS:
+        src = (ROOT / rel).read_text(encoding="utf-8")
+        funcs = find_functions(ast.parse(src))
+        # find_functions 的键是完整限定名（含类名，如 AutoRestorer.poll_once），
+        # 必须先按限定名查，再回退到裸函数名，否则类方法一律找不到。
+        node = funcs.get(qual) or funcs.get(qual.split(".")[-1])
+        if node is None:
+            print("!! 找不到扩展目标函数：%s（%s）" % (qual, rel))
+            continue
+        for sr, sc, old, new, src2 in sample(candidates(src, node), cap_override or cap):
+            try:
+                compile(src2, rel, "exec")
+            except SyntaxError:
+                continue
+            mutants.append({"func": qual, "file": rel, "line": sr, "col": sc,
+                            "old": old, "new": new, "src": src2, "tests": tests})
+    return mutants
+
 
 def tests_for(qualname):
     """每个函数跑能观察到它的最小用例集。
@@ -293,6 +342,10 @@ def make_tree():
         shutil.copytree(ROOT / "gui", d / "gui",
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     shutil.copy2(ROOT / "pytest.ini", d / "pytest.ini")
+    # tools/wn_config.py 等被子模块导入；缺了会在基线阶段 ImportError。
+    if (ROOT / "tools").is_dir():
+        shutil.copytree(ROOT / "tools", d / "tools",
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     shutil.copytree(ROOT / "tests", d / "tests",
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     if (ROOT / "spec").is_dir():
@@ -402,7 +455,8 @@ def main():
 
     caps = [(q, args.cap or c) for q, c in TARGETS]
     mutants = build_mutants(caps)
-    # 定点变异默认一起跑；--cap 只影响通用变异的抽样密度，不影响定点。
+    # 扩展目标（非引擎模块）与定点变异默认一起跑；--cap 一起控制抽样密度。
+    mutants += build_extra_mutants(args.cap)
     mutants += build_targeted()
     if args.only:
         mutants = [m for m in mutants if args.only in m["func"]]
@@ -423,7 +477,8 @@ def main():
         status, detail, secs = run_tests(
             d, ["tests/test_unit_engine.py", "tests/test_unit_delayline.py",
                 "tests/test_unit_http_framing_rules.py",
-                "tests/test_integration_http_framing.py"], args.baseline_timeout)
+                "tests/test_integration_http_framing.py"] + extra_test_files(),
+            args.baseline_timeout)
         if status != "survived":
             print("基线未通过（%s %s），变异测试无意义，先修测试。" % (status, detail))
             return 2
@@ -469,7 +524,7 @@ def main():
             k[0] += 1
         else:
             k[1] += 1
-    names = [q for q, _ in TARGETS] + [t[0] for t in TARGETED]
+    names = [q for q, _ in TARGETS] + [t[0] for t in EXTRA_TARGETS] + [t[0] for t in TARGETED]
     for fn in names:
         if fn not in per:
             continue

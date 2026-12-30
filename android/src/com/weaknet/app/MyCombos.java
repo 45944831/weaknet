@@ -264,6 +264,21 @@ public class MyCombos {
         return null;
     }
 
+    /** 列出引用了不存在自定义场景的段号（1 起）；空列表 = 每段都能解析。
+     *  与桌面 wn_preset.combo_missing_refs 同口径，API 与编辑器共用。 */
+    public static List<String> missingRefs(List<Step> steps) {
+        List<String> bad = new ArrayList<String>();
+        if (steps == null) return bad;
+        for (int i = 0; i < steps.size(); i++) {
+            Step s = steps.get(i);
+            String key = s == null || s.key == null ? "" : s.key.trim();
+            if (key.startsWith("u:") && MyPresets.find(key.substring(2)) == null) {
+                bad.add(String.valueOf(i + 1));
+            }
+        }
+        return bad;
+    }
+
     /**
      * 按名字找（大小写不敏感）——共享时要靠名字判「本地是不是已经有同名组合」，
      * 对方那边的 id 和我们没有可比性。

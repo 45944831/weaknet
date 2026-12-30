@@ -605,28 +605,22 @@ public class MainPanels {
             return;
         }
         try {
-            FileInputStream in = new FileInputStream(f);
-            String raw;
-            try {
-                StringBuilder sb = new StringBuilder();
-                byte[] buf = new byte[4096];
-                int n;
-                while ((n = in.read(buf)) > 0) sb.append(new String(buf, 0, n, "UTF-8"));
-                raw = sb.toString();
-            } finally {
-                in.close();
-            }
+            // 按 UTF-8 字符流读，避免 4096 字节边界切开多字节汉字/emoji
+            String raw = ConfigTpl.readUtf8(new FileInputStream(f));
             final List<Map<String, Object>> plan = ConfigTplIo.plan(ConfigTplIo.parse(raw), false);
             new AlertDialog.Builder(a)
                     .setTitle("导入配置模板")
                     .setMessage("校验通过，共 " + plan.size()
-                            + " 项配置（自定义场景与组合）。同名项将被覆盖，是否继续？")
+                            + " 项配置。将为本机新建场景与组合副本（不覆盖已有项），是否继续？")
                     .setNegativeButton("取消", null)
                     .setPositiveButton("确认导入", new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int which) {
-                            int n = ConfigTplIo.applyPlan(plan);
-                            WeakNet.I.log("config", "已导入配置模板：" + n + " 项");
-                            Toast.makeText(a, "已导入 " + n + " 项配置", Toast.LENGTH_LONG).show();
+                            ConfigTpl.ApplyResult res = ConfigTplIo.applyPlan(plan);
+                            WeakNet.I.log("config", "已导入配置模板：" + res.applied + "/" + res.total
+                                    + (res.error == null ? "" : "，" + res.error));
+                            Toast.makeText(a, res.ok()
+                                    ? "已导入 " + res.applied + " 项配置"
+                                    : "导入未完成：" + res.error, Toast.LENGTH_LONG).show();
                         }
                     })
                     .show();

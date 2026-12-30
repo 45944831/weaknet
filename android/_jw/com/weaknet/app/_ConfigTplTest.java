@@ -1,7 +1,11 @@
 package com.weaknet.app;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +36,7 @@ public class _ConfigTplTest {
                 "presets", Arrays.asList(p), "combos", Arrays.asList(c));
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         System.out.println("== _ConfigTplTest ==");
         Map<String, Object> b = sampleBundle();
         ck("合法模板通过校验", ConfigTpl.validate(b, false).isEmpty(),
@@ -102,6 +106,107 @@ public class _ConfigTplTest {
         ck("导出结构完整且与校验互认", exported.get("schema").equals(Integer.valueOf(1))
                 && SpecGen.SPEC_HASH.equals(exported.get("spec_hash"))
                 && ConfigTpl.validate(exported, false).isEmpty(), String.valueOf(exported));
+
+        // P0-1：真实风格 profile（含 name）经 exportBundle 清洗后通过 validate
+        Map<String, Object> realProf = map("name", "测试场景", "down_kbps", 2000);
+        Map<String, Object> exportedWithName = ConfigTpl.exportBundle(
+                Arrays.asList(map("id", "p1", "name", "测试场景", "profile", realProf)),
+                new ArrayList<Map<String, Object>>(), SpecGen.SPEC_HASH, "1.1.32", 123L, "android");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> cleanProf = (Map<String, Object>)
+                ((Map<String, Object>) ((List) exportedWithName.get("presets")).get(0)).get("profile");
+        ck("P0-1 导出剥离 profile.name", !cleanProf.containsKey("name")
+                && Integer.valueOf(2000).equals(cleanProf.get("down_kbps")), String.valueOf(cleanProf));
+        ck("P0-1 导出结果与校验互认", ConfigTpl.validate(exportedWithName, false).isEmpty(),
+                String.valueOf(ConfigTpl.validate(exportedWithName, false)));
+        Map<String, Object> legacy = sampleBundle();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> legacyP = (Map<String, Object>) ((List) legacy.get("presets")).get(0);
+        legacyP.put("profile", map("name", "自定义1", "down_kbps", 600, "latency_down_ms", 220));
+        ck("P0-1 旧模板 name 兼容剥离", ConfigTpl.validate(legacy, false).isEmpty()
+                && !((Map) legacyP.get("profile")).containsKey("name"), String.valueOf(legacyP));
+
+        // P0-2：悬空 u: 引用在 validate / applyPlan 前置拒绝
+        Map<String, Object> dangling = sampleBundle();
+        dangling.put("combos", Arrays.asList(map("id", "c1", "name", "坏组合", "loop", false,
+                "steps", Arrays.asList(map("key", "u:NOT_EXIST", "minutes", 0, "seconds", 5)))));
+        List<String> dangErrs = ConfigTpl.validate(dangling, false);
+        ck("P0-2 悬空 u: 引用被 validate 拒绝", dangErrs.size() == 1
+                && dangErrs.get(0).contains("悬空引用"), String.valueOf(dangErrs));
+        final List<String> saved = new ArrayList<String>();
+        ConfigTpl.ApplyResult danglingRes = ConfigTpl.applyPlan(
+                ConfigTpl.importPlan(dangling), new ConfigTpl.Saver() {
+                    public String savePreset(String name, Map<String, Object> profile) {
+                        saved.add("preset:" + name); return "NEW1";
+                    }
+                    public String saveCombo(String name, boolean loop,
+                                            List<Map<String, Object>> steps, Map<String, Object> trigger) {
+                        saved.add("combo:" + name); return "NEW2";
+                    }
+                });
+        ck("P0-2 悬空引用零写入", !danglingRes.ok() && saved.isEmpty()
+                && danglingRes.error.contains("未导入任何项"), String.valueOf(danglingRes.error));
+
+        // P0-2：模拟保存器（模板 id 解耦、撞 id 不覆盖、u: 重写、内置 key 不变）
+        Map<String, Object> cross = map("schema", 1, "spec_hash", SpecGen.SPEC_HASH,
+                "presets", Arrays.asList(map("id", "ORIG111", "name", "场景A",
+                        "profile", map("down_kbps", 800))),
+                "combos", Arrays.asList(map("id", "CB999", "name", "组合A", "loop", false,
+                        "steps", Arrays.asList(map("key", "u:ORIG111", "minutes", 0, "seconds", 5),
+                                map("key", "4g", "minutes", 0, "seconds", 3)))));
+        final List<String> calls = new ArrayList<String>();
+        final List<Map<String, Object>> comboSteps = new ArrayList<Map<String, Object>>();
+        ConfigTpl.ApplyResult res = ConfigTpl.applyPlan(ConfigTpl.importPlan(cross),
+                new ConfigTpl.Saver() {
+                    public String savePreset(String name, Map<String, Object> profile) {
+                        calls.add("upreset:" + name);
+                        return "NEWID999";
+                    }
+                    public String saveCombo(String name, boolean loop,
+                                            List<Map<String, Object>> steps, Map<String, Object> trigger) {
+                        calls.add("combo:" + name);
+                        comboSteps.addAll(steps);
+                        return "NEWCB";
+                    }
+                });
+        ck("P0-2 跨机导入映射 u: 新 id 且保留内置 key", res.ok() && res.applied == 2
+                && calls.size() == 2 && comboSteps.size() == 2
+                && "u:NEWID999".equals(comboSteps.get(0).get("key"))
+                && "4g".equals(comboSteps.get(1).get("key")), String.valueOf(comboSteps));
+
+        ConfigTpl.ApplyResult partial = ConfigTpl.applyPlan(ConfigTpl.importPlan(sampleBundle()),
+                new ConfigTpl.Saver() {
+                    public String savePreset(String name, Map<String, Object> profile) { return "NEW1"; }
+                    public String saveCombo(String name, boolean loop,
+                                            List<Map<String, Object>> steps, Map<String, Object> trigger) {
+                        throw new IllegalArgumentException("post failed");
+                    }
+                });
+        ck("P0-2 部分失败报告已完成数", !partial.ok() && partial.applied == 1
+                && partial.error.contains("已导入前 1 项，第 2 项"), String.valueOf(partial.error));
+
+        // P1-1：UTF-8 字符流跨 4095 字节边界慢读（每次 3 字节）
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 4095; i++) sb.append('a');
+        sb.append("中文😀");
+        final String expected = sb.toString();
+        final byte[] bytes = expected.getBytes("UTF-8");
+        final int[] closed = {0};
+        InputStream slow = new InputStream() {
+            int p = 0;
+            public int read() { return p < bytes.length ? bytes[p++] & 0xff : -1; }
+            public int read(byte[] b, int off, int len) {
+                if (p >= bytes.length) return -1;
+                int n = Math.min(Math.min(len, 3), bytes.length - p);
+                for (int i = 0; i < n; i++) b[off + i] = bytes[p++];
+                return n;
+            }
+            public void close() { closed[0]++; }
+        };
+        String got = ConfigTpl.readUtf8(slow);
+        ck("P1-1 UTF-8 分块慢读逐字相等且无 U+FFFD", expected.equals(got)
+                && got.indexOf('\ufffd') < 0 && closed[0] == 1,
+                "len=" + got.length() + " expected=" + expected.length() + " closed=" + closed[0]);
 
         System.out.println("结果: " + pass + " 通过 / " + fail + " 失败");
         if (fail > 0) System.exit(1);

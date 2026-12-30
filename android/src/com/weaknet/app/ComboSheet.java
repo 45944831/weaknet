@@ -1004,6 +1004,18 @@ public class ComboSheet {
             trig.minSamples = minS.intValue();
             trig.cooldownSec = cool.intValue();
         }
+        // 与桌面 /api/combo 同口径：悬空 u: 引用在保存前拦下，不存空转组合
+        List<String> badRefs = MyCombos.missingRefs(steps);
+        if (!badRefs.isEmpty()) {
+            StringBuilder sb = new StringBuilder("第 ");
+            for (int i = 0; i < badRefs.size(); i++) {
+                if (i > 0) sb.append("、");
+                sb.append(badRefs.get(i));
+            }
+            sb.append(" 段引用的场景不存在，请先在编辑器里改掉。");
+            Toast.makeText(a, sb.toString(), Toast.LENGTH_LONG).show();
+            return;
+        }
         // 编辑器是闭环规则的权威快照：replaceTrigger=true 保证取消勾选保存时
         // 真的清掉旧规则（trig=null 在老入口 save(..., null) 里是「保留已有」）。
         MyCombos.Item it = MyCombos.save(editing.length() == 0 ? null : editing,

@@ -9,6 +9,9 @@ android/_cm_check/
 # 目录不存在时可跳过清理，避开沙箱对批量删除已有产物的拦截。
 android/_jw/out*/
 android/_jw/o*/
+# 桌面 JVM 测试专用 jar（真实 org.json / JaCoCo）：由 tools/fetch_test_jars.py
+# 按 SHA-256 校验下载到此处，不入库、不进 APK；CI 每次现拉。
+android/_jw/lib/
 android/_tmpcls/
 android/_tmpdex/
 _build*/

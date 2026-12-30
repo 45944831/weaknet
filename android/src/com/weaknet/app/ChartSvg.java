@@ -10,6 +10,8 @@ import java.util.Locale;
  * 数据真源：WeakNet.I.rttSamples 的 {MonoClock.millis(), rtt_ms}，与闭环触发
  * rtt_ms 指标完全同源，不另起一套采集口径。Windows 端曲线画的是下行/上行速率，
  * Android 端画的是实测往返 RTT（毫秒）——两端都导出自包含、无脚本、无外链的 SVG。
+ * 轻量定位：只画 RTT 折线与网格刻度，不含分段色带与闭环竖线 marks，
+ * 与 Windows 实时速率曲线图并不等价（范围说明见 docs/guide.md）。
  *
  * 纯 JDK 类：不碰 android.* / org.json，可在 _jw 单测里直接跑。
  */

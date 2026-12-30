@@ -281,3 +281,96 @@ def test_gui_auto_restore_failed_keeps_slot_and_does_not_pop_modal():
                                            "msg": "写入被拒"})
     assert s.usb_on is True and s.usb_conn_serial == "A"
     assert "自动还原失败" in s.lab[-1][0] and s.synced == 1
+
+
+def _recheck_ar(load_state, disconnect, alive_fn=_alive):
+    return AR.AutoRestorer(
+        adb_fn=lambda: "adb",
+        list_devices=lambda _a: {"devices": [{"serial": "A"}]},
+        disconnect=disconnect,
+        load_state=load_state,
+        alive_fn=alive_fn,
+        my_pid=MY_PID)
+
+
+def test_poll_once_recheck_missing_or_malformed_record_skips():
+    """动手前重读账本条目已消失/损坏时，绝不盲下发还原。"""
+    calls = []
+    ar = _recheck_ar(lambda: {"devices": {"A": None}}, lambda *a, **k: calls.append(a))
+    ar.seen_offline.add("A")
+    assert ar.poll_once() == [] and calls == []
+
+
+def test_poll_once_recheck_other_pid_alive_check_exception_fails_closed():
+    """重读 pid 属他实例且判活抛异常时宁可不动，不增加静默 except。"""
+    calls = []
+
+    def alive(_pid):
+        raise RuntimeError("procfs unavailable")
+
+    ar = _recheck_ar(lambda: {"devices": {"A": _rec(OTHER_PID)}},
+                     lambda *a, **k: calls.append(a), alive_fn=alive)
+    ar.seen_offline.add("A")
+    assert ar.poll_once() == [] and calls == []
+
+
+def test_poll_once_recheck_other_pid_dead_allows_restore():
+    """重读 pid 是他实例但已死：允许接管还原，不误伤存活实例。"""
+    calls = []
+    state = {"devices": {"A": _rec(OTHER_PID)}}
+
+    def disconnect(_adb, serial, port, **_kw):
+        calls.append((serial, port))
+        state["devices"].pop(serial, None)
+        return {"ok": True, "state": "restored"}
+
+    ar = _recheck_ar(lambda: state, disconnect, alive_fn=lambda _pid: False)
+    ar.seen_offline.add("A")
+    items = ar.poll_once()
+    assert len(items) == 1 and items[0][0] == "A"
+    assert calls == [("A", 18931)]
+
+
+def test_poll_once_recheck_fills_port_from_ledger():
+    """重读账本时 port 从缺失变为有效值，按最新账本端口下发还原。"""
+    calls = []
+    first = {"devices": {"A": {"pid": DEAD_PID, "port": None, "proxy": "",
+                               "prev": {"http_proxy": ""}}}}
+    second = {"devices": {"A": _rec(DEAD_PID, port=19499)}}
+    seq = iter((first, second))
+
+    def disconnect(_adb, serial, port, **_kw):
+        calls.append((serial, port))
+        first["devices"].pop(serial, None)
+        return {"ok": True, "state": "restored"}
+
+    ar = _recheck_ar(lambda: next(seq), disconnect)
+    ar.seen_offline.add("A")
+    items = ar.poll_once()
+    assert len(items) == 1 and items[0][0] == "A"
+    assert calls == [("A", 19499)]
+
+
+def test_own_pid_record_restored_after_offline_transition_without_stale_online():
+    """本实例 pid 的离线→在线记录在 include_stale_online=False 时也必须还原。"""
+    recs = {"A": _rec(MY_PID, port=19555)}
+    got = AR.restore_targets(recs, ["A"], MY_PID, _alive, seen_offline={"A"},
+                             include_stale_online=False)
+    assert got == [("A", 19555)]
+    assert AR.restore_targets(recs, ["A"], MY_PID, _alive, seen_offline=set(),
+                              include_stale_online=False) == []
+
+
+def test_poll_once_disconnect_exception_reports_failed_not_ok():
+    """disconnect 抛异常时必须把 ok=False / state=failed 回报给上层，不能假报成功。"""
+    def boom(_adb, _serial, _port, **_kw):
+        raise RuntimeError("adb gone")
+
+    ar = _recheck_ar(lambda: {"devices": {"A": _rec(DEAD_PID)}},
+                     boom, alive_fn=lambda _pid: False)
+    ar.seen_offline.add("A")
+    items = ar.poll_once()
+    assert len(items) == 1
+    assert items[0][1]["ok"] is False
+    assert items[0][1]["state"] == "failed"
+    assert "adb gone" in items[0][1]["msg"]

@@ -270,7 +270,7 @@ def load_draft():
         return None
     key, prof = raw.get("key"), raw.get("profile")
     if raw.get("version") != DRAFT_VERSION or not isinstance(key, str) \
-            or not key or not isinstance(prof, dict):
+            or not key or key.startswith("c:") or not isinstance(prof, dict):
         clear_draft()
         log("停止态草稿版本/结构不符，已丢弃")
         return None

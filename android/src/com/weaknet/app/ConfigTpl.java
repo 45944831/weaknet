@@ -28,6 +28,33 @@ public final class ConfigTpl {
 
     private ConfigTpl() {}
 
+    /** 只保留规格参数白名单（剥掉 name 等界面字段），导出与导入共用。 */
+    public static Map<String, Object> cleanProfile(Object prof) {
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        if (!(prof instanceof Map)) return out;
+        for (Object kv : ((Map) prof).entrySet()) {
+            Map.Entry e = (Map.Entry) kv;
+            String k = String.valueOf(e.getKey());
+            if (PARAM_KEYS.contains(k)) out.put(k, e.getValue());
+        }
+        return out;
+    }
+
+    /** 按 UTF-8 字符流读取文本并按调用方约定关闭流，避免按字节分块截断汉字/emoji。 */
+    public static String readUtf8(java.io.InputStream in) throws java.io.IOException {
+        if (in == null) return "";
+        try {
+            java.io.Reader r = new java.io.InputStreamReader(in, "UTF-8");
+            StringBuilder sb = new StringBuilder();
+            char[] buf = new char[2048];
+            int n;
+            while ((n = r.read(buf)) > 0) sb.append(buf, 0, n);
+            return sb.toString();
+        } finally {
+            in.close();
+        }
+    }
+
     /** 生成导出模板；输入是已清洗的 presets / combos（Map/List 结构）。 */
     public static Map<String, Object> exportBundle(List<Map<String, Object>> presets,
                                                    List<Map<String, Object>> combos,
@@ -45,9 +72,7 @@ public final class ConfigTpl {
             Map<String, Object> row = new LinkedHashMap<String, Object>();
             row.put("id", str(p.get("id")));
             row.put("name", str(p.get("name")));
-            Object prof = p.get("profile");
-            row.put("profile", prof instanceof Map ? new LinkedHashMap<String, Object>((Map) prof)
-                    : new LinkedHashMap<String, Object>());
+            row.put("profile", cleanProfile(p.get("profile")));
             cleanPresets.add(row);
         }
         List<Object> cleanCombos = new ArrayList<Object>();
@@ -123,6 +148,14 @@ public final class ConfigTpl {
                 errs.add("第 " + i + " 个自定义场景缺少 profile");
                 continue;
             }
+            // 兼容旧模板：Profile.toJson 会把显示名混进参数表。导出侧已剥离；
+            // 导入侧只容忍 name 这一个兼容键并规范化，其它未知键仍拒绝。
+            if (((Map) prof).containsKey("name")) {
+                Map<String, Object> cleaned = new LinkedHashMap<String, Object>((Map) prof);
+                cleaned.remove("name");
+                p.put("profile", cleaned);
+                prof = cleaned;
+            }
             for (Object kv : ((Map) prof).entrySet()) {
                 Map.Entry e = (Map.Entry) kv;
                 String k = String.valueOf(e.getKey());
@@ -192,6 +225,7 @@ public final class ConfigTpl {
                 errs.add("第 " + i + " 个组合的闭环规则不合法");
             }
         }
+        errs.addAll(danglingRefs(bundle));
         return errs;
     }
 
@@ -206,9 +240,7 @@ public final class ConfigTpl {
                 Map p = (Map) o;
                 Map<String, Object> body = new LinkedHashMap<String, Object>();
                 body.put("name", str(p.get("name")));
-                body.put("profile", p.get("profile") instanceof Map
-                        ? new LinkedHashMap<String, Object>((Map) p.get("profile"))
-                        : new LinkedHashMap<String, Object>());
+                body.put("profile", cleanProfile(p.get("profile")));
                 body.put("id", str(p.get("id")));
                 plan.add(wrap("/api/upreset", body));
             }
@@ -241,6 +273,145 @@ public final class ConfigTpl {
             }
         }
         return plan;
+    }
+
+    /** 导入落盘器：一律返回本机新分配的 id，绝不按模板 id 覆盖本机条目。 */
+    public interface Saver {
+        String savePreset(String name, Map<String, Object> profile);
+        String saveCombo(String name, boolean loop, List<Map<String, Object>> steps,
+                         Map<String, Object> trigger);
+    }
+
+    /** 导入执行结果：applied 成功数、total 总数、error 失败原因（null 为全成功）。 */
+    public static final class ApplyResult {
+        public final int applied;
+        public final int total;
+        public final String error;
+        public ApplyResult(int applied, int total, String error) {
+            this.applied = applied;
+            this.total = total;
+            this.error = error;
+        }
+        public boolean ok() { return error == null && applied >= total; }
+    }
+
+    /** 模板内所有 u: 引用是否都能在模板 presets 中解析（返回错误列表）。 */
+    public static List<String> danglingRefs(Map<String, Object> bundle) {
+        List<String> errs = new ArrayList<String>();
+        if (bundle == null) return errs;
+        Set<String> tplIds = new HashSet<String>();
+        Object presets = bundle.get("presets");
+        if (presets instanceof List) {
+            for (Object o : (List) presets) {
+                if (o instanceof Map) {
+                    String id = str(((Map) o).get("id"));
+                    if (id.length() > 0) tplIds.add(id);
+                }
+            }
+        }
+        Object combos = bundle.get("combos");
+        if (combos instanceof List) {
+            int i = 0;
+            for (Object o : (List) combos) {
+                i++;
+                if (!(o instanceof Map)) continue;
+                Object rawSteps = ((Map) o).get("steps");
+                if (!(rawSteps instanceof List)) continue;
+                int j = 0;
+                for (Object so : (List) rawSteps) {
+                    j++;
+                    if (!(so instanceof Map)) continue;
+                    String key = str(((Map) so).get("key")).trim();
+                    if (key.startsWith("u:") && !tplIds.contains(key.substring(2))) {
+                        errs.add("第 " + i + " 个组合第 " + j + " 段引用的自定义场景「"
+                                + key.substring(2) + "」不在模板中（悬空引用）");
+                    }
+                }
+            }
+        }
+        return errs;
+    }
+
+    /** 按「模板原预设 id → 本机新 id」重写组合步骤里的 u: key；内置 key 不变。 */
+    public static List<Map<String, Object>> rewriteSteps(Object rawSteps, Map<String, String> idMap) {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        if (!(rawSteps instanceof List)) return out;
+        for (Object so : (List) rawSteps) {
+            if (!(so instanceof Map)) continue;
+            Map s = (Map) so;
+            Map<String, Object> one = new LinkedHashMap<String, Object>();
+            String key = str(s.get("key")).trim();
+            if (key.startsWith("u:") && idMap != null) {
+                String mapped = idMap.get(key.substring(2));
+                if (mapped != null && mapped.length() > 0) key = "u:" + mapped;
+            }
+            one.put("key", key);
+            one.put("minutes", num(s.get("minutes")));
+            one.put("seconds", num(s.get("seconds")));
+            out.add(one);
+        }
+        return out;
+    }
+
+    /** 按计划顺序落盘：模板 id 解耦为本机新 id，悬空引用前置拒绝，失败带已完成数。 */
+    public static ApplyResult applyPlan(List<Map<String, Object>> plan, Saver saver) {
+        if (plan == null || saver == null) return new ApplyResult(0, 0, "导入计划或保存器为空");
+        Set<String> tplIds = new HashSet<String>();
+        for (Map<String, Object> action : plan) {
+            Object up = action == null ? null : action.get("/api/upreset");
+            if (up instanceof Map) {
+                String id = str(((Map) up).get("id"));
+                if (id.length() > 0) tplIds.add(id);
+            }
+        }
+        for (int idx = 0; idx < plan.size(); idx++) {
+            Map<String, Object> action = plan.get(idx);
+            Object cb = action == null ? null : action.get("/api/combo");
+            if (!(cb instanceof Map)) continue;
+            Object rawSteps = ((Map) cb).get("steps");
+            if (!(rawSteps instanceof List)) continue;
+            int j = 0;
+            for (Object so : (List) rawSteps) {
+                j++;
+                if (!(so instanceof Map)) continue;
+                String key = str(((Map) so).get("key")).trim();
+                if (key.startsWith("u:") && !tplIds.contains(key.substring(2))) {
+                    return new ApplyResult(0, plan.size(),
+                            "第 " + (idx + 1) + " 项组合第 " + j + " 段引用的自定义场景「"
+                                    + key.substring(2) + "」不在模板中，未导入任何项");
+                }
+            }
+        }
+        Map<String, String> idMap = new HashMap<String, String>();
+        int ok = 0;
+        for (int idx = 0; idx < plan.size(); idx++) {
+            Map<String, Object> action = plan.get(idx);
+            if (action == null || action.size() != 1) continue;
+            Map.Entry<String, Object> e = action.entrySet().iterator().next();
+            Object raw = e.getValue();
+            if (!(raw instanceof Map)) continue;
+            Map b = (Map) raw;
+            try {
+                if ("/api/upreset".equals(e.getKey())) {
+                    String old = str(b.get("id"));
+                    String nid = saver.savePreset(str(b.get("name")), cleanProfile(b.get("profile")));
+                    if (nid == null || nid.length() == 0) throw new IllegalArgumentException("保存自定义场景失败");
+                    if (old.length() > 0) idMap.put(old, nid);
+                } else if ("/api/combo".equals(e.getKey())) {
+                    List<Map<String, Object>> steps = rewriteSteps(b.get("steps"), idMap);
+                    Map trig = validTrigger(b.get("trigger"));
+                    String nid = saver.saveCombo(str(b.get("name")), Boolean.TRUE.equals(b.get("loop")),
+                            steps, trig);
+                    if (nid == null || nid.length() == 0) throw new IllegalArgumentException("保存组合失败");
+                }
+                ok++;
+            } catch (Exception ex) {
+                return new ApplyResult(ok, plan.size(),
+                        "已导入前 " + ok + " 项，第 " + (idx + 1) + " 项（" + e.getKey()
+                                + "）失败：" + (ex.getMessage() == null ? "未知原因" : ex.getMessage()));
+            }
+        }
+        return new ApplyResult(ok, plan.size(), null);
     }
 
     /** 按组合触发白名单校验并夹取，非法返回 null（与 MyCombos.Trigger.from 同口径）。 */

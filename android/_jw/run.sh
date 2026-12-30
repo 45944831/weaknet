@@ -53,6 +53,29 @@ if [ -d "$OUT" ]; then
 fi
 mkdir -p "$OUT"
 
+# 测试专用真实 org.json（tools/fetch_test_jars.py 下载并校验 SHA-256，不进 APK）。
+# 编译与运行时都排在 android.jar 之前，让 JSON/Profile 桥接类在桌面 JVM 跑真实现，
+# 而不是 android.jar 里的 "Stub!"。缺 jar 时行为与旧版完全一致（只用 android.jar）。
+JSON_JAR=""
+for CAND in "$(pwd)/_jw/lib/json-20240303.jar" "$(pwd)/_jw/lib/json.jar"; do
+  if [ -f "$CAND" ]; then JSON_JAR="$CAND"; break; fi
+done
+JSON_CP=""
+if [ -n "$JSON_JAR" ]; then
+  JSON_W="$JSON_JAR"
+  if command -v cygpath >/dev/null 2>&1; then JSON_W=$(cygpath -w "$JSON_JAR"); fi
+  JSON_CP="$JSON_W$CPSEP"
+  echo "使用测试 org.json: $JSON_W"
+fi
+
+# 可选 JaCoCo 覆盖率：check_java.py 设置 JACOCO_AGENT（相对 android/ 的路径）时挂 agent。
+# 每次 java 进程 append=true，把多个测试类的覆盖合并进 $OUT/jacoco.exec。
+JACOCO_OPTS=""
+if [ -n "${JACOCO_AGENT:-}" ] && [ -f "$JACOCO_AGENT" ]; then
+  rm -f "$OUT/jacoco.exec"
+  JACOCO_OPTS="-javaagent:$JACOCO_AGENT=destfile=$OUT/jacoco.exec,append=true"
+fi
+
 echo "== 编译被测代码与测试类 =="
 # 分两阶段编译，踩过的坑记在这：
 #   一次把 src/**/*.java 和测试类丢给 javac 时，只要被测代码里有一个类
@@ -67,7 +90,7 @@ if command -v cygpath >/dev/null 2>&1; then
   OUTW=$(cygpath -w "$OUT")
 fi
 javac -encoding UTF-8 -nowarn \
-      -cp "$AJAR" \
+      -cp "$JSON_CP$AJAR" \
       -d "$OUT" \
       src/com/weaknet/app/ComboStep.java \
       src/com/weaknet/app/Profile.java \
@@ -76,17 +99,17 @@ javac -encoding UTF-8 -nowarn \
       src/com/weaknet/app/TabSync.java
 
 javac -encoding UTF-8 -nowarn \
-      -cp "$AJAR$CPSEP$OUTW" \
+      -cp "$JSON_CP$AJAR$CPSEP$OUTW" \
       -sourcepath "$SRCPATH" \
       -d "$OUT" \
       src/com/weaknet/app/*.java \
       _jw/com/weaknet/app/_*Test.java
 
 FAIL=0
-for T in _RepairAccountingTest _PortIdxTest _FlowMatchTest _ScopeTest _BucketConcTest _PresetNotesTest _ParamNotesTest _NoteWrapTest _ComboNewAgainTest _PauseResumeTest _DelayLineTest _NameLimitTest _ComboCardTest _ComboHintSpanTest _DefaultComboTriggerTest _TabSyncTest _MainStatusSyncTest _FloatSettingsTest _MssClampTest _TunWriteQueueTest _MtuAbTest _FrameStatsTest _UiScreenAdaptTest _RunToggleRestoreTest _ValueClampTest _ReportGenTest _ReportExportFormatsTest _DraftStoreTest _ConfigTplTest _ChartSvgTest _CtrlHostCheckTest _SafePageUrlTest _ShareAuthTest _RunSharePoolTest _LossStateTest _ClosedLoopTest _ProxyGuardTest _HttpInTest _TakeoverGuardTest; do
+for T in _RepairAccountingTest _PortIdxTest _FlowMatchTest _ScopeTest _BucketConcTest _PresetNotesTest _ParamNotesTest _NoteWrapTest _ComboNewAgainTest _PauseResumeTest _DelayLineTest _NameLimitTest _ComboCardTest _ComboHintSpanTest _DefaultComboTriggerTest _TabSyncTest _MainStatusSyncTest _FloatSettingsTest _MssClampTest _TunWriteQueueTest _MtuAbTest _FrameStatsTest _UiScreenAdaptTest _RunToggleRestoreTest _ValueClampTest _ReportGenTest _ReportExportFormatsTest _DraftStoreTest _ConfigTplTest _ConfigTplIoTest _ChartSvgTest _CtrlHostCheckTest _SafePageUrlTest _ShareAuthTest _RunSharePoolTest _LossStateTest _ClosedLoopTest _ProxyGuardTest _HttpInTest _TakeoverGuardTest; do
   echo ""
   echo "== $T =="
-  if java -cp "$OUT$CPSEP$AJAR" "com.weaknet.app.$T"; then
+  if java $JACOCO_OPTS -cp "$OUT$CPSEP$JSON_CP$AJAR" "com.weaknet.app.$T"; then
     :
   else
     echo "!! $T 未通过"

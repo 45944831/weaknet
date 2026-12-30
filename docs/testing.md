@@ -16,13 +16,13 @@ py -3 tools/check_all.py --layer all --skip-mutation  # 全部可自动层
 
 | 层 | 内容 | 条件 / 跳过语义 |
 |---|---|---|
-| `local` | EOL + Python 3.8 兼容（语法 + 常用 3.9+ API）+ ruff + bandit + 期望来源登记 + 测试 marker 归属 + 测试资产登记 + 5 契约（版本/规格/API/职责块/打桩运行时）+ 崩溃一致性 + keep-alive 定向 + 关窗收尾 + 全量 pytest（覆盖率门槛 94） | 无外部依赖，CI 必过 = 日常所说的「全量」（CI 已逐项覆盖这 17 项） |
-| `java` | Java 纯 JDK 单测 39 套（`tools/check_java.py` 包装 `android/_jw/run.sh`） | JDK + android.jar；缺 jar 则 SKIP（环境限制）；CI lint-and-java 必跑 |
+| `local` | EOL + Python 3.8 兼容（语法 + 常用 3.9+ API）+ ruff + bandit + 期望来源登记 + 测试 marker 归属 + 测试资产登记 + 5 契约（版本/规格/API/职责块/打桩运行时）+ 崩溃一致性 + keep-alive 定向 + 关窗收尾 + 全量 pytest（覆盖率门槛 94）+ 关键新模块单文件覆盖率下限 | 无外部依赖，CI 必过 = 日常所说的「全量」（CI 已逐项覆盖这 18 项） |
+| `java` | Java 纯 JDK 单测 40 套（`tools/check_java.py` 包装 `android/_jw/run.sh`）+ 桌面真实 `org.json` 桥接测试 + JaCoCo 覆盖率下限 + Python↔Java 黄金样本对拍 + 门禁自证（故意改坏必红） | JDK + android.jar + `python tools/fetch_test_jars.py` 拉的测试专用 jar（不进 APK）；CI lint-and-java 必跑 |
 | `artifact` | `_t_version --require-artifacts` + `_t_exe_behavior` + `_t_exe_fresh` + `_t_exe_smoke` + `_t_exit_residue_win`（W1~W5）+ `_t_gui_takeover_closed_loop_win`（GUI 动作入口→接管→数据面耗时→还原） | 需先重打 EXE，缺产物 SKIP 不算失败但要说明；后两项会临时接管系统代理（脚本内自行还原），故不进 `local` |
-| `mutation` | `_t_mutation --min-score 85`（112 变异体，约 6~7 分钟） | 慢，可 `--skip-mutation`，但夜间与发版 job 必跑 |
+| `mutation` | `_t_mutation --min-score 85`（164 变异体，约 8 分钟） | 慢，可 `--skip-mutation`，但夜间与发版 job 必跑 |
 | `perf` | `pytest -m perf`（相对 runner 基线的带宽/时延判定） | 需基线文件 + 同机指纹；受噪声影响，CI 都不做 PR 阻断，不进 all |
 | `release` | `_t_release` 离线 R+L；`--online` 联网 A；`--strict` 发布强校验 | GITHUB_TOKEN + 网络 + 已发版；联网/strict 默认 SKIP |
-| `device` | APK TUN / 手机代理 / 控制接口 / USB / 七相位 / 闭环真流量跳段 / 浸泡 24h / 真休眠 | ANDROID_SERIAL + adb + 人工；只列命令，不假装跑过 |
+| `device` | 跨端行为语义对拍 / 闭环真流量跳段 / APK TUN 数据面 / 手机代理 E2E / 控制接口真机 / USB 接管真机（6 项可执行）+ 七相位 / 浸泡 / 真休眠 / 旧版对照（只列不跑） | `ANDROID_SERIAL` + adb 在线即**真实执行**，无设备逐条显式 SKIP 并报原因；进 `--layer all`，不进默认 `local`；每次汇总打印实际执行命令清单（2026-12-29 共享测试方法 §1.2 落地） |
 
 > `--layer all` = local + java + artifact + mutation + release，不含 perf 与 device
 > （前者需基线、后者需真机人工，都显式单独跑）。
@@ -32,6 +32,15 @@ py -3 tools/check_all.py --layer all --skip-mutation  # 全部可自动层
 > 确认，**把退出码从 0 改成 1**（perf 层实测：6 passed 却判 FAIL）。显式 basetemp
 > 不被 pytest 删除，残留落在 `_tmp/pytest_env/basetemp_*`，由用户统一清 `_tmp`。
 > 同理 `tools/check_java.py` 的输出目录也放 `_tmp` 且不做事后清理。
+>
+> CI（`.github/workflows/perf.yml`）触发：`push`（master）、PR、每日 schedule、release。
+> `lint-and-java` 先 `tools/fetch_test_jars.py` 再 `tools/check_java.py`（40 套 + JaCoCo 覆盖率 +
+> 跨语言黄金样本对拍 + 门禁自证）；`py38-syntax` 跑真 3.8 的 `check_py38.py` 与
+> `py38_runtime_smoke.py`；`py312-compat` 跑 `-m "unit or integration"`；`unit-tests` 追加
+> `check_critical_cov.py`；`artifact` 在 windows runner 重新打包 EXE 并跑 artifact 层 6 项；
+> `mutation` 在 push/schedule/dispatch/release 触发；`device` 层已可执行并进 `--layer all`，
+> 但 CI runner 无 `ANDROID_SERIAL`，会逐条显式 SKIP（不算覆盖），真机需本地设备在线时跑
+> `py -3 tools/check_all.py --layer device`。
 
 下文第 1~4 节是各层的**具体入口与踩坑说明**；「全量」一律指上表的 `local` 层起，
 不再单指 pytest。变更影响矩阵见 [CONTRIBUTING.md](../CONTRIBUTING.md#变更影响矩阵改了--必须补跑什么)。
@@ -91,8 +100,10 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 `report_gen.py` 等），排除 `tests/` 与 `tools/`。不排除的话测试代码自己
 覆盖自己，总数会从 60% 虚高到 72%，看不出真正的盲区。
 
-**当前实测（2026-12-21 新增 3 支默认闭环组合并重打产物后）：生产模块 94%（94.26%）**（含分支，
-10251 语句 / 519 缺失 + 3170 分支 / 225 半分支，1838 passed / 2 skipped / 24 deselected；
+**当前实测（2026-12-29 测试方法落地后）：生产模块 94%（94.41%）**（含分支，
+11715 语句 / 579 缺失 + 3770 分支 / 254 半分支，1997 passed / 2 skipped / 24 deselected；
+期望来源 144 模块 / 4732 断言 / 23 镜像；`local` 层 18/18；2026-12-30 `device` 可执行层 6/6）。
+历史基线（2026-12-21）：94.26%（10251 语句 / 519 缺失 + 3170 分支 / 225 半分支，1838 passed；
 期望来源 136 模块 / 4150 断言 / 22 镜像；`local` 层 17/17）。
 历史基线：2026-12-09 为 92.11%（1366 passed），拆分后 92.32%（1398 passed），
 2026-12-11 补测后为 92.70%（8206 语句 / 1411 passed），2026-12-12 为 93%（1426 passed），
@@ -117,7 +128,11 @@ usb 89→91%）后为 94.70%（1709 passed；期望来源 127 模块 / 3822 断�
 2026-12-20 第五轮从零复查（并发锁重试、双端闭环阈值 NaN、CSV 原值、规则校验、CLI 坏输入防御、
 长尾抖动文案对齐）后为 94.26%（1837 passed；136 模块 / 4141 断言 / 22 镜像）；
 2026-12-21 新增 3 支默认闭环组合与 Android 详情样式测试后为 94.26%（1838 passed；136 模块 / 4150 断言 / 22 镜像）。
-CI 的 `unit-tests` job 用 `--cov-fail-under=94` 防倒退；当前 94.26% 余量约 0.26 个点。
+CI 的 `unit-tests` job 用 `--cov-fail-under=94` 防倒退；当前 94.41% 余量约 0.41 个点。
+全局门槛会掩盖单模块盲区，`local` 层另跑 `tools/check_critical_cov.py` 对关键新模块设
+行/分支下限（只升不降，2026-12-29 实测值）：`wn_config_tpl.py` 96.4%/93.0%（下限 94/90）、
+`usb_autorestore.py` 93.7%/94.2%（91/90）、`wn_identity.py` 99.5%/98.1%（97/95）、
+`report_gen.py` 98.9%/97.1%（96/94）、`gui/chart.py` 86.5%/88.2%（85/85）。
 
 > **拆分后模块基准变了，别再按旧文件名读这张表。** `weaknet.py` 已从整块引擎降为
 > **440 行门面**，业务分散到 28 个 `wn_*.py`。当前覆盖率较低的模块是
@@ -384,12 +399,16 @@ cd android
 sh _jw/run.sh
 ```
 
-39 套测试类，覆盖令牌桶、延迟队列、乱序注入、丢包分布模型、参数夹取、MTU、
+40 套测试类，覆盖令牌桶、延迟队列、乱序注入、丢包分布模型、参数夹取、MTU、
 组合计划、控制口 Host 校验、代理目标拦截、共享鉴权、HTTP 行长度上限、
 生命周期防假接管与通知权限补偿决策（`_TakeoverGuardTest`）、报告多格式与停止态
 草稿（`_ReportExportFormatsTest` / `_DraftStoreTest`）、配置模板与实时 RTT 曲线 SVG
-（`_ConfigTplTest` / `_ChartSvgTest`）等。CI 的 `lint-and-java` job
-会跑同一份脚本。
+（`_ConfigTplTest` / `_ChartSvgTest`）、真实 `org.json` 桌面桥接与 `ConfigTpl.readUtf8`
+（`_ConfigTplIoTest`）等。CI 的 `lint-and-java` job 会先 `python tools/fetch_test_jars.py`
+拉取测试专用 jar（`android/_jw/lib/`，不进 APK），再跑同一份脚本；`tools/check_java.py`
+在套件之后串联 JaCoCo 覆盖率下限（产品类整体行 25.1% / 分支 30.5%，8 个关键类单列下限）、
+`tools/check_cross_lang_parity.py` 黄金样本对拍（18 项，2 项已登记的跨端契约差异）与
+`tools/check_java_gate_selfcheck.py` 门禁自证（故意植入越界检查变异必须让测试变红）。
 
 套件清单以 `_jw/run.sh` 的 `for T in ...` 为唯一来源：`tests/_t_release.py` 会
 双向核对「清单里写的」与「磁盘上有的」，新增测试文件忘了列入会被它判失败 ——
@@ -458,7 +477,7 @@ android/sdk/cmdline-tools/latest/bin/lint.bat \
 | 长测事件时间线回溯（P3-12） | `tools/wn_timeline.py --log weaknet.log` |
 | 术语表覆盖检查 / 翻译 CSV（P3-13） | `tools/wn_i18n.py check/csv` |
 | 按目标主机/端口规则与连接级故障（P1-5 / P2-9） | `POST /api/rules`（Windows-only，opt-in 默认空规则；`wn_rules.py` 单测 + `test_integration_rules.py` 真实链路） |
-| 变异测试（测试能不能抓住改坏的实现） | `tests/_t_mutation.py`（103 通用 + 9 定点 = 112 个变异体，约 6~7 分钟；`--min-score 85` 做门禁） |
+| 变异测试（测试能不能抓住改坏的实现） | `tests/_t_mutation.py`（103 通用 + 52 扩展 + 9 定点 = 164 个变异体，约 8 分钟；`--min-score 85` 做门禁） |
 
 > **定点变异必须随拆分迁移（2026-12-11 踩坑）**：`TARGETED` 里的 `old` 串写死了当时所在的
 > 文件与调用形态。引擎拆成 `wn_*.py` 后 9 项里 8 项仍指向 `weaknet.py`，`build_targeted()`
@@ -467,7 +486,7 @@ android/sdk/cmdline-tools/latest/bin/lint.bat \
 > `write_block(s_writer, hdr, ctx, "up")`，调用形态变了，定点变异要按新形态重建（如删掉
 > `write_block` 行换成 `pass`，或把经 `MeteredWriter` 的 `dl.submit` 换成裸 writer 直写以
 > 模拟「数据照发但不记账」）。改完必须 `python tests/_t_mutation.py --list` 确认能列出全部
-> 变异体，再跑 9 个定点项确认全 KILLED。当前基线 **104/112 = 92.9%**（无效 0，2026-12-16 补测回滚分支后），9 定点全 100% KILLED。
+> 变异体，再跑 9 个定点项确认全 KILLED。当前基线 **153/164 = 93.3%**（无效 0，2026-12-29 扩展非引擎模块后实测），9 定点全 100% KILLED；11 个幸存者为 8 个历史边界/等价变异 + 3 个默认参数等价变异（`wn_config_tpl.apply_plan` 的 `timeout=5`、`gui.chart.overlay_plan` 的 `pad=6`、`gui.chart.render_svg` 的 `width=640`）。
 > 变异脚本内部调 pytest 时已加每次唯一的 `--basetemp`，并把子进程临时目录收进临时树；
 > 否则在本机批量删除钩子下基线会卡在 pytest 清理阶段被误判为超时（2026-12-16 修复）。
 >
