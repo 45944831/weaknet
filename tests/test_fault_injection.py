@@ -20,6 +20,7 @@ import pytest
 
 import weaknet as W
 import wn_identity as I
+import wn_ports as WP
 
 import wn_preset as P
 import wn_base as WB  # 日志层已下沉：log() 读 wn_base 的 _LOG_SINK
@@ -62,8 +63,13 @@ def test_find_free_port_skips_occupied_ones():
 
 
 def test_find_free_port_gives_up_without_infinite_loop(monkeypatch):
-    """200 个候选全被占时必须返回原端口，不能死循环。"""
-    monkeypatch.setattr(W, "can_bind", lambda *a, **k: False)
+    """200 个候选全被占时必须返回原端口，不能死循环。
+
+    打桩目标必须是 `wn_ports.can_bind`：find_free_port 定义在 wn_netutil，
+    经 `WP.can_bind` 调用；只改门面 `W.can_bind` 不会生效，一旦本机 50000
+    真被占就会返回 50001 而假红（2026-12-29 远端定时 CI 实测）。
+    """
+    monkeypatch.setattr(WP, "can_bind", lambda *a, **k: False)
     t0 = time.monotonic()
     got = W.find_free_port(50000, "127.0.0.1", limit=50)
     assert got == 50000
@@ -88,9 +94,39 @@ def test_find_free_port_never_returns_excluded_port():
 
 def test_find_free_port_keeps_off_excluded_even_when_all_busy(monkeypatch):
     """一个都绑不上时也不能返回被排除的端口，否则等于自己跟自己抢。"""
-    monkeypatch.setattr(W, "can_bind", lambda *a, **k: False)
+    monkeypatch.setattr(WP, "can_bind", lambda *a, **k: False)
     got = W.find_free_port(50000, "127.0.0.1", limit=3, exclude=(50000,))
     assert got == 50001
+
+
+def test_can_bind_patch_on_wn_ports_reaches_facade_and_find_free_port(monkeypatch):
+    """wn_ports.can_bind 是门面与顺延逻辑的同一注入点：桩打在这里两边都生效。"""
+    monkeypatch.setattr(WP, "can_bind", lambda port, host="127.0.0.1": False)
+    assert W.can_bind(51234, "127.0.0.1") is False
+    assert W.find_free_port(51234, "127.0.0.1", limit=5) == 51234
+    monkeypatch.setattr(WP, "can_bind", lambda port, host="127.0.0.1": True)
+    assert W.can_bind(51234, "127.0.0.1") is True
+    assert W.find_free_port(51234, "127.0.0.1", limit=5) == 51234
+
+
+def test_can_bind_monkeypatch_never_targets_facade():
+    """源码守卫：本文件禁止再用 monkeypatch.setattr(W, "can_bind", ...) 打门面。"""
+    import ast
+    from pathlib import Path
+
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    bad = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or getattr(node.func, "attr", "") != "setattr":
+            continue
+        if len(node.args) < 2:
+            continue
+        key = node.args[1]
+        if isinstance(key, ast.Constant) and key.value == "can_bind":
+            tgt = node.args[0]
+            if isinstance(tgt, ast.Name) and tgt.id == "W":
+                bad.append(node.lineno)
+    assert bad == []
 
 
 # ---------------------------------------------------------------- 持久化失败

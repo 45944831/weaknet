@@ -38,7 +38,7 @@
 
 ### T4 · 远端 CI 实跑（P1，已完成 2026-12-30：v1.1.33）
 - **目标**：验证 `perf.yml` / `release-truth.yml` 对 `f75743f` 真实运行，本地绿 ≠ 远端绿（尤其 `py312-compat`、`mutation`、`py38-syntax`）。
-- **验收（已达成）**：`release-truth` push master `52688771066` / push tag `52688790132` / release published `52688926587` 均 success；`perf` push `52688770972` 与 release `52688926660` 均 success（各 job 明细见 `docs/verification.md` v1.1.33 段）。12-29 旧 master `49249b3` 定时 `perf` `52634696330` 的 `unit-tests` 偶发失败系 `test_fault_injection.py` 打桩目标错（打门面 `W.can_bind` 而非 `wn_ports.can_bind`），非本版产物。
+- **验收（已达成）**：`release-truth` push master `52688771066` / push tag `52688790132` / release published `52688926587` 均 success；`perf` push `52688770972` 与 release `52688926660` 均 success（各 job 明细见 `docs/verification.md` v1.1.33 段）。12-29 旧 master `49249b3` 定时 `perf` `52634696330` 的 `unit-tests` 偶发失败系 `test_fault_injection.py` 打桩目标错（打门面 `W.can_bind` 而非 `wn_ports.can_bind`），非 v1.1.33 产物缺陷；已于 2026-12-30 修复（改打 `WP.can_bind` + AST 守卫 + 端口占用负向复现），经单独授权后随其后测试修复提交入库并推送 master（提交号见 `git log`）；tag `v1.1.33` 不含该测试修复。
 
 ### T5 · 清理杂物与归档失效探针（P2，已完成 2026-12-28）
 - **目标**：
