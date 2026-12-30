@@ -231,7 +231,12 @@ APK 内容指纹（与签名时间戳无关）`content-sha256=2832e8b678b25d284f
 - Android 侧 API 契约（D-A 新 APK，`adb forward` 后）：`tests/_t_api_parity.py --android` **18 通过 / 0 失败**。
 - 隔离与收尾：两轮 device 层跑前/跑后仓库根 `weaknet_presets.json` / `weaknet_settings.json` SHA-256 一致（`8e2aaeff…` / `96a3ca0f…`）；跑后 `adb forward --list` 空、两机 `http_proxy=null`、VPN/限速关闭、预设 5 / 组合 8 / 收件箱 0；系统代理 `ProxyEnable=0`、无 WeakNet 进程。
 - 边界（不得称通过）：D-B TUN 数据面因 ROM 无 `nc` 仍为显式 SKIP；WinDivert 真实驱动 I/O 与 TUN 按域名规则真实流量、24h 浸泡、真休眠、物理拔线自愈（已实测不成立）、PC↔手机跨三层子网 UDP 发现等既有边界不变。
-- **CI**：待 push 后回填（见本段下方更新）。
+- **CI（2026-12-30，提交 `f75743f` / tag `v1.1.33`）**：
+  - `release-truth` 三次均 **success**：push master `52688771066`、push tag `52688790132`、release published `52688926587`（`truth` job 离线 R+L + `--online --strict` 全过）。
+  - `perf` push master `52688770972` **success**：`artifact`、`py312-compat`、`lint-and-java`、`py38-syntax`、`mutation`、`perf-gate`、`unit-tests` 全 success；`soak`、`perf-quick`、`perf-release-baseline` 按条件 skipped。
+  - `perf` release `52688926660` **success**：`artifact`、`py312-compat`、`py38-syntax`、`lint-and-java`、`mutation`、`unit-tests`、`perf-release-baseline` 全 success；`soak`、`perf-gate`、`perf-quick` 按条件 skipped。
+  - 发布资产下载复核：从 Release 下载链接取回 EXE/APK，字节数与 SHA-256 与本地重打及 README 完全一致；本机 `tests/_t_release.py --online --strict --no-proxy` **26 通过 / 0 失败**（A8 latest=v1.1.33）。
+  - 已知 CI 偶发（非本版产物）：12-29 旧 master `49249b3` 的定时 `perf` `52634696330` 中 `unit-tests` 曾因 `test_fault_injection.py::test_find_free_port_gives_up_without_infinite_loop` 失败（`assert 50001 == 50000`）。根因是该用例 `monkeypatch.setattr(W, "can_bind", ...)` 打在门面而非 `wn_netutil.find_free_port` 实际调用的 `wn_ports.can_bind`，CI runner 端口 50000 被占时隔离失效、本地端口空闲时假绿；本版两条 `perf` 运行的 `unit-tests` 均 success，该测试隔离缺陷留待后续单独修复，不称已闭环。
 
 ---
 

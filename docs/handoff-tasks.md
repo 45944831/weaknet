@@ -36,10 +36,9 @@
 - **执行**：`"D:/python/python.exe" tests/_t_release.py --online --no-proxy` 与 `--strict --no-proxy`（`--no-proxy` 必需，避免代理改写证书；**不要关闭证书校验**）。
 - **验收（已达成）**：已发版 v1.1.32 资产 `--online --no-proxy` **25/0**、`--strict --no-proxy` **26/0**；离线模式 **14/0**（文档 39 / 实际 39），数字已回填 `docs/verification.md`。
 
-### T4 · 远端 CI 实跑（P1，待本次提交/推送授权确认）
-- **目标**：`perf.yml` / `release-truth.yml` 尚未对本批代码运行，本地绿 ≠ 远端绿（尤其 `py312-compat`、`mutation`、`py38-syntax`）。
-- **前置**：用户已此前表达「完整授权、落地所有、不发版」；按跨项目强制规则，执行具体 `git add` / `commit` / `push` 前仍须单独确认一次。未确认前不推送。
-- **验收**：推送后记录 workflow run ID 与各 job 状态；若失败，本地复现后再修。
+### T4 · 远端 CI 实跑（P1，已完成 2026-12-30：v1.1.33）
+- **目标**：验证 `perf.yml` / `release-truth.yml` 对 `f75743f` 真实运行，本地绿 ≠ 远端绿（尤其 `py312-compat`、`mutation`、`py38-syntax`）。
+- **验收（已达成）**：`release-truth` push master `52688771066` / push tag `52688790132` / release published `52688926587` 均 success；`perf` push `52688770972` 与 release `52688926660` 均 success（各 job 明细见 `docs/verification.md` v1.1.33 段）。12-29 旧 master `49249b3` 定时 `perf` `52634696330` 的 `unit-tests` 偶发失败系 `test_fault_injection.py` 打桩目标错（打门面 `W.can_bind` 而非 `wn_ports.can_bind`），非本版产物。
 
 ### T5 · 清理杂物与归档失效探针（P2，已完成 2026-12-28）
 - **目标**：
@@ -103,7 +102,7 @@
 
 ### T9 · 升版与发版（已完成 2026-12-30：v1.1.33 / build 143）
 - **执行**：按用户 2026-12-30 授权升版 `1.1.33 / build 143`（`version.py`、`android/AndroidManifest.xml`、`android/build.sh` 三处真值），重打 EXE/APK，更新 `CHANGELOG.md`（新增 v1.1.33 段）、`README.md`（版本/摘要/下载表/完整 SHA-256/实测数字）、`docs/verification.md`（新增 v1.1.33 发版段 + 未发布段标注已随 v1.1.33 发布）、`docs/testing.md`、`docs/mutation.md`、`docs/handoff-tasks.md`，以新包在两机跑完整门禁与真机复测，再提交 / 推送 / 打 tag `v1.1.33` / 建 draft Release 上传两资产后 publish，并以 `tests/_t_release.py --online --strict` 复核。
-- **验收**：发布资产与 README 指纹逐项一致（见 `docs/verification.md` v1.1.33 段）；远端 CI 结果回填同段。**后续任何提交/发版仍须每次单独授权。**
+- **验收**：发布资产与 README 指纹逐项一致（见 `docs/verification.md` v1.1.33 段）；本机 `--online --strict` **26/0**、远端 `release-truth` 三次与 `perf` 两次均 success（run ID 见同段）。**后续任何提交/发版仍须每次单独授权。**
 
 ## 3. 已完成、不要重复劳动
 
