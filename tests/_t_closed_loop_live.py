@@ -244,20 +244,23 @@ def main():
     try:
         print("== EXE：真实流量闭环跳段 ==", flush=True)
         proc, win_side, proxy = start_exe(tmp)
-        if win_side is None or not wait_ready(win_side):
-            print("SKIP：EXE 控制口未就绪（环境起不来）", flush=True)
+        if win_side is None:
+            print("SKIP：缺 WeakNet.exe（先重打包）", flush=True)
             return EXIT_SKIP
+        if not wait_ready(win_side):
+            # EXE 产物存在却起不来控制口是产品/启动失败，不能当环境 SKIP 放过
+            rec("EXE 环境就绪", False, "EXE 已存在但控制口未就绪")
+            return 1
         run_side("EXE", win_side, proxy, origin_port)
 
         print("\n== APK：真实流量闭环跳段 ==", flush=True)
         apk_side = setup_android(adb, serial, ctrl_port, proxy_port, origin_port)
         android_ready = apk_side is not None
-        rec("APK 环境就绪", android_ready,
-            "control=http://127.0.0.1:%d" % ctrl_port)
         if android_ready:
+            rec("APK 环境就绪", True, "control=http://127.0.0.1:%d" % ctrl_port)
             run_side("APK", apk_side, proxy_port, origin_port)
         else:
-            print("SKIP：APK 控制口未就绪（App 未启动或被冻结）", flush=True)
+            print("SKIP：APK 控制口未就绪（App 未启动或被冻结，环境限制）", flush=True)
             return EXIT_SKIP
     finally:
         stop_exe(proc)

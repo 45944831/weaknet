@@ -68,8 +68,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# 设备脚本约定：环境不满足（缺 nc/timeout、无指定设备、EXE 未起）时返回 77，
+# 设备脚本约定：环境不满足（缺 nc/timeout、无指定设备、缺 EXE 产物）时返回 77，
 # 本编排器把它记为显式 SKIP 而不是 FAIL（rc=2 曾被当 FAIL 误报）。
+# 注意：EXE 产物存在但控制口起不来属于产品/启动失败，脚本应判 FAIL 而非 77。
 EXIT_SKIP = 77
 
 # 注意：这里**不要** reconfigure 本进程的 stdout。
@@ -301,12 +302,18 @@ def _device_forwards(adb, serial):
 
 
 def _device_reverses(adb, serial):
+    """该设备当前的 reverse 规则（本地端口部分）。
+
+    实测 `adb -s <serial> reverse --list` 输出形如 `UsbFfs tcp:19999 tcp:19999`：
+    首列是传输名（UsbFfs），不是 tcp:；必须取行内第一个 tcp: 字段。
+    """
     out = _adb_lines(adb, ["-s", serial, "reverse", "--list"])
     rules = []
     for line in out.splitlines():
-        parts = line.split()
-        if len(parts) >= 2 and parts[0].startswith("tcp:"):
-            rules.append(parts[0])
+        for part in line.split():
+            if part.startswith("tcp:"):
+                rules.append(part)
+                break
     return sorted(rules)
 
 

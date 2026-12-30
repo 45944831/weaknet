@@ -9,14 +9,15 @@
 2026-12-10 审核修复与继续拆分的最新本地验收见
 [本地修复记录](history/repair-20261210.md)。
 
-各版本的实测结果与已修缺陷。本页先列当前版本 v1.1.32 的记录，随后是
-v1.1.31 与各批并入 v1.1.31 的完整记录；v1.1.24 – v1.1.30 及更早的版本段、
+各版本的实测结果与已修缺陷。本页先列当前版本 v1.1.33 的记录，随后是已随 v1.1.33 发布的未发布段（12-25 批至 12-30 从零复审）、
+v1.1.32 与 v1.1.31 及各批并入 v1.1.31 的完整记录；v1.1.24 – v1.1.30 及更早的版本段、
 2026-12-10 / 12-11 的阶段性记录已迁到 `docs/history/`，本页只保留索引与链接。
 
 ## 索引
 
-### 本页保留（未发布段 + v1.1.31 – v1.1.32 与并入 v1.1.31 的各批）
+### 本页保留（v1.1.31 – v1.1.33 与并入 v1.1.31 / v1.1.33 的各批）
 
+- v1.1.33（已发版）· 2026-12-30 闭环指标 5 项 / 双端配置模板与报告格式 / 停止态草稿 / USB 插回自动还原 + 新包全量复测
 - v1.1.32（已发版）· 2026-12-22 界面提示与弹窗位置修复 + APK 浮窗遮挡修复
 - v1.1.31（已发版）· 2026-12-21 默认组合演示闭环 + 产物级真实全量复测
 - 损伤分布 + 闭环触发 + 界面说明 · 2026-12-18/19（已并入 v1.1.31：20 项参数 / 组合闭环 / 说明窗章节）
@@ -40,9 +41,11 @@ v1.1.31 与各批并入 v1.1.31 的完整记录；v1.1.24 – v1.1.30 及更早�
 
 ---
 
-## 未发布（已本地提交：12-25 批 `1e39e20` + 12-26 真机修复批 `32fd454` + 12-26 晚补测修复批 `4b2b4b3`；未升版、未推送、未发版）
+## 未发布段（12-25 批 `1e39e20` 至 12-30 从零复审修复；已全部随 v1.1.33 发布）
 
-> 本批主体改动已本地提交 `1e39e20`（未升版、未推送、未发版）；2026-12-26 真机补测带来的 Android 推送 PIN 修复、`test_device_usb.py` 断言修正、USB 守护文案如实化与界面常驻拔线警告也已随 12-26 本地提交 `32fd454` 入库；12-26 晚的补测修复批已本地提交 `4b2b4b3`（`fix: 修复双机补测暴露的闭环/分享/USB/生命周期缺陷并修正测试假绿`），其后 12-26 18:45 重打 EXE/APK 并覆盖安装两机（提交说明中「未重打」仅指提交当时）。均未推送、未发版。README / CHANGELOG / Release 仍指向已发版 v1.1.32（`spec_hash=845ce9cf`）。下列 `spec_hash=b0f99da1`（`4b2b4b3` 从 `7b927b1e` 更新而来）与功能仅描述当前工作区与本地重打产物。
+> **状态更新（2026-12-30）**：本段全部内容（含 12-30 从零复审修复）已随 **v1.1.33** 发布，发布资产、新包完整复测与 CI 结果见下方 v1.1.33 段。以下各小节保留当时的工作区记录原文，仅作过程与取证依据；其中「未推送、未发版」「README / Release 仍指向 v1.1.32」等表述均为当时状态。
+>
+> 以下为当时记录：本批主体改动已本地提交 `1e39e20`（未升版、未推送、未发版）；2026-12-26 真机补测带来的 Android 推送 PIN 修复、`test_device_usb.py` 断言修正、USB 守护文案如实化与界面常驻拔线警告也已随 12-26 本地提交 `32fd454` 入库；12-26 晚的补测修复批已本地提交 `4b2b4b3`（`fix: 修复双机补测暴露的闭环/分享/USB/生命周期缺陷并修正测试假绿`），其后 12-26 18:45 重打 EXE/APK 并覆盖安装两机（提交说明中「未重打」仅指提交当时）。均未推送、未发版。README / CHANGELOG / Release 仍指向已发版 v1.1.32（`spec_hash=845ce9cf`）。下列 `spec_hash=b0f99da1`（`4b2b4b3` 从 `7b927b1e` 更新而来）与功能仅描述当前工作区与本地重打产物。
 
 **功能与优化（用户明确排除「停止态草稿落盘 / 全量英文界面」）**
 - **闭环触发指标扩展**：`spec.json` 的 `closed_loop.metrics` 从 3 项扩到 5 项，新增 `jitter_ms`（窗口内相邻 RTT 样本差绝对值均值，与 RTT 同源）与 `throughput_kbps`（窗口内下行实测字节差折算 kbps，只统计经过弱网引擎的流量）；双端 `evalTrigger` / `_trigger_value`、带时间戳的字节采样缓冲 `bytes_samples` / `bytesSamples`、说明文案与 `SpecGen.java` / `note_wrap_golden.txt` 同步。`spec_hash` `845ce9cf` → `7b927b1e`（`1e39e20`）→ **`b0f99da1`**（`4b2b4b3`，闭环判据与文案同步）。
@@ -178,6 +181,57 @@ v1.1.31 与各批并入 v1.1.31 的完整记录；v1.1.24 – v1.1.30 及更早�
   - 隔离与收尾核验：D-A 与 D-B 两轮 device 层跑前/跑后仓库根 `weaknet_presets.json` 与 `weaknet_settings.json` 的 **SHA-256 逐字节一致（HASH_UNCHANGED=True）**；跑后 `adb forward --list` 与各机 `reverse --list` 为空、`tests/` 无 `_tun_body_*` 残留；`test_security_redaction.py` 通过（修复过程中新测试曾把序列号写进断言文本被该门禁当场抓出，已改为引用常量后复跑通过）。
   - 全部修复与文档改完后 `tools/check_all.py --layer local` **18/18 PASS（内部 check_all RC=0，耗时 579.9s）**：全量 pytest **2011 passed / 2 skipped / 24 deselected**，覆盖率 **94.39%**（11715 语句 / 580 缺失 / 3770 分支 / 256 半分支，门槛 94 与关键模块下限均过），ruff / bandit / check_eol / check_py38 / `_t_expect`（145 模块 / 4779 断言 / 23 镜像）/ `_t_markers`（145）/ `_t_inventory`（92）全过；`_t_release.py` 离线 **14/0**；`git diff --check` 干净，系统代理最终 `ProxyEnable=0`。
 - **仍未闭环 / 未授权边界（不得称通过）**：本批代码改动**未 push**（仅本地提交）；远端 GitHub Actions CI（含 `artifact` job 远端实跑与真 Python 3.8 `py38-syntax`）因未获 `push` 授权未运行；本机无 3.8 解释器（仅 3.10 与 3.12 冒烟/语法门禁通过）；新 APK 仅本地重打**未覆盖安装到两机**，两机仍运行 12-29 构建 APK（本轮真机结果对应手机端旧包 + 本地 EXE；新 `ConfigTpl.validTrigger` 由桌面 JVM 单测与跨语言对拍验证，真机端到端验证需用户授权装机）；D-B 的 TUN 数据面因 ROM 无 `nc` 仍为显式 SKIP 未覆盖（若装 busybox/nc 或改用其他探针可再补）。
+
+**2026-12-30 从零复审 + 本地重打 EXE/APK 复测（复审修复在工作区、未提交；未推送、未发版）**
+- **起点与授权**：HEAD `f5a8e17`（未推送）。按用户「读取最新内容，缺陷都已修复，从零再次检查，可以打本地包进行复测」执行：不信任上次结论，从零读提交内容并真机复测；获授权重打本地 EXE/APK 并覆盖安装两机；**未获 commit/push/tag/发版授权**，本段复审修复仍在工作区（6 文件 +126/-28），未 `git add`。
+- **复审发现并修复（4 处，前 3 处为静态/契约层，第 4 处为复测中新暴露）**：
+  1. `tools/check_all.py::_device_reverses` 解析真实 `adb -s <serial> reverse --list` 输出（首列是传输名 `UsbFfs tcp:19999 tcp:19999`，不是 `tcp:`）永远返回空列表，导致 `device_restore` 撤新增 reverse 是空操作。改为取行内第一个 `tcp:` 字段；单测 mock 改真实格式并新增解析用例；真机 `reverse --list` 实测确认。
+  2. EXE 产物存在但控制口起不来被当环境 SKIP（77）放过：`_t_behavior_parity.py` 与 `_t_closed_loop_live.py` 的 EXE 未就绪分支改为 `rec(..., False)` + `return 1`（产品/启动失败）；`_t_closed_loop_live.py` 的 APK 未就绪分支不再先打 FAIL 记录，改为纯 `print("SKIP：APK 控制口未就绪…")` + `return EXIT_SKIP`；新增源码契约测试。
+  3. `tools/dual_device_check.py` 冷启动后 UDP 发现需要几秒，原 `sleep(2)` 后只查一次导致 D-B→D-A 偶发 FAIL（同轮 D-A→D-B 却 PASS、轮后两机 `/api/peers` 均正常）。新增 `wait_peer(serial, other_ip, timeout=15.0)`（1s 轮询，`ago<=15` 即返回）后两机 `am force-stop` 冷启动复跑 13/13 PASS。
+  4. **`tests/_t_phone_proxy_e2e.py` 缺守屏（测试健壮性缺陷，非产品缺陷）**：D-A 完整 device 层首轮该脚本 478.0s FAIL——`限速中切直连立即放行 got=0`、P1 八项全 `TimeoutError`、收尾 `adb reverse --remove` 超时 20s。取证：`dumpsys power` 为 `mWakefulness=Asleep`，logcat 有 `OplusHansManager : freeze uid: 10555 com.weaknet.app pids: [14781] scene: LcdOff`（`tests/_device_awake.py` 已记录同一机制）。根因：脚本要跑 1~2 分钟（含 16s 拥塞档下载、8MB 切档下载），超过本机 60s 息屏超时，ColorOS 息屏冻结 App 进程——端口仍 LISTEN 却不回包；后续 `test_device_api.py` 自带 `keep_awake` 唤醒后立即恢复正常。修法：复用 `from _device_awake import keep_awake`，`with keep_awake(ADB, SERIAL):` 包住 `_run_checks`；收尾清理逐条容错 `_adb_quiet`（单条 adb 超时不再吞掉其余清理）；`via_proxy_raw` 异常路径 `buf` 未初始化修正；worker 异常信息写入 detail。验证：从 `mWakefulness=Asleep` 起跑 **19/19 PASS**（`切换后 0.41s 收完 8MB got=8388608`）；`test_gate_device_and_exe_only.py` 补源码契约断言（现 **17 条 / 60 断言**）。
+- **本地重打产物（12-30 12:19 / 12:20，旧包已备份到 `_tmp` 可回滚）**：
+  - `WeakNet.exe` **10,927,988 B** / SHA-256 `67934be2efbbafa852d33d92e1717b54f14b191d89d07c152583f9d14ba7440b` / `source_sha256=dddddf634edcf4232232ad0384fc2202af71b0ce5812b3d28da2ef8698445197`（与 12-29 构建一致）；`_t_exe_fresh` 66 项清单与 59 模块语义全一致。
+  - `android/WeakNet.apk` **279,661 B** / SHA-256 `b4af0e6e5f21a6d94f40d76a7cd6ddcf7d2594382a2e6aa605a751a4dc100b9f` / `content-sha256=6bec5d81c4a6463266251c10ad55c7e939ec4547d90ee56d5fe178892f1794b6` / `source_sha256=1f9a03286e07af112243676bf458b85314ca2187ed25bd5bbf0d6860bfb62866`（APK 签名时间戳每次重打不同，文件 SHA-256 会变；以 `content-sha256`/`source_sha256` 为准）。`_t_version.py --require-artifacts` **18 通过 / 0 失败**。
+  - 旧产物备份：`_tmp/old_exe_recheck_1230/WeakNet.exe.1108`（12-29 EXE）、`WeakNet.apk.1127`（12-29 APK `c4391fb9…`）、`_tmp/phone_apk_before_recheck_1230/*.base.apk`（两机旧 APK `c346ccc8…`）与 `*.new.base.apk`；新 APK 两机 `install -r` 均 `Success`，`pm path` → `adb pull` → SHA-256 与本地 `b4af0e6e…` 逐字节一致。
+- **真机复测（新 APK + 新 EXE）**：
+  - **新 APK 触发器契约实测（D-A）**：缺 `action` 模板导入 `200 {"ok":true,"applied":1,"total":1}`，读回 `trigger={'metric':'rtt_ms','op':'>=','threshold':300,'action':'next','window_sec':10,'min_samples':3,'cooldown_sec':2}`（Android 把组合名截为 11 字符 `C_TRIG_MIS`，探针按原名找不到属判据写错，已核对无残留）；阈值 `2000000` 导入 `400 {"error":"模板无效：第 1 个组合的闭环规则不合法"}` 且组合数 9→9 零写入；logcat 无崩溃/ANR（同一 pid 存活）。
+  - **D-A `--layer device --dual-serial`**：**7 PASS / 0 FAIL / SKIP 0（RC=0，125.0s）**——行为对拍 24/24、闭环实流量 9/9、APK TUN 12/12、手机代理 19/19、控制接口 13 passed、USB 5 passed、双机 13/13。
+  - **D-B `--layer device`**：**5 PASS / 0 FAIL / SKIP 2（RC=0，77.0s）**（APK TUN 返回 77 显式 SKIP 0.6s + 未指定双机 SKIP）。
+  - **隔离与收尾**：两轮 device 层跑前/跑后仓库根 `weaknet_presets.json` / `weaknet_settings.json` SHA-256 一致（`cc13820d…` / `de48358b…`）；跑后 `adb forward --list` 空、两机 `reverse --list` 空；两机清理态回读 `preset_key=direct`、`limit_on=false`、`vpn_active=false`、presets 5 / combos 8 / inbox 0、`http_proxy=null`；系统代理 `ProxyEnable=0`，无 WeakNet 进程。
+- **门禁复跑（复审改动后，无并发顺序执行）**：
+  - `tools/check_all.py --layer local` **18/18 PASS（RC=0，647.9s）**：全量 pytest **2014 passed / 2 skipped / 24 deselected**、覆盖率 **94.41%**（11715 语句 / 580 缺失 / 3770 分支 / 254 半分支），关键模块单文件覆盖率下限全过；`_t_expect` **145 模块 / 4792 断言 / 23 镜像**、`_t_markers` 145、`_t_inventory` 92、ruff / bandit / check_eol（581 文件）/ check_py38 全过。
+  - `tools/check_java.py`（JDK 17）**RC=0**：40 套 JDK 单测全过；JaCoCo 整体行 25.1%（下限 24.0%）/ 分支 30.6%（下限 29.0%），8 个关键类下限全过（ConfigTpl 92.3%、ReportGen 93.5% 等）；跨语言黄金样本对拍 **18 项（已知差异 0 项）**；门禁自证 PASS。
+  - `--layer artifact --exe-only` **6/6 PASS（RC=0，140.2s）**；默认 `--layer artifact` **6/6 PASS（RC=0，149.6s）**。
+  - `tests/_t_release.py` 离线 **14/0**（L3 文档 40 / 实际 40）；`git diff --check` 干净；`test_security_redaction.py` 3 passed。
+- **仍未闭环 / 边界**：本段复审修复（`tools/check_all.py`、`tools/dual_device_check.py`、`tests/_t_behavior_parity.py`、`tests/_t_closed_loop_live.py`、`tests/_t_phone_proxy_e2e.py`、`tests/test_gate_device_and_exe_only.py`）**未 commit、未 push**；远端 CI 与真 Python 3.8 仍未实跑；D-B TUN 数据面仍显式 SKIP（ROM 无 `nc`）；工作区另有 2 个此前遗留的未跟踪 `.bak`（`weaknet_presets.json.bak`、`weaknet_settings.json.bak`）。
+
+---
+
+## v1.1.33（2026-12-30 发版）
+
+build 143，`spec_hash=b0f99da1`（相对 v1.1.32 的 `845ce9cf` 有规格变化：闭环触发指标 3→5，新增 `jitter_ms` / `throughput_kbps`）。弱网开启 / 控制仍无访问码、无 token、无鉴权。
+
+**发布资产（本地重打并上传，与 Release 逐字节一致）**
+
+| 文件 | 大小 | SHA-256 |
+|---|---|---|
+| `WeakNet.exe` | 10,926,838 B | `a6ff7225e3292b6e9c69664308e2f2b04933bcf5eabb5a616639116e6cd367ef` |
+| `WeakNet.apk` | 279,661 B | `187e70875fa2d9e4eb574dd69d8628a6b757611859bb9c1b8708ee3594a32b16` |
+
+APK 内容指纹（与签名时间戳无关）`content-sha256=2832e8b678b25d284f15068e0c387becd69f78fd515eab0e25dd0e96b60e0e6a`，`source_sha256=35674b3abf6f9ec85ed27496285d5107530ed5c0703bbd0de725e7b050475485`；EXE `source_sha256=157ea4e3e7e6d4a37c6af7dd3451b0614914942f52b2a0af4aa88e0a505e718d`。旧 v1.1.32 产物备份在 `_tmp/release_1133_backup/`（EXE `d9ca41a8…`、APK `ae6fb409…`）。
+
+**用户可见变化**
+- 汇总见 [CHANGELOG.md](../CHANGELOG.md) v1.1.33 段；逐项实现、修复与取证记录见本页上方「未发布段」（12-25 批 `1e39e20` 至 12-30 从零复审，已全部随本版发布）。
+
+**v1.1.33 发布包完整复测（2026-12-30，两机覆盖安装新 APK）**
+- 产物版本真值：`tests/_t_version.py --require-artifacts` **18 通过 / 0 失败**（C5 EXE 新鲜度：66 项清单与 59 模块语义一致；C6 APK 内嵌源码与构建清单一致）；两机 `dumpsys package` 为 `versionName=1.1.33 / versionCode=143`，`pm path` → `adb pull` → `base.apk` SHA-256 与本地 `187e7087…` 逐字节一致。
+- 本地门禁（无并发顺序执行）：`tools/check_all.py --layer local` **18/18 PASS（RC=0，582.4s）**——全量 pytest **2014 passed / 2 skipped / 24 deselected**、覆盖率 **94.41%**（11715 语句 / 580 缺失 / 3770 分支 / 254 半分支）、关键新模块单文件覆盖率下限全过、`_t_expect` **145 模块 / 4792 断言 / 23 镜像**、`_t_markers` 145、`_t_inventory` 92、EOL 581 文件 LF、py38、ruff、bandit 全过；`tools/check_java.py`（JDK 17）**RC=0**（40 套 JDK 单测、JaCoCo 整体行 25.1% / 分支 30.6%、跨语言黄金样本对拍 18 项 0 已知差异、门禁自证 PASS）；`--layer artifact` **6/6 PASS（RC=0，157.7s）**；`--layer mutation` **153/164 = 93.3%（无效 0，RC=0，447.5s）**；`_t_release.py` 离线 **14/0**（L3 文档 40 / 实际 40）。
+- 真机 D-A（OPPO PEYM00 / Android 13）`--layer device --dual-serial <D-B>`：**7 PASS / 0 FAIL / SKIP 0（RC=0，129.1s）**——跨端行为语义对拍 **24/24**（两端 `/api/status` 均报 `1.1.33/143`）、闭环真流量 **9/9**、APK TUN 数据面 **12/12**、手机代理 E2E **19/19**、控制接口真机 13 passed、USB 接管真机 5 passed、双机联调 **13/13**。
+- 真机 D-B（HUAWEI TAS-AN00 / Android 12）`--layer device`：**5 PASS / 0 FAIL / SKIP 2（RC=0，83.5s）**（跨端对拍 24/24、闭环 9/9、手机代理 19/19、控制接口与 USB passed；APK TUN 因 ROM 无 `nc` 返回 77 显式 SKIP，双机项未指定第二台显式 SKIP，均不算覆盖）。
+- Android 侧 API 契约（D-A 新 APK，`adb forward` 后）：`tests/_t_api_parity.py --android` **18 通过 / 0 失败**。
+- 隔离与收尾：两轮 device 层跑前/跑后仓库根 `weaknet_presets.json` / `weaknet_settings.json` SHA-256 一致（`8e2aaeff…` / `96a3ca0f…`）；跑后 `adb forward --list` 空、两机 `http_proxy=null`、VPN/限速关闭、预设 5 / 组合 8 / 收件箱 0；系统代理 `ProxyEnable=0`、无 WeakNet 进程。
+- 边界（不得称通过）：D-B TUN 数据面因 ROM 无 `nc` 仍为显式 SKIP；WinDivert 真实驱动 I/O 与 TUN 按域名规则真实流量、24h 浸泡、真休眠、物理拔线自愈（已实测不成立）、PC↔手机跨三层子网 UDP 发现等既有边界不变。
+- **CI**：待 push 后回填（见本段下方更新）。
 
 ---
 

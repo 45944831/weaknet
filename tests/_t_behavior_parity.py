@@ -404,8 +404,9 @@ def main():
             print("SKIP：%s" % err)
             return EXIT_SKIP
         if not wait_ready(win):
-            print("SKIP：EXE 控制口未就绪")
-            return EXIT_SKIP
+            # EXE 存在但控制口未就绪：产品启动失败，不能记为环境 SKIP
+            rec("EXE 控制口就绪", False, "EXE 已存在但控制口未就绪")
+            return 1
         apk = start_apk(adb, serial)
         if not wait_ready(apk):
             print("SKIP：APK 控制口未就绪（App 未启动或被冻结）")

@@ -3,14 +3,14 @@
 ## 0. 基线与运行环境
 
 - 项目根：`E:/WorkBuddy1/2026-10-13-15-51-24/weaknet`
-- 基线提交：HEAD `4b2b4b3`（`fix: 修复双机补测暴露的闭环/分享/USB/生命周期缺陷并修正测试假绿`，12-26 晚）；前序 `32fd454`（12-26 早批：跨端推送 PIN、守护文案如实化、界面常驻拔线警告）、`1e39e20`（12-25 批）。均已本地提交，未推送、未发版；2026-12-28 授权落地批在工作区（见下）。
-- 版本仍 **1.1.32 / build 142**，`spec_hash=b0f99da1`（`4b2b4b3` 从 `7b927b1e` 更新）；本地重打产物未上传（12-26 18:45 重打，18:52–18:53 覆盖安装两机）：
-  - `WeakNet.exe` 10,920,273 B / `17f3e92d481f1445b437f0b0c60b6e3667b05c0ef3d8ebd395f9cc7807e970ab`（`source_sha256=ffe013e3…`）
-  - `android/WeakNet.apk` 263,277 B / `7768962c8b9e083e1869b6190fd5655363eefd09b47a89528a2e52bc5051f9e2`（内容指纹 `546003d9…c2796`，`source_sha256=1334da18…`；D-B 已核对 `base.apk` 哈希一致）
-- 2026-12-28 授权批本地重打产物（未上传、未覆盖安装两机）：EXE `10,924,297 B` / `5a3da88138d4eb25a71a2772d397597ff0957b7f06b0fc03ba7b8b84ca3a0b91`（`source_sha256=80b1ad27…`）；APK `275,565 B` / `be695c8d851aa0e26398692ce5a1674712b49c5aef6ea685e78f2209f602a351`（`content-sha256=37e62405…808d`、`source_sha256=8b495049…`）；`_t_version.py --require-artifacts` 18/0。
+- 基线提交：**v1.1.33**（tag `v1.1.33`，2026-12-30 发版；含 `1e39e20` 12-25 批、`32fd454`、`4b2b4b3`、`e4ff868`、`72e80a1`、`cd8bb0e`、`f5a8e17` 与 12-30 从零复审修复 + 发版提交）。
+- 版本 **1.1.33 / build 143**，`spec_hash=b0f99da1`（`4b2b4b3` 从 `7b927b1e` 更新；相对 v1.1.32 的 `845ce9cf` 有规格变化：闭环指标 3→5）；发布资产已上传 Releases 并覆盖安装两机：
+  - `WeakNet.exe` 10,926,838 B / `a6ff7225e3292b6e9c69664308e2f2b04933bcf5eabb5a616639116e6cd367ef`（`source_sha256=157ea4e3…`）
+  - `android/WeakNet.apk` 279,661 B / `187e70875fa2d9e4eb574dd69d8628a6b757611859bb9c1b8708ee3594a32b16`（内容指纹 `content-sha256=2832e8b6…`，`source_sha256=35674b3a…`；两机 `base.apk` 已核对哈希一致）
+  - 旧 v1.1.32 产物与历史本地包备份在 `_tmp/release_1133_backup/`（EXE `d9ca41a8…`、APK `ae6fb409…`）。
 - 工具链：Python **3.10** 用 `D:/python/python.exe`（系统 `python` 版本不同）；JDK 17 在 `E:\Java\jdk-17`；Android SDK 在 `android/sdk`；CI 编排入口 `tools/check_all.py --layer all`。
 - 沙箱说明：单条命令累计删除 ≥50 个文件会触发 safe-delete 守卫，导致全量 pytest 在 combine 与部分用例假红。跑全量测试时按 `tests/test_*.py` 拆 5 批独立命令 + `--cov-append` 到同一 `COVERAGE_FILE`，各批 rc=0 后 `coverage report --fail-under=94`。**不要为此降低覆盖率门槛或加 ignore。**
-- 最新验证基线（2026-12-30 第二批门禁修复后）：`tools/check_all.py --layer local` **18/18**（全量 pytest **2011 passed / 2 skipped / 0 failed**、覆盖率 **94.39%**、静默异常预算不增、关键新模块单文件覆盖率下限），`_t_expect` **145 模块 / 4779 断言 / 23 镜像**；上批（12-29）基线为 local 18/18（1997 passed / 94.41%）、Java **40 套** + JaCoCo 覆盖率下限 + 跨语言黄金样本对拍 18 项（原 2 项 trigger 差异已于 12-30 修复清零，现 0 已知差异）+ 门禁自证、release 离线 **14/0**、artifact **6/6**、mutation **153/164 = 93.3%**（12-29 实测）、`_t_version` **18/0**。12-29 重打产物后的上一基线为 local 17/17（1992 passed / 94.40%）、Java 39 套；`4b2b4b3` 提交时基线为 local 17/17（1953 passed / 94.50%）、Java 35 套。
+- 最新验证基线（2026-12-30 v1.1.33 发布包完整复测）：`tools/check_all.py --layer local` **18/18**（全量 pytest **2014 passed / 2 skipped / 0 failed**、覆盖率 **94.41%**、静默异常预算不增、关键新模块单文件覆盖率下限），`_t_expect` **145 模块 / 4792 断言 / 23 镜像**；`tools/check_java.py` **RC=0**（40 套 + JaCoCo 整体行 25.1% / 分支 30.6% + 对拍 18 项 0 已知差异 + 门禁自证）、artifact **6/6**（157.7s）、mutation **153/164 = 93.3%**（447.5s，无效 0）、release 离线 **14/0**、`_t_version` **18/0**、D-A `device --dual-serial` **7/7**（含双机 13/13，RC=0，129.1s）、D-B `device` **5 PASS / 0 FAIL / SKIP 2**（RC=0，83.5s）、Android API 契约 **18/0**。上一轮（12-30 从零复审）基线为 local 18/18（2014 passed / 94.41%）、`_t_expect` 145/4792/23、Java RC=0、artifact 6/6、release 14/0、D-A 7/7、D-B 5 PASS + 2 SKIP；更早基线（12-30 第二批修复后 local 18/18 / 2011 passed / 94.39%、12-29 local 18/18 / 1997 passed / 94.41% / Java 40 套 / mutation 153/164、12-26 `4b2b4b3` local 17/17 / 1953 passed / 94.50% / Java 35 套）保留在 `docs/verification.md`。
 
 ## 1. 红线（必须遵守）
 
@@ -95,8 +95,15 @@
 - **实测**：Java 门禁 RC=0（对拍 18 项 0 已知差异）、本地重打 APK 后 `_t_version --require-artifacts` 18/0、`artifact --exe-only` 6/6、D-A `device` 6/6、D-B `device` 5 PASS + TUN SKIP、双机 13/13 且零残留、本地根配置 SHA-256 前后不变；详见 `docs/verification.md` 12-30 第二批段。
 - **剩余边界**：未 push（远端 CI 未跑、真 3.8 未实跑，历史 `72e80a1` 仍含序列号文本）；新 APK 未装机（手机仍跑 12-29 包）；D-B TUN 因 ROM 缺 `nc` 仍为显式 SKIP。下一步需用户单独授权后才可 commit / push / 装机。
 
-### T9 · 升版与发版（需用户逐次明确授权）
-- 版本号仍 `1.1.32 / build 142`；若发版需先确认新版本号（如 v1.1.33），然后更新 `version.py`、`android/AndroidManifest.xml`、`CHANGELOG.md`、`README.md` 版本段、`docs/verification.md` 发版段，重打 EXE/APK 并刷新指纹，再按用户当次授权逐项执行 commit / push / tag / Release。**本任务单不含任何授权。**
+### T14 · 2026-12-30 从零复审 + 本地重打复测（已随 v1.1.33 发布）
+- **起点**：HEAD `f5a8e17`；用户要求「读取最新内容，缺陷都已修复，从零再次检查，可以打本地包进行复测」。重打 EXE/APK 并覆盖安装两机（旧包备份在 `_tmp/old_exe_recheck_1230/` 与 `_tmp/phone_apk_before_recheck_1230/`，可回滚）。
+- **复审修复 4 处（工作区，未 commit）**：① `check_all._device_reverses` 按真实 `adb reverse --list` 输出（`UsbFfs tcp:…`）取行内首个 `tcp:` 字段；② EXE 产物存在但控制口未就绪改判 FAIL（`_t_behavior_parity.py` / `_t_closed_loop_live.py`），APK 未就绪仍纯 SKIP；③ `dual_device_check.py` 新增 `wait_peer` 15s 轮询解决冷启动发现时差；④ `_t_phone_proxy_e2e.py` 补守屏 `keep_awake(ADB, SERIAL)`（ColorOS 息屏冻结 App 致首轮 478s 假失败，logcat `OplusHansManager freeze uid … scene: LcdOff` 实锤）、收尾清理 `_adb_quiet` 逐条容错、`via_proxy_raw` 异常路径 `buf` 初始化、worker 异常写入 detail。
+- **实测**：新 APK 两机安装且 `base.apk` SHA-256 与本地 `b4af0e6e…` 一致；D-A 新 APK 触发器契约（缺 action→200 且读回 next、阈值 2000000→400 零写入）；D-A `device --dual-serial` **7/7 PASS（RC=0，125.0s）**、D-B `device` **5 PASS + 2 SKIP（RC=0，77.0s）**；两轮跑前/跑后仓库根配置 SHA-256 不变、两机 forward/reverse 空、清理态 `direct/false/false`、presets 5 / combos 8 / inbox 0、`http_proxy=null`；`local` 18/18（2014 passed / 94.41% / `_t_expect` 145/4792/23）、Java RC=0、artifact 6/6（两种口径）、release 14/0、`git diff --check` 干净、redaction 3 passed。详见 `docs/verification.md` 12-30 从零复审段。
+- **边界**：D-B TUN 仍显式 SKIP（ROM 无 `nc`）；远端 CI 结果见 `docs/verification.md` v1.1.33 段；工作区遗留 2 个未跟踪 `.bak`（未入库）。
+
+### T9 · 升版与发版（已完成 2026-12-30：v1.1.33 / build 143）
+- **执行**：按用户 2026-12-30 授权升版 `1.1.33 / build 143`（`version.py`、`android/AndroidManifest.xml`、`android/build.sh` 三处真值），重打 EXE/APK，更新 `CHANGELOG.md`（新增 v1.1.33 段）、`README.md`（版本/摘要/下载表/完整 SHA-256/实测数字）、`docs/verification.md`（新增 v1.1.33 发版段 + 未发布段标注已随 v1.1.33 发布）、`docs/testing.md`、`docs/mutation.md`、`docs/handoff-tasks.md`，以新包在两机跑完整门禁与真机复测，再提交 / 推送 / 打 tag `v1.1.33` / 建 draft Release 上传两资产后 publish，并以 `tests/_t_release.py --online --strict` 复核。
+- **验收**：发布资产与 README 指纹逐项一致（见 `docs/verification.md` v1.1.33 段）；远端 CI 结果回填同段。**后续任何提交/发版仍须每次单独授权。**
 
 ## 3. 已完成、不要重复劳动
 

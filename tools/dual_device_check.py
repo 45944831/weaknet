@@ -108,6 +108,18 @@ class DualRunner:
                 return p
         return None
 
+    def wait_peer(self, serial, other_ip, timeout=15.0):
+        """冷启动后 UDP 发现需要几秒：轮询到发现且 ago 新鲜或超时再判定。"""
+        deadline = time.time() + timeout
+        last = None
+        while True:
+            last = self.get_peer(serial, other_ip)
+            if last and last.get("ago", 999) <= 15:
+                return last
+            if time.time() >= deadline:
+                return last
+            time.sleep(1.0)
+
     def share_post(self, serial, path, body, timeout=8):
         """直接 POST 到设备分享服务 8900（临时空闲端口 forward，用完即拆）。"""
         fwd_port = free_ports(1)[0]
@@ -207,11 +219,12 @@ class DualRunner:
                 return EXIT_SKIP
             self.before = {s: self.snap(s) for s in (DA, DB)}
             ips = self.ips
-            # A. 双机 UDP 发现
+            # A. 双机 UDP 发现（冷启动后给发现留几秒轮询窗口，避免把启动时差误判为缺陷）
             for s, o in ((DA, DB), (DB, DA)):
-                p = self.get_peer(s, ips[o])
+                p = self.wait_peer(s, ips[o])
                 rec("A 发现 %s→%s（真实 IP 与新鲜度）" % (self.LABEL[s], self.LABEL[o]),
-                    bool(p) and p.get("ago", 999) <= 15, p)
+                    bool(p) and p.get("ago", 999) <= 15,
+                    p if p else "15s 内未在 /api/peers 发现 %s" % ips[o])
             pb = self.get_peer(DB, ips[DA])
 
             # B. 跨端文件级对拍：先在 DA 建含 u: 引用的自定义场景/组合，再导出

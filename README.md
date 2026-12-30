@@ -14,9 +14,9 @@
 > 不用改代码、不用装抓包工具，整台手机立刻进入该网络环境。限速、延迟、丢包参数实时可调，停止后网络瞬间恢复。
 > Windows EXE 与 Android App 操作一致；也能给**没装 App 的手机**做弱网（见[USB 手机弱网](#usb-手机弱网手机免装-app)）。
 
-**v1.1.32** · Windows（EXE） · Android 7.0+ · [下载最新版](https://github.com/45944831/weaknet/releases/latest)
+**v1.1.33** · Windows（EXE） · Android 7.0+ · [下载最新版](https://github.com/45944831/weaknet/releases/latest)
 
-> **v1.1.32**：界面修复版（build 142，`spec_hash=845ce9cf` 与上一版相同，不改规格）。USB 卡片标题行常驻「Wi-Fi 手动代理」按钮，提示与入口不再脱节；所有分区标题加粗、可展开区标出「点击展开/收起」；所有二级弹窗统一居中显示在主界面上（修复前会跑到屏幕左上角）；Android「环境共享」弹窗打开时自动收起限速飘窗，不再被盖住吃掉点击。保留 v1.1.31 的 8 支默认组合（含 3 支闭环示例）、20 项参数与闭环触发能力，并以重打后的 EXE/APK 完成 artifact 层 5/5、Java 34 套与全量 pytest 回归。弱网开启/控制**未增加任何访问码或鉴权**，局域网共享的既有便利机制保持不变。
+> **v1.1.33**：功能对齐与可靠性版（build 143，`spec_hash=b0f99da1`，相对 v1.1.32 的 `845ce9cf` 有规格变化：闭环触发指标由 3 项扩到 5 项，新增 `jitter_ms` 与 `throughput_kbps`）。双端闭环触发同步支持 5 项指标；双端新增配置模板导入导出（schema=1 互通，导入为本机新建副本、不覆盖已有项、悬空引用零写入）与实时曲线 SVG 导出（Android 另补 RTT 曲线），Android 报告补齐 Markdown/HTML/CSV 与闭环触发时间线，双端停止态草稿重启可恢复；规则面板补完整参数只读视图，Windows TUN 按域名规则覆盖 UDP/QUIC 包层；修复 Android 推送对端丢 PIN 与跨端 trigger 契约两处差异（跨语言对拍已知差异清零）；PC 侧 USB 插回后台自动尝试还原，物理拔线不覆盖的边界不变（界面常驻拔线警告）。以重打后的 EXE/APK 完成 artifact 层 6/6、Java 40 套 + 跨语言对拍 18 项 0 差异、全量 pytest 2014 通过、真机 D-A 7/7（含双机 13/13）与 D-B 5 通过 + 2 显式跳过。弱网开启/控制**未增加任何访问码或鉴权**，局域网共享的既有便利机制保持不变。
 >
 > 历次版本的变更说明与实测数据见 [Releases](https://github.com/45944831/weaknet/releases) 与[验证记录](docs/verification.md)。
 
@@ -50,10 +50,10 @@
 
 | 文件 | 平台 | 大小 | SHA-256（前 16 位，发布资产） |
 |---|---|---|---|
-| [`WeakNet.exe`](https://github.com/45944831/weaknet/releases/download/v1.1.32/WeakNet.exe) | Windows GUI，免装 Python，无 DOS 黑框 | 10.53 MB | `d9ca41a8adcfa3c7` |
-| [`WeakNet.apk`](https://github.com/45944831/weaknet/releases/download/v1.1.32/WeakNet.apk) | Android 7.0+ | 253 KB | `ae6fb409d07e65d4` |
+| [`WeakNet.exe`](https://github.com/45944831/weaknet/releases/download/v1.1.33/WeakNet.exe) | Windows GUI，免装 Python，无 DOS 黑框 | 10.42 MB | `a6ff7225e3292b6e` |
+| [`WeakNet.apk`](https://github.com/45944831/weaknet/releases/download/v1.1.33/WeakNet.apk) | Android 7.0+ | 273 KB | `187e70875fa2d9e4` |
 
-> 上表是 **Releases v1.1.32 发布资产**的指纹，由 `tests/_t_release.py --strict` 从 Release API
+> 上表是 **Releases v1.1.33 发布资产**的指纹，由 `tests/_t_release.py --strict` 从 Release API
 > 取回字节数与 SHA-256 逐项比对。发布资产即本次本机构建并过了产物层的同一份文件，字节一致
 > （每次重打都会变，见 [验证记录](docs/verification.md)）。校验下载完整性时只与 Release 页
 > 公布的值比对，不要拿后来重打的值套发布资产。
@@ -64,16 +64,16 @@
 <summary>完整 SHA-256</summary>
 
 ```text
-d9ca41a8adcfa3c7c60bc10558e5bae09b2250303e64aaba4a262de5bbddecec  WeakNet.exe
-ae6fb409d07e65d4f4c39c382d018bdccb39a5e8978fec19ad8a923ff5d9fddd  WeakNet.apk
+a6ff7225e3292b6e9c69664308e2f2b04933bcf5eabb5a616639116e6cd367ef  WeakNet.exe
+187e70875fa2d9e4eb574dd69d8628a6b757611859bb9c1b8708ee3594a32b16  WeakNet.apk
 ```
 
-以上两项是 Releases v1.1.32 **发布资产**的完整指纹，即本轮重打并上传的同一份文件。
+以上两项是 Releases v1.1.33 **发布资产**的完整指纹，即本轮重打并上传的同一份文件。
 
 </details>
 
 > GitHub 下载慢时可在链接前加 `https://ghfast.top/` 走镜像，例如
-> `https://ghfast.top/https://github.com/45944831/weaknet/releases/download/v1.1.32/WeakNet.exe`。
+> `https://ghfast.top/https://github.com/45944831/weaknet/releases/download/v1.1.33/WeakNet.exe`。
 
 ## 快速开始
 
@@ -273,11 +273,11 @@ weaknet/
 （iperf3 外部真值）、adb 写全局代理与部分 ROM 的拒绝路径。这些没有可注入替身，CI 绿灯
 不能替代真机回归，也不代表限速精度已达标。
 
-当前工作区（领先 v1.1.32 的未发布段）实测：pytest 全量 **1885 通过 / 2 跳过 / 24 选测跳过**、覆盖率 **94%**（门槛 94）；
-Java 纯 JDK **34 套**全过；版本一致性 **18/18**（含产物新鲜度）、期望来源 **139 模块 / 4370 断言 / 23 镜像**、
-双端规格 **25/0**、API 契约 **12/0**、artifact 层 **6/6**、release 离线 **14/0**、
-变异 **104/112 = 92.9%**（2026-12-24 基线）。已发版 v1.1.32 的发布资产指纹与真机七相位 **50/50**、
-跨端行为语义对拍 **17/17**、双版本行为对照 **23/23** 等历史实测见[验证记录](docs/verification.md)。
+当前版本（v1.1.33）实测：pytest 全量 **2014 通过 / 2 跳过 / 24 选测跳过**、覆盖率 **94.41%**（门槛 94）；
+Java 纯 JDK **40 套**全过（含 JaCoCo 覆盖率下限与跨语言黄金样本对拍 **18 项 / 0 已知差异**）；版本一致性 **18/18**（含产物新鲜度）、期望来源 **145 模块 / 4792 断言 / 23 镜像**、
+双端规格 **26/0**、API 契约 Win **13/0** + Android 真机 **18/0**、artifact 层 **6/6**、release 离线 **14/0**、
+变异 **153/164 = 93.3%**（2026-12-30 复跑，无效 0）。真机实测 D-A `device --dual-serial` **7/7**（含双机联调 **13/13**）、
+D-B `device` **5 通过 / 0 失败 / 2 显式跳过**（TUN 因 ROM 缺 `nc` 返回 77，不算覆盖）。历史实测与发布资产指纹见[验证记录](docs/verification.md)。
 
 已知限制：
 
@@ -307,14 +307,14 @@ Java 纯 JDK **34 套**全过；版本一致性 **18/18**（含产物新鲜度�
 - [更新记录](CHANGELOG.md)：当前版本与最近发行版的用户可见变化
 - [构建与测试](docs/build.md)：两端构建、版本号约束、pytest 回归
 - [精度声明](docs/precision.md)：模拟层次、各参数真实语义、已知偏差与校准方法
-- [验证记录](docs/verification.md)：v1.1.0 – v1.1.32 与未发布段实测、已修缺陷
+- [验证记录](docs/verification.md)：v1.1.0 – v1.1.33 与未发布段实测、已修缺陷
 - [测试入口](docs/testing.md)：分层测试怎么跑、真机脚本选哪个、历史脚本约定
 - [引擎架构与职责地图](docs/architecture.md)：29 个引擎模块 / 31 个职责块的边界、依赖方向、模块别名，以及拆分要付的门禁与打桩成本
 - [操作序列矩阵](docs/op-matrix.md)：12 个有副作用操作的共享资源与两两组合结论
 - [资源所有权四问](docs/ownership.md)：系统代理 / ADB 映射 / TUN 路由 / 监听端口的所有权判定
 - [平台默认值清单](docs/platform-defaults.md)：Android SDK / HTTP / DNS 不显式设置时的真实默认值，以及被默认值坑到的 9 处
 - [测试期望的来源](docs/test-truth.md)：全绿 ≠ 正确 —— 哪些期望是从实现抄来的，以及每条期望由谁保证
-- [变异测试](docs/mutation.md)：把实现改坏 112 次，最近一次抓住 104 次；剩下 8 个为什么可以放过
+- [变异测试](docs/mutation.md)：把实现改坏 164 次，最近一次抓住 153 次（93.3%）；剩下 11 个为什么可以放过
 - [崩溃一致性](docs/crash.md)：进程在写注册表途中被杀，原配置会不会永久丢失
 
 问题与建议请提 [Issue](https://github.com/45944831/weaknet/issues)。

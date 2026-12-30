@@ -167,7 +167,8 @@ def test_device_restore_removes_only_added_mappings_and_restores_state(ca, monke
         if args[:2] == ["forward", "--list"]:
             return "S1 tcp:11111 tcp:8899\nS1 tcp:22222 tcp:8899\n"
         if args[:4] == ["-s", "S1", "reverse", "--list"]:
-            return "tcp:33333 tcp:33333\ntcp:44444 tcp:44444\n"
+            # 真实格式首列是传输名（UsbFfs），不是 tcp:（2026-12-30 真机实测）
+            return "UsbFfs tcp:33333 tcp:33333\nUsbFfs tcp:44444 tcp:44444\n"
         if "--remove" in args:
             removed.append(args)
         return ""
@@ -203,6 +204,48 @@ def test_device_restore_removes_only_added_mappings_and_restores_state(ca, monke
     assert paths.index(("/api/vpn", {"enable": True})) < paths.index(("/api/preset", {"key": "high_loss"}))
 
 
+def test_device_reverses_parses_real_adb_output_format(ca, monkeypatch):
+    # 真机实测 `adb -s X reverse --list` 输出 `UsbFfs tcp:19999 tcp:19999`，
+    # 首列是传输名而非 tcp:；旧解析只认 parts[0].startswith("tcp:") 会永远返回空。
+    seen = {}
+
+    def fake_adb_lines(adb, args, timeout=20):
+        seen["args"] = args
+        return "UsbFfs tcp:33333 tcp:33333\nUsbFfs tcp:44444 tcp:44444\n"
+
+    monkeypatch.setattr(ca, "_adb_lines", fake_adb_lines)
+    assert ca._device_reverses("adb", "S1") == ["tcp:33333", "tcp:44444"]
+    assert seen["args"] == ["-s", "S1", "reverse", "--list"]
+
+
+def test_dual_wait_peer_polls_until_discovered(monkeypatch):
+    mod = _load("_dual_test", "tools/dual_device_check.py")
+    r = mod.DualRunner("S_A", "S_B")
+    calls = {"n": 0}
+
+    def fake_get_peer(serial, ip):
+        calls["n"] += 1
+        return None if calls["n"] < 3 else {"ip": ip, "ago": 1}
+
+    monkeypatch.setattr(r, "get_peer", fake_get_peer)
+    monkeypatch.setattr(mod.time, "sleep", lambda _s: None)
+    assert r.wait_peer("S_A", "1.2.3.4", timeout=10) == {"ip": "1.2.3.4", "ago": 1}
+    assert calls["n"] == 3
+
+    calls["n"] = -100
+    monkeypatch.setattr(r, "get_peer", lambda serial, ip: None)
+    assert r.wait_peer("S_A", "1.2.3.4", timeout=0) is None
+
+
+def test_exe_exists_but_not_ready_is_fail_not_skip():
+    for rel in ("tests/_t_behavior_parity.py", "tests/_t_closed_loop_live.py"):
+        txt = (ROOT / rel).read_text(encoding="utf-8")
+        assert "EXE 已存在但控制口未就绪" in txt, rel
+    live = (ROOT / "tests/_t_closed_loop_live.py").read_text(encoding="utf-8")
+    assert 'print("SKIP：APK 控制口未就绪' in live
+    assert 'rec("APK 环境就绪", False' not in live
+
+
 def test_isolated_exe_copy_copies_real_file(tmp_path, monkeypatch):
     bp = _load("_bp_test", "tests/_t_behavior_parity.py")
     src_exe = tmp_path / "src" / "WeakNet.exe"
@@ -225,8 +268,16 @@ def test_device_scripts_source_contracts():
     assert "wn_real_*.bin" in tun and "api(\"/api/vpn\", {\"enable\": False})" in tun
     phone = (ROOT / "tests/_t_phone_proxy_e2e.py").read_text(encoding="utf-8")
     assert '"-s", SERIAL' in phone and "set_scene(\"direct\", enable=False)" in phone
+    # 本脚本要跑一两分钟，远超 60s 息屏超时；ColorOS 息屏会冻结 App 进程（控制口不回包），
+    # 必须守屏，否则会整段假失败。收尾清理逐条容错，避免一条 adb 超时吞掉其余清理。
+    assert "from _device_awake import keep_awake" in phone
+    assert "keep_awake(ADB, SERIAL)" in phone
+    assert "_adb_quiet(" in phone
     live = (ROOT / "tests/_t_closed_loop_live.py").read_text(encoding="utf-8")
     assert live.count("finally:") >= 2  # run_side 与 main 均有 finally 清理
+    assert "KEYCODE_WAKEUP" in live
+    bp = (ROOT / "tests/_t_behavior_parity.py").read_text(encoding="utf-8")
+    assert "KEYCODE_WAKEUP" in bp
 
 
 def test_dual_device_tool_clean_and_no_hardcoded_serials():

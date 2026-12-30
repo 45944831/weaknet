@@ -22,10 +22,11 @@ import shutil
 import socketserver
 import socket
 import subprocess
-import sys
 import threading
 import time
 import urllib.request
+
+from _device_awake import keep_awake
 
 EXIT_SKIP = 77
 ADB = (os.environ.get("WEAKNET_ADB") or shutil.which("adb")
@@ -177,9 +178,9 @@ def via_proxy_raw(req_bytes, timeout=15):
         s = socket.create_connection(PROXY, timeout=timeout)
     except Exception as e:
         return False, b"", e
+    buf = b""
     try:
         s.sendall(req_bytes)
-        buf = b""
         while b"\r\n\r\n" not in buf and len(buf) < 4096:
             d = s.recv(512)
             if not d:
@@ -224,6 +225,22 @@ def guard_checks():
             "首行=%r err=%r" % (head[:60], err))
 
 
+def _print_summary():
+    bad = [x for x in RESULTS if not x[1]]
+    print("\n===== 真机 ProxyServer 数据面：%d/%d 通过 ====="
+          % (len(RESULTS) - len(bad), len(RESULTS)))
+    for n, _o, d in bad:
+        print("FAILED: %s | %s" % (n, d))
+
+
+def _adb_quiet(*args):
+    """收尾清理用：设备偶发慢/失联时单条失败不阻断其余清理。"""
+    try:
+        subprocess.run(adb_cmd(*args), capture_output=True, timeout=20)
+    except Exception:
+        pass
+
+
 def main():
     global CTRL, PROXY, SRV_PORT
     if not SERIAL or not _device_online():
@@ -243,7 +260,16 @@ def main():
     subprocess.run(adb_cmd("forward", "tcp:%d" % ctrl_port, "tcp:8899"),
                    capture_output=True, timeout=20)
     try:
-        return _run_checks()
+        # 本脚本要跑一两分钟（含 16s 拥塞档下载、8MB 切档下载），远超本机 60s 息屏超时；
+        # ColorOS 一息屏就冻结 App 进程（OplusHansManager freeze uid scene: LcdOff），
+        # 8899/8888 仍 LISTEN 却不回包，整段用例会假失败。与 test_device_api 共用守屏。
+        with keep_awake(ADB, SERIAL):
+            try:
+                return _run_checks()
+            except Exception as e:
+                rec("测试过程无未捕获异常", False, "%s: %s" % (type(e).__name__, e))
+                _print_summary()
+                return 1
     finally:
         try:
             set_scene("direct", enable=False)
@@ -251,10 +277,9 @@ def main():
             pass
         srv.shutdown()
         srv.server_close()
-        for cmd in (("forward", "--remove", "tcp:%d" % proxy_port),
-                    ("forward", "--remove", "tcp:%d" % ctrl_port),
-                    ("reverse", "--remove", "tcp:%d" % SRV_PORT)):
-            subprocess.run(adb_cmd(*cmd), capture_output=True, timeout=20)
+        _adb_quiet("forward", "--remove", "tcp:%d" % proxy_port)
+        _adb_quiet("forward", "--remove", "tcp:%d" % ctrl_port)
+        _adb_quiet("reverse", "--remove", "tcp:%d" % SRV_PORT)
 
 
 def _run_checks():
@@ -320,9 +345,10 @@ def _run_checks():
     set_scene("direct")
     t.join(timeout=200)
     sw = time.time() - t0
-    g2, e2 = res.get("r", (0, 0))
+    g2, _e2 = res.get("r", (0, 0))
     rec("代理路径 限速中切直连立即放行", g2 == 8 * 1024 * 1024 and sw < 5.0,
-        "切换后 %.2fs 收完 8MB（512kbps 下需 ~125s）got=%d" % (sw, g2))
+        "切换后 %.2fs 收完 8MB（512kbps 下需 ~125s）got=%d%s"
+        % (sw, g2, (" err=%s" % res["e"]) if "e" in res else ""))
 
     # ---- P1 回归：代理不得转发到控制口 / 共享口 / 自身 ----
     print("\n=== 代理目标拦截（P1）===", flush=True)
@@ -350,10 +376,7 @@ def _run_checks():
                                               s.get("total"), s.get("active")))
 
     bad = [x for x in RESULTS if not x[1]]
-    print("\n===== 真机 ProxyServer 数据面：%d/%d 通过 ====="
-          % (len(RESULTS) - len(bad), len(RESULTS)))
-    for n, _o, d in bad:
-        print("FAILED: %s | %s" % (n, d))
+    _print_summary()
     return 1 if bad else 0
 
 

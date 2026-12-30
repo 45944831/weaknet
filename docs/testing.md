@@ -22,7 +22,7 @@ py -3 tools/check_all.py --layer all --skip-mutation  # 全部可自动层
 | `mutation` | `_t_mutation --min-score 85`（164 变异体，约 8 分钟） | 慢，可 `--skip-mutation`，但夜间与发版 job 必跑 |
 | `perf` | `pytest -m perf`（相对 runner 基线的带宽/时延判定） | 需基线文件 + 同机指纹；受噪声影响，CI 都不做 PR 阻断，不进 all |
 | `release` | `_t_release` 离线 R+L；`--online` 联网 A；`--strict` 发布强校验 | GITHUB_TOKEN + 网络 + 已发版；联网/strict 默认 SKIP |
-| `device` | 跨端行为语义对拍 / 闭环真流量跳段 / APK TUN 数据面 / 手机代理 E2E / 控制接口真机 / USB 接管真机（6 项可执行）+ 指定 `--dual-serial` / `ANDROID_SERIAL_2` 时追加 `tools/dual_device_check.py` 双机联调 + 七相位 / 浸泡 / 真休眠 / 旧版对照（只列不跑） | `ANDROID_SERIAL` 对应状态精确为 `device` 的设备才执行（offline/unauthorized 不算在线），无设备逐条显式 SKIP；子脚本以退出码 **77** 报环境不满足（如 D-B 无 `nc`/`timeout`、无 EXE、控制口未就绪）记为 **SKIP 而非 FAIL**，但明确写入跳过清单不算覆盖；进层前快照 forward/reverse 与 `preset_key`/`limit_on`/`vpn_active`，退层后（`try/finally` 停唤醒线程并）恢复；进 `--layer all`，不进默认 `local` |
+| `device` | 跨端行为语义对拍 / 闭环真流量跳段 / APK TUN 数据面 / 手机代理 E2E / 控制接口真机 / USB 接管真机（6 项可执行）+ 指定 `--dual-serial` / `ANDROID_SERIAL_2` 时追加 `tools/dual_device_check.py` 双机联调 + 七相位 / 浸泡 / 真休眠 / 旧版对照（只列不跑） | `ANDROID_SERIAL` 对应状态精确为 `device` 的设备才执行（offline/unauthorized 不算在线），无设备逐条显式 SKIP；子脚本以退出码 **77** 报环境不满足（如 D-B 无 `nc`/`timeout`、缺 EXE、APK 控制口未就绪）记为 **SKIP 而非 FAIL**，但明确写入跳过清单不算覆盖；**EXE 产物存在却起不来控制口属于启动失败判 FAIL**（不再当环境 SKIP 放过）；进层前快照 forward/reverse 与 `preset_key`/`limit_on`/`vpn_active`，退层后（`try/finally` 停唤醒线程并）恢复；进 `--layer all`，不进默认 `local` |
 
 双机联调与 CI 纯 EXE 产物层用法：
 ```bash
@@ -31,6 +31,7 @@ py -3 tools/check_all.py --layer device --dual-serial <第二台序列号>  # �
 py -3 tools/dual_device_check.py --serial-a <DA> --serial-b <DB>      # 单独跑双机联调（也可用 ANDROID_SERIAL / ANDROID_SERIAL_2）
 ```
 > 真机隔离约定：device 脚本把 `WeakNet.exe` **复制到临时目录**再启动（打包后 `_app_dir()` 取 `sys.executable` 目录、无视 `cwd`），adb 一律显式 `-s` + 动态空闲端口 forward/reverse 并在 `finally` 自拆，测试组合删除放 `finally`；双机收件箱清理走 `/api/inbox/resolve`（`action=keep`）并回读核对差集清零，不 `force-stop` 用户 App。
+> 守屏约定：ColorOS 一息屏就冻结 App 进程（`OplusHansManager freeze uid scene: LcdOff`，端口仍 LISTEN 但不回包），跑超过 60s 的脚本必须守屏——`_t_phone_proxy_e2e.py` / `_t_apk_tun_real.py` / `test_device_api.py` 用 `_device_awake.keep_awake`，`_t_behavior_parity.py` / `_t_closed_loop_live.py` 起跑前发 `KEYCODE_WAKEUP`（单次 <30s）；双机 `tools/dual_device_check.py` 对冷启动 UDP 发现做 15s `wait_peer` 轮询。
 
 > `--layer all` = local + java + artifact + mutation + release + device（`AUTO_LAYERS`），
 > 不含 perf（需基线、受噪声影响）；其中 device 在无 `ANDROID_SERIAL` 时逐条显式 SKIP
@@ -110,9 +111,9 @@ py -3 -m pytest -q --cov --cov-report=term-missing --cov-report=html:htmlcov
 `report_gen.py` 等），排除 `tests/` 与 `tools/`。不排除的话测试代码自己
 覆盖自己，总数会从 60% 虚高到 72%，看不出真正的盲区。
 
-**当前实测（2026-12-30 第二批门禁修复后）：生产模块 94.39%**（含分支，
-11715 语句 / 580 缺失 + 3770 分支 / 256 半分支，2011 passed / 2 skipped / 24 deselected；
-期望来源 145 模块 / 4779 断言 / 23 镜像；`local` 层 18/18 PASS；2026-12-30 `device` 可执行层 D-A 6/6、D-B 5 PASS + TUN 显式 SKIP（ROM 缺 `nc`））。
+**当前实测（2026-12-30 v1.1.33 发布包复测）：生产模块 94.41%**（含分支，
+11715 语句 / 580 缺失 + 3770 分支 / 254 半分支，2014 passed / 2 skipped / 24 deselected；
+期望来源 145 模块 / 4792 断言 / 23 镜像；`local` 层 18/18 PASS；2026-12-30 `device` 可执行层 D-A 7/7（含双机 13/13）、D-B 5 PASS + 2 SKIP（TUN 因 ROM 缺 `nc` 返回 77 + 未指定双机）；变异 153/164 = 93.3%；上一轮第二批修复后为 94.39% / 2011 passed / 145 模块 4779 断言）。
 历史基线（2026-12-21）：94.26%（10251 语句 / 519 缺失 + 3170 分支 / 225 半分支，1838 passed；
 期望来源 136 模块 / 4150 断言 / 22 镜像；`local` 层 17/17）。
 历史基线：2026-12-09 为 92.11%（1366 passed），拆分后 92.32%（1398 passed），
@@ -416,7 +417,7 @@ sh _jw/run.sh
 （`_ConfigTplTest` / `_ChartSvgTest`）、真实 `org.json` 桌面桥接与 `ConfigTpl.readUtf8`
 （`_ConfigTplIoTest`）等。CI 的 `lint-and-java` job 会先 `python tools/fetch_test_jars.py`
 拉取测试专用 jar（`android/_jw/lib/`，不进 APK），再跑同一份脚本；`tools/check_java.py`
-在套件之后串联 JaCoCo 覆盖率下限（产品类整体行 25.1% / 分支 30.5%，8 个关键类单列下限）、
+在套件之后串联 JaCoCo 覆盖率下限（产品类整体行 25.1% / 分支 30.6%，8 个关键类单列下限）、
 `tools/check_cross_lang_parity.py` 黄金样本对拍（18 项；原 2 项 trigger 跨端差异已于 2026-12-30 修复，现 `KNOWN_DIVERGENCES = {}` 零白名单差异）与
 `tools/check_java_gate_selfcheck.py` 门禁自证（故意植入越界检查变异必须让测试变红）。
 
@@ -496,7 +497,7 @@ android/sdk/cmdline-tools/latest/bin/lint.bat \
 > `write_block(s_writer, hdr, ctx, "up")`，调用形态变了，定点变异要按新形态重建（如删掉
 > `write_block` 行换成 `pass`，或把经 `MeteredWriter` 的 `dl.submit` 换成裸 writer 直写以
 > 模拟「数据照发但不记账」）。改完必须 `python tests/_t_mutation.py --list` 确认能列出全部
-> 变异体，再跑 9 个定点项确认全 KILLED。当前基线 **153/164 = 93.3%**（无效 0，2026-12-29 扩展非引擎模块后实测），9 定点全 100% KILLED；11 个幸存者为 8 个历史边界/等价变异 + 3 个默认参数等价变异（`wn_config_tpl.apply_plan` 的 `timeout=5`、`gui.chart.overlay_plan` 的 `pad=6`、`gui.chart.render_svg` 的 `width=640`）。
+> 变异体，再跑 9 个定点项确认全 KILLED。当前基线 **153/164 = 93.3%**（无效 0，2026-12-29 扩展非引擎模块后实测；2026-12-30 v1.1.33 发布包复跑一致），9 定点全 100% KILLED；11 个幸存者为 8 个历史边界/等价变异 + 3 个默认参数等价变异（`wn_config_tpl.apply_plan` 的 `timeout=5`、`gui.chart.overlay_plan` 的 `pad=6`、`gui.chart.render_svg` 的 `width=640`）。
 > 变异脚本内部调 pytest 时已加每次唯一的 `--basetemp`，并把子进程临时目录收进临时树；
 > 否则在本机批量删除钩子下基线会卡在 pytest 清理阶段被误判为超时（2026-12-16 修复）。
 >
@@ -548,7 +549,7 @@ py -3 -m pytest -m device tests/test_device_usb.py -q   # 电脑侧把手机接�
 约定：
 - 真机脚本必须在**VPN 已授权、`tun0` 已建立**后跑，否则流量绕过 TUN，
   限速/时延全部失真（表现是「稳态采样 0 个点、速率等于直连」）。
-- 本表核心脚本（`_t_behavior_parity` / `_t_closed_loop_live` / `_t_phone_proxy_e2e` / `_t_apk_tun_real`）均已自建自拆**动态空闲端口** forward/reverse（不再占用固定 18899/18888/9126），其中 `_t_apk_tun_real.py` 会前置检查手机端 `nc` 与 `timeout`（缺失时返回 77 表示环境限制）；早期未改造的 `_t_*.py` 探针若写死 18899 仍需注意端口冲突；
+- 本表核心脚本（`_t_behavior_parity` / `_t_closed_loop_live` / `_t_phone_proxy_e2e` / `_t_apk_tun_real`）均已自建自拆**动态空闲端口** forward/reverse（不再占用固定 18899/18888/9126），其中 `_t_apk_tun_real.py` 会前置检查手机端 `nc` 与 `timeout`（缺失时返回 77 表示环境限制）；`_t_phone_proxy_e2e.py` 与 `_t_apk_tun_real.py` 运行全程守屏（`_device_awake.keep_awake`，防 ColorOS 息屏冻结 App 导致假失败）；早期未改造的 `_t_*.py` 探针若写死 18899 仍需注意端口冲突；
   设备后台冻结时先 `adb shell am start -n com.weaknet.app/.MainActivity` 再跑。
 - `tests/_t_apk_stab.py`（并发 / 长稳）依赖 `tests/_svc_all.py` 常驻提供
   9126 下载源；服务没起会**立即以退出码 2 报错**，不再让每个探针挂到

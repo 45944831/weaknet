@@ -3,7 +3,7 @@
 #   make check          本地确定性全门禁（= local 层，CI 必过）
 #   make all-gates      local + java + artifact + mutation + release（需先重打 EXE）
 #   make test           只跑 pytest（只是 local 层的一部分，不等于全量）
-#   make java-check     Java 纯 JDK 单测 34 套（需 JDK + android.jar）
+#   make java-check     Java 纯 JDK 单测 40 套（需 JDK + android.jar）
 #   make perf-check     性能门禁（需基线，受噪声，单独跑）
 #   make release-check  产物门禁
 #   make online-check   线上发布真值（需 GITHUB_TOKEN + 网络）
@@ -39,7 +39,7 @@ gates-core:
 	$(PYTHON) tests/_probe_crash.py
 
 test:
-	$(PYTHON) -m pytest --cov --cov-report=term-missing --cov-fail-under=90
+	$(PYTHON) -m pytest --cov --cov-report=term-missing --cov-fail-under=94
 
 mutation:
 	$(PYTHON) tests/_t_mutation.py --min-score 85
