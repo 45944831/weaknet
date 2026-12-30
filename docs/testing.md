@@ -24,8 +24,10 @@ py -3 tools/check_all.py --layer all --skip-mutation  # 全部可自动层
 | `release` | `_t_release` 离线 R+L；`--online` 联网 A；`--strict` 发布强校验 | GITHUB_TOKEN + 网络 + 已发版；联网/strict 默认 SKIP |
 | `device` | 跨端行为语义对拍 / 闭环真流量跳段 / APK TUN 数据面 / 手机代理 E2E / 控制接口真机 / USB 接管真机（6 项可执行）+ 七相位 / 浸泡 / 真休眠 / 旧版对照（只列不跑） | `ANDROID_SERIAL` + adb 在线即**真实执行**，无设备逐条显式 SKIP 并报原因；进 `--layer all`，不进默认 `local`；每次汇总打印实际执行命令清单（2026-12-29 共享测试方法 §1.2 落地） |
 
-> `--layer all` = local + java + artifact + mutation + release，不含 perf 与 device
-> （前者需基线、后者需真机人工，都显式单独跑）。
+> `--layer all` = local + java + artifact + mutation + release + device（`AUTO_LAYERS`），
+> 不含 perf（需基线、受噪声影响）；其中 device 在无 `ANDROID_SERIAL` 时逐条显式 SKIP
+> （0 条执行命令、不算覆盖、不影响退出码），artifact 在缺 `WeakNet.exe` 时对应项 SKIP。
+> `--layer` 的目标集不含「跳过即失败」强约束，正式发版须看跳过清单确认真机项确实跑过。
 >
 > **`check_all.py` 会给 pytest 自动加唯一 `--basetemp`**：pytest 默认在结束时清空
 > `%TEMP%/pytest-of-<user>/`，用例多时一次删几百个文件会触发本机安全钩子的批量删除

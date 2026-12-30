@@ -82,12 +82,12 @@
 - **门禁实测（重打产物后）**：`tools/check_all.py --layer local` **17/17 PASS**（pytest 1992 passed / 2 skipped，覆盖率 94.40%）、`--layer artifact` **6/6**、`--layer mutation` **153/164 = 93.3%**、`--layer release` 离线 **14/0**、`tools/check_java.py` **39 套**、 `_t_version.py --require-artifacts` **18/0**、`_t_api_parity` Win **13/0** + Android **18/0**；`check_py38` / `check_eol` / `_t_spec_parity` 26/0 / `_t_expect` 143 模块 4718 断言 23 镜像 / `_t_markers` / `_t_inventory` 全过。（随后测试方法落地轮：local **18/18**、Java **40 套** + 覆盖率/对拍/自证、pytest 1997 passed / 94.41%，见 `docs/verification.md` 12-29「测试方法落地」段；本轮未改产品源码、未重打产物、未提交。）
 - **单机真机（2026-12-29，用户授权打包+单机真机，双机延后）**：D-A `<SERIAL>` 覆盖安装新 APK `c346ccc8…`，P1-3 API/文件级 **21/21**、App 内 UI 导出→导入 **13/13**、UI 报告/RTT SVG 导出、单机闭环触发并验证报告 `### 闭环触发时间线` 小节；收尾 forward/proxy/预设组合均还原。新包指纹与细节见 `docs/verification.md` 12-29 段。
 - **双机联调（2026-12-30 补齐）**：D-B 覆盖安装同一 APK，双机发现/分享/PIN 兜底/跨端文件级模板对拍/并发 **13/13**，可执行 `device` 层 **6/6**（82 项），详见 `docs/verification.md` 12-30 段。
-- **延后 / 未授权**：远端 CI、任何 commit/push/tag/Release；版本仍 `1.1.32 / build 142`、`spec_hash=b0f99da1`。
+- **延后 / 未授权**：远端 CI（push）、任何后续 commit/tag/Release；本批非真机修复已随 `72e80a1` 本地提交（版本仍 `1.1.32 / build 142`、`spec_hash=b0f99da1`）。
 
 ### T12 · 2026-12-30 共享测试方法 §1.2「device 可执行层」与双机真机收尾
 - **改造**：`tools/check_all.py` 的 `device` 层由「只列不跑」改为 `ANDROID_SERIAL` 门控的可执行层（6 项），进 `--layer all`，无设备逐条显式 SKIP 并报原因，汇总打印实际执行命令；为 `_t_apk_tun_real.py` 补前置 forward；新增条件唤醒守护（仅在 Asleep 时发一次 `KEYCODE_WAKEUP`，避免 ColorOS ANR）。`docs/testing.md` 同步。
 - **实测**：有设备 `--layer device` **6/6 PASS**（82 项）；无设备 **PASS 0 / FAIL 0 / SKIP 6**（实际执行 0 条）；双机联调 **13/13**；登记门禁全过（`_t_inventory` 92 脚本 / `_t_expect` 144 模块 4732 断言 / `_t_markers` 144 / `_t_release` 14/0 / `_t_spec_parity` 26/0 / `_t_api_parity` Win 13/0）。
-- **未授权**：未打包（沿用 12-29 已打产物）、未提交、未推送、未打 tag/发 Release。
+- **未授权**：未推送、未打 tag/发 Release；产物沿用 12-29 已打包版本（未重打）；本批改动已本地提交 `72e80a1`。
 
 ### T9 · 升版与发版（需用户逐次明确授权）
 - 版本号仍 `1.1.32 / build 142`；若发版需先确认新版本号（如 v1.1.33），然后更新 `version.py`、`android/AndroidManifest.xml`、`CHANGELOG.md`、`README.md` 版本段、`docs/verification.md` 发版段，重打 EXE/APK 并刷新指纹，再按用户当次授权逐项执行 commit / push / tag / Release。**本任务单不含任何授权。**
